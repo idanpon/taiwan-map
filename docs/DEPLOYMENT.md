@@ -7,7 +7,56 @@ GitHub Pages публикует интерфейс из `main`; API работа
 
 ## Действующий адрес API
 
-GitHub Pages обращается к `https://taiwan.proektiki.rest`. По тому же origin публикуются OAuth discovery и MCP. DNS этой записи определяет сервер проекта. Адрес интерфейса и RP ID для passkeys сохраняются. В браузере bearer-сессия хранится отдельно для каждого API, поэтому после смены адреса может понадобиться штатный вход. Личные подключения ChatGPT, созданные с прежним URL, требуют обновления адреса и нового OAuth-согласия.
+GitHub Pages обращается к `https://taiwan.proektiki.rest`. На том же домене
+работает MCP по пути `/api/assistant/mcp`. OAuth issuer, resource и токены
+привязаны к этим URL. При смене VPS используйте тот же публичный адрес.
+Доступ к его DNS и продление регистрации `proektiki.rest` нужны на весь срок
+работы проекта.
+
+### Переезд VPS с сохранением домена
+
+1. Сверить доступ к зоне `proektiki.rest` в ADomain, текущие записи `A` и `AAAA`
+   для `taiwan` и их TTL. Сохранить исходные значения для переключения или отката.
+2. Подготовить новый VPS с совместимым backend и TLS для `taiwan.proektiki.rest`.
+   Перенести рабочую конфигурацию Taiwan Map, включая `APP_ORIGIN`,
+   `FRONTEND_ORIGIN` и `ASSISTANT_*` с прежним client ID и точным OAuth callback.
+   Перенести ключи Web Push вместе с остальными секретами, если Push включён.
+   Восстановить копию [SQLite и документов](#файлы-model3-и-резервные-копии).
+   Сохранить сессии, passkeys и `assistant_oauth_grants` из рабочей БД.
+3. До смены DNS проверить TLS и маршруты по IP нового сервера с исходным
+   именем хоста. В примере заменить `203.0.113.10` на IPv4 нового VPS.
+
+   ```sh
+   host=taiwan.proektiki.rest
+   new_ipv4=203.0.113.10
+   origin="https://$host"
+   probe() {
+     curl --disable --silent --show-error --max-time 15 --noproxy "$host" \
+       --resolve "$host:443:$new_ipv4" --write-out '\n' "$@"
+   }
+   probe --fail "$origin/api/health"
+   probe --fail -D - -o /dev/null -H 'Origin: https://idanpon.github.io' "$origin/api/public/data"
+   probe --fail "$origin/.well-known/oauth-authorization-server"
+   probe --fail "$origin/.well-known/oauth-protected-resource/api/assistant/mcp"
+   probe -D - -o /dev/null "$origin/api/assistant/mcp"
+   ```
+
+   Ожидаются `ok: true`, CORS для `https://idanpon.github.io`, прежний OAuth
+   issuer и точный MCP resource. Без токена MCP возвращает `401` с
+   `WWW-Authenticate`, который указывает на discovery того же ресурса.
+4. Остановить запись и фоновые задачи на прежнем VPS. Восстановить на новом
+   финальный согласованный backup и повторить проверку. Обновить A и, если
+   используется IPv6, AAAA. В каждый момент право записи у одной службы.
+5. Проверить публичную карту и выполнить `trip_read` через уже подключённый
+   **Taiwan Map — План поездки**. При сохранении URL и актуальных OAuth grants
+   текущий коннектор продолжает работать. При откате после записи на новом VPS
+   согласовать перенос актуальной БД и документов на прежний VPS до
+   возобновления записи. Обновление OAuth-токенов тоже меняет БД.
+
+Если меняется сам домен API, браузеру может понадобиться штатный вход.
+ChatGPT привязывает личное подключение к точному MCP URL. Для нового доменного
+имени обновите Pages и пакет MCP, создайте личное подключение и пройдите OAuth
+по [инструкции ChatGPT](CHATGPT_PLUGIN.md#публикация-и-личное-подключение).
 
 ## Обычный выпуск существующего проекта
 
