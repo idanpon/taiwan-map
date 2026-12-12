@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routeFixture,ref} from './route-ui-fixture.mjs';
 import {routeUIScenario,extendedStayScenario} from './route-ui-scenario.mjs';
-import {addRouteOptionCommands,choiceRanges,routeChoiceContext} from '../public/route-choice-actions.js';
+import {addRouteOptionCommands,choiceRanges,moveRouteCommands,routeChoiceContext} from '../public/route-choice-actions.js';
 import {changeSummary} from '../public/route-change-summary.js';
 import {stayPlan} from '../public/route-stay-editor.js';
 import {plannedNights,stayDays,bookedNights,stayDateFields} from '../public/planning-stay-nights.js';
-import {routeDayGroups} from '../public/route-planning-model.js';
+import {routeDayGroups,slotInput,viewedModel} from '../public/route-planning-model.js';
 import {placementCard,routeHtml} from '../public/route-planning-view.js';
 const date=n=>'2035-01-'+String(n).padStart(2,'0');
 const segment={start:date(4),end:date(7)};
@@ -282,4 +282,34 @@ test('growing a choice by a visit previews only newly included nights of a longe
  const preview=routeChoiceContext(f.model(),museum,changed);
  const lodging=preview.newShared.filter(entry=>entry.id===ids.riverHotel.placement);
  assert.deepEqual(lodging.map(row=>row.range),['20–22 января']);
+});
+
+test('growing a neighbouring choice previews a common night from unequal stay variants',async t=>{
+ const f=await routeFixture(t),ids=extendedStayScenario(f);
+ const park=()=>f.row('placements',ids.parkHotel.placement);
+ f.write([f.change('placements',park().id,'upsert_placement',{data:stayDateFields([date(14),date(15)])})]);
+ f.write(stayPlan(f.model(),park(),{start:date(14),end:date(19),segment:{start:date(14),end:date(16)},replace:true}).commands);
+ const booking=f.row('services',ids.riverService.service),model=f.model();
+ const museum=f.row('placements',ids.lastMuseum.placement),choice=ids.lastChoice.decision;
+ const time=(day,start,end)=>slotInput({precision:'exact',starts_at:date(day)+'T'+start,ends_at:date(day)+'T'+end,start_timezone:'Asia/Taipei'});
+ const moved=time(20,'11:00','12:00');
+ const forecast=routeChoiceContext(model,museum,moved);
+ assert.deepEqual(forecast.blocking,[]);
+ assert.deepEqual(forecast.newShared.map(({title,range})=>[title,range]),[['Отель у реки','21–22 января']]);
+ f.write(moveRouteCommands(model,museum,moved,{decisionId:choice}));
+ const root=model.sources.scopes.find(scope=>!scope.parent_scope_id);
+ const timeline=option=>routeDayGroups(viewedModel(f.model(),{[choice]:option}),root.id,{focusDay:date(21)}).flatMap(([,entries])=>entries);
+ const hotel=entry=>entry.row.item_id===ids.riverHotel.item;
+ for(const {option} of [ids.lastChoiceA,ids.lastChoiceB,ids.lastChoiceC]){
+  const entries=timeline(option);
+  const branch=entries.find(entry=>entry.type==='decision'&&entry.row.id===choice).branch;
+  assert.deepEqual(branch.filter(hotel).map(({date,shared})=>[date,shared]),[[date(21),true]]);
+  assert(entries.some(entry=>hotel(entry)&&entry.date===date(20)));
+  assert(entries.some(entry=>hotel(entry)&&entry.date===date(22)));
+ }
+ const current=f.row('placements',museum.id);
+ f.write(moveRouteCommands(f.model(),current,time(21,'12:00','13:00'),{decisionId:choice}));
+ const restored=timeline(ids.lastChoiceB.option);
+ assert(restored.some(entry=>hotel(entry)&&entry.date===date(21)));
+ assert.deepEqual(f.row('services',booking.id),booking);
 });

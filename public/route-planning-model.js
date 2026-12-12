@@ -1,5 +1,5 @@
 import {dateLabel} from './planning-model.js';
-import {plannedNights,stayDays,dayPhase} from './planning-stay-nights.js';
+import {plannedNights,stayDays} from './planning-stay-nights.js';
 import {civilDayStart} from './trip-timezones.js';
 import {reachablePreparationItems} from './planning-preparation-graph.js';
 import {live,activePlacement,nights} from './planning-readiness.js';
@@ -7,7 +7,7 @@ import {comparisonSources,scopePath,scopeActive} from './planning-scopes.js';
 import {derivePlanning} from './planning-projection.js';
 import {civil,localInstants} from './trip-timezones.js';
 import {routeDecisionTitle,routeOptions,routeOptionName} from './planning-presentation.js';
-import {sameRoutePlaces,choiceRanges,routeInterval} from './route-choice-actions.js';
+import {sharedStayDay,choiceRanges,routeInterval} from './route-choice-actions.js';
 
 export const ref=(command,entity)=>({command,entity});
 export const byId=(s,collection,id)=>s[collection]?.find(r=>r.id===id);
@@ -202,11 +202,7 @@ function routeEntries(timeline,scopeId){
    for(let index=branch.length-1;index>=0;index--){
     const entry=branch[index];
     if(entry.stayPhase){
-     const inAll=choice.options.every(o=>{
-      const candidate=choice.members.find(p=>p.item_id===entry.row.item_id&&p.scope_id===o.scope);
-      return candidate&&sameRoutePlaces(s,entry.row,candidate)&&dayPhase(new Set(plannedNights(candidate)),entry.date)===entry.stayPhase;
-     });
-     if(!inAll)continue;
+     if(!sharedStayDay(s,choice,entry.row,entry.date,entry.stayPhase))continue;
      const morning=civilDayStart(entry.date,entry.row.start_timezone||'Asia/Taipei');
      if(choice.range&&morning>=choice.range.start&&morning<choice.range.end)entry.shared=true;
      else{entry.choiceEdge=d.id;entries.push(...branch.splice(index,1));}

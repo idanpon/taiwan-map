@@ -145,7 +145,7 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
     (createChoice?check('create_choice','Создать выбор',create):'');
    const messages=blocking.length?routeIssueList('Это время попадает сразу в две карточки выбора',blocking,{blocking:true}):
     (insideEntries.length?routeIssueList('В это время уже запланировано',warningRows([...new Map(insideEntries.map(o=>[o.conflict.id,o.conflict])).values()]),{blocking:true}):'')+
-    routeIssueList('В выбор попадут общие события',warningRows(newShared))+
+    (detach?'':routeIssueList('В выбор попадут общие события',warningRows(newShared)))+
     (replacing.length?routeIssueList('В отмеченных вариантах заменятся пункты',warningRows(outside.filter(o=>replacing.some(q=>q.id===o.id)))):'')+
     (showTargets&&options.some(o=>o.conflict)&&!replacing.length&&mode!=='copy'?'<p class="route-issue">В это время есть пересечения с пунктами выбора.</p>':'')+
     (createChoice?routeIssueList('В это время уже запланировано',warningRows(outside)):'');
