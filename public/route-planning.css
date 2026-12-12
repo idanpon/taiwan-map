@@ -691,7 +691,25 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-visit-mark svg { width:14px; height:14px; flex:none; }
 .route-visit-mark[data-result="cancelled"] { color:var(--route-visit-skipped-ink); }
 .route-visit-row { --route-visit-actions-width:calc(2 * (var(--ui-control) + var(--ui-space-4))); }
-.route-visit-clip { overflow-x:clip; }
+.route-visit-clip {
+ position:relative;
+ overflow:clip;
+ border-start-end-radius:var(--ui-radius-panel);
+ border-end-end-radius:var(--ui-radius-panel);
+}
+/* The stationary edge outlines the card and buttons together. */
+.route-visit-clip::after {
+ content:"";
+ position:absolute;
+ inset-block:0;
+ inset-inline-end:0;
+ box-sizing:border-box;
+ inline-size:var(--ui-radius-panel);
+ border:1px solid var(--ui-border-panel);
+ border-inline-start:0;
+ border-radius:inherit;
+ pointer-events:none;
+}
 @media(max-width:1000px) {
  .route-agenda .route-visit-clip {
   /* Extend the clip into the gutter while keeping the card and drop bounds in place. */
@@ -702,11 +720,9 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 }
 .route-visit-row[data-visit-open] { --route-visit-offset:calc(-1 * var(--route-visit-actions-width)); }
 .route-visit-frame {
- /* Round the trailing edge as the last part of the actions slides out of view. */
- --route-visit-end-radius:max(0px,calc(var(--ui-radius-panel) + var(--route-visit-offset,0px) / 2));
- border-start-end-radius:var(--route-visit-end-radius);
- border-end-end-radius:var(--route-visit-end-radius);
- transition:border-radius var(--ui-duration-selection) var(--ui-ease-selection);
+ border-inline-end-color:transparent;
+ border-start-end-radius:0;
+ border-end-end-radius:0;
 }
 .route-visit-frame>.route-card-open { touch-action:pan-y pinch-zoom; }
 .route-visit-track {
@@ -714,13 +730,30 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
  translate:var(--route-visit-offset,none);
  transition:translate var(--ui-duration-selection) var(--ui-ease-selection);
 }
-.route-visit-row[data-visit-swiping] :is(.route-visit-track,.route-visit-frame) { transition:none; }
-@media(prefers-reduced-motion:reduce) {
- .route-visit-track,.route-visit-frame { transition:none; }
+.route-visit-actions {
+ /* Keep the measured resting width. Only the button columns grow into the overpull. */
+ --route-visit-button-width:max(calc(var(--route-visit-actions-width) / 2),calc(var(--route-visit-offset,0px) / -2));
+ position:absolute;
+ inset-block:0;
+ inset-inline-start:100%;
+ inline-size:var(--route-visit-actions-width);
+ display:grid;
+ grid-template-columns:repeat(2,var(--route-visit-button-width));
+ transition:grid-template-columns var(--ui-duration-selection) var(--ui-ease-selection);
 }
-.route-visit-actions { position:absolute; inset-block:0; inset-inline-start:100%; inline-size:var(--route-visit-actions-width); display:grid; grid-auto-flow:column; grid-auto-columns:1fr; overflow:hidden; border-start-end-radius:var(--ui-radius-panel); border-end-end-radius:var(--ui-radius-panel); }
-.route-visit-actions>.route-button { inline-size:auto; block-size:auto; padding:0; border:0; border-radius:0; --ui-action-fill:var(--ui-surface-soft); }
-.route-visit-actions>.route-button+.route-button { border-inline-start:1px solid var(--ui-border-panel); }
+.route-visit-row[data-visit-swiping] :is(.route-visit-track,.route-visit-actions) { transition:none; }
+@media(prefers-reduced-motion:reduce) {
+ .route-visit-track,.route-visit-actions { transition:none; }
+}
+.route-visit-actions>.route-button {
+ inline-size:auto;
+ block-size:auto;
+ padding:0;
+ border:1px solid var(--ui-border-panel);
+ border-inline-end:0;
+ border-radius:0;
+ --ui-action-fill:var(--ui-surface-soft);
+}
 .route-visit-actions>.route-button svg { width:var(--ui-icon-control); height:var(--ui-icon-control); }
 .route-visit-actions>.route-button:focus-visible { outline-offset:-3px; }
 .route-visit-actions>[data-visit-result="done"] { --ui-action-fill:var(--ui-success-action); color:var(--ui-success); }
