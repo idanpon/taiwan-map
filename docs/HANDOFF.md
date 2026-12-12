@@ -115,7 +115,7 @@
 Физический iPhone/PWA, полная проверка клавиатуры и скринридера, live Push/MCP smoke
 остаются отдельными проверками. Полная матрица — [visual parity spec](../specs/2026-11-15-planning-visual-parity.md).
 
-Закрытый стенд сборки `70b024e66bc5` работает на
+Закрытый стенд сборки `3883d8d300ca` работает на
 [taiwan-test.svobodadlaseti.beer](https://taiwan-test.svobodadlaseti.beer/).
 См. [статус развёртывания](../specs/2026-11-25-permanent-test-stand.md) и
 [инструкцию оператора](TEST_STAND.md). Сейчас проверяется правка перетаскивания
