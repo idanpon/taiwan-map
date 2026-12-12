@@ -13,6 +13,7 @@ KEY_ID = b'taiwan-map.recovery.v1'
 ACCOUNT = b'backup'
 FILE = re.compile(r'(prod|test)-(\d{8}T\d{6}Z)-([0-9a-f]{12})\.cms')
 CODE = re.compile(r'source-(prod|test)-([0-9a-f]{40})\.cms')
+GIT = re.compile(r'git-([0-9]{8}T[0-9]{12}Z)-([a-f0-9]{64})\.cms')
 SSH = ['/usr/bin/ssh', '-oBatchMode=yes', '-oIdentitiesOnly=yes', '-oUseKeychain=yes',
        '-oForwardAgent=no', '-oStrictHostKeyChecking=yes', '-oConnectTimeout=12',
        '-oServerAliveInterval=20', '-oServerAliveCountMax=3', '-i', str(Path.home()/'.ssh/id_ed25519_taiwan')]
@@ -102,10 +103,66 @@ def validate(dest, name):
     finally:
         db.close()
 
+def git(repo, *args):
+    env = {k:v for k,v in os.environ.items() if not k.startswith('GIT_')}
+    env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_NO_REPLACE_OBJECTS='1', GIT_TERMINAL_PROMPT='0')
+    return subprocess.check_output(['/usr/bin/git', '-C', str(repo),
+        '-c', 'core.hooksPath=/dev/null', *args], env=env, stderr=subprocess.PIPE)
+
+def refs_digest(rows):
+    # Same representation for for-each-ref and the advertised bundle refs.
+    refs = dict()
+    for line in rows.splitlines():
+        oid, name = line.split(b' ', 1)
+        require(re.fullmatch(rb'[a-f0-9]{40}', oid) and name not in refs and
+                name.startswith((b'refs/heads/', b'refs/tags/', b'refs/remotes/')), 'Bad Git ref')
+        # Remote HEAD is an alias for the default branch and is omitted by git bundle.
+        if name.startswith(b'refs/remotes/') and name.endswith(b'/HEAD'):
+            continue
+        refs[name] = oid
+    require(b'refs/heads/main' in refs, 'Incomplete backup: no local main')
+    return hashlib.sha256(b''.join(refs[n]+b' '+n+b'\n' for n in sorted(refs))).hexdigest()
+
+def repo_digest(repo):
+    return refs_digest(git(repo, 'for-each-ref', '--format=%(objectname) %(refname)',
+                           'refs/heads', 'refs/tags', 'refs/remotes'))
+
+def restore_git(bundle, bare, expected):
+    bare.mkdir(mode=0o700)
+    git(bare, 'init', '--bare', '--initial-branch=main')
+    git(bare, 'bundle', 'verify', str(bundle))
+    require(refs_digest(git(bare, 'bundle', 'list-heads', str(bundle))) == expected,
+            'Git bundle ref mismatch')
+    git(bare, '-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always',
+        'fetch', '--no-tags', '--no-write-fetch-head', str(bundle), 'refs/*:refs/*')
+    git(bare, 'fsck', '--full', '--strict')
+    require(repo_digest(bare) == expected, 'Incomplete Git restore')
+
+def git_snapshot(repo):
+    import fcntl
+    with (ROOT/'git.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        require(git(repo, 'rev-parse', '--is-shallow-repository').strip() == b'false',
+                'Full history requires a complete clone')
+        digest = repo_digest(repo)
+        latest = max((p for p in VAULT.glob('git-*.cms') if GIT.fullmatch(p.name)), default=None,
+                     key=lambda p:p.name)
+        if latest and GIT.fullmatch(latest.name)[2] == digest:
+            print(latest.name, latest.stat().st_size, verify(latest))
+            return
+        with tempfile.TemporaryDirectory(dir=ROOT) as wd:
+            bundle = Path(wd)/'history.bundle'
+            git(repo, 'bundle', 'create', str(bundle), '--branches', '--tags', '--remotes')
+            require(repo_digest(repo) == digest, 'Git refs changed during snapshot, retry')
+            stamp = dt.datetime.utcnow().strftime('%Y%m%dT%H%M%S%fZ')
+            seal_file(bundle, 'git-'+stamp+'-'+digest+'.cms')
+
 def verify(path, dest=None):
     data = FILE.fullmatch(path.name)
     code = CODE.fullmatch(path.name)
-    require(data or code,'Unexpected name')
+    history = GIT.fullmatch(path.name)
+    require((data or code or history) and not path.is_symlink(),'Unexpected name or link')
     if dest is not None:
         require(not dest.exists() and not dest.is_symlink(),'Destination exists')
     with tempfile.TemporaryDirectory(dir=ROOT if dest is None else dest.parent) as wd:
@@ -113,6 +170,12 @@ def verify(path, dest=None):
         raw = tmp/'copy.tar.gz'
         subprocess.run([SSL,'cms','-decrypt','-binary','-inform','DER','-inkey',str(KEY),'-passin','stdin',
                         '-in',str(path),'-out',str(raw)],input=password()+b'\n',check=True,stderr=subprocess.DEVNULL)
+        if history:
+            repo = tmp/'history.git'
+            restore_git(raw, repo, history[2])
+            if dest is not None:
+                repo.rename(dest)
+            return sha(path)
         with tarfile.open(raw,'r:gz') as t:
             if data:
                 extracted = tmp/'restore'
@@ -130,7 +193,7 @@ def verify(path, dest=None):
     return sha(path)
 
 def seal_file(src, name):
-    require(CODE.fullmatch(name) or FILE.fullmatch(name),'Unexpected archive name')
+    require(CODE.fullmatch(name) or FILE.fullmatch(name) or GIT.fullmatch(name),'Unexpected archive name')
     target = VAULT/name
     require(not target.exists(), 'Refusing overwrite')
     with tempfile.TemporaryDirectory(dir=ROOT) as wd:
@@ -143,7 +206,7 @@ def seal_file(src, name):
 
 def inventory():
     for path in sorted(VAULT.glob('*.cms')):
-        if path.is_file() and not path.is_symlink() and (FILE.fullmatch(path.name) or CODE.fullmatch(path.name)):
+        if path.is_file() and not path.is_symlink() and (FILE.fullmatch(path.name) or CODE.fullmatch(path.name) or GIT.fullmatch(path.name)):
             print(path.name,path.stat().st_size,sha(path))
 
 def pull(host):
@@ -201,12 +264,13 @@ if __name__=='__main__':
     ROOT.mkdir(mode=0o700,parents=True,exist_ok=True)
     VAULT.mkdir(mode=0o700,exist_ok=True)
     p=argparse.ArgumentParser()
-    p.add_argument('action',choices=['init','seal','verify','recover','pull','inventory'])
+    p.add_argument('action',choices=['init','seal','verify','recover','pull','inventory','git'])
     p.add_argument('file',nargs='?')
     p.add_argument('destination',nargs='?')
     a=p.parse_args()
     if a.action=='init': init()
     elif a.action=='inventory': inventory()
+    elif a.action=='git': git_snapshot(Path(a.file).resolve(strict=True))
     elif a.action=='pull': pull(a.file)
     elif a.action=='seal': seal_file(Path(a.file),a.destination)
     else: print(verify(Path(a.file),Path(a.destination).resolve() if a.action=='recover' else None))
