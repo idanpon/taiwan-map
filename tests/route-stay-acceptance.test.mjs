@@ -150,7 +150,7 @@ test('a new option inherits exactly the nights shared by all prior options',asyn
  const inherited=f.model().sources.placements.filter(q=>q.scope_id===added.scope);
  assert.deepEqual(inherited.map(q=>[q.item_id,plannedNights(q)]),[[p.item_id,[date(17)]]]);
 });
-test('shortening a common edge keeps private nights and removes an emptied alternative',async t=>{
+test('a checkout from the main timeline cuts the linked stay in every variant',async t=>{
  const f=await routeFixture(t),ids=extendedStayScenario(f);
  const source=()=>f.row('placements',ids.parkHotel.placement);
  const initial={start:date(14),end:date(17)};
@@ -159,12 +159,15 @@ test('shortening a common edge keeps private nights and removes an emptied alter
  const shorten=(end,fromCommon=true)=>stayPlan(f.model(),source(),{...initial,end:date(end),segment:{...initial,end:date(18)},fromCommon});
  assert.match(shorten(14).invalid,/позже заселения/);
  assert.match(shorten(13).invalid,/позже заселения/);
- assert.match(shorten(17,false).messages,/Войдут во все варианты[\s\S]*Обед у реки/);
- const mixed=shorten(16);
- assert.match(mixed.messages,/Ночи будут убраны[\s\S]*16–18 января[\s\S]*Ночи останутся[\s\S]*16–17 января[\s\S]*Вариант 2/);
- const plan=shorten(17);
+ const insideVariant=shorten(17,false);
+ assert.match(insideVariant.messages,/Войдут во все варианты[\s\S]*Обед у реки/);
+ const insidePreview=f.preview(insideVariant.commands).preview;
+ assert.deepEqual(insidePreview.changes.filter(c=>c.collection==='placements').map(c=>c.id),[source().id]);
+ const plan=shorten(16);
  assert.deepEqual(plan.blocking,[]);
- assert.match(plan.messages,/Ночи будут убраны[\s\S]*Вариант 3 · проживание исчезнет[\s\S]*Ночи останутся/);
+ assert.match(plan.messages,/Ночи будут убраны[\s\S]*16–18 января/);
+ assert.match(plan.messages,/Вариант 2 · проживание исчезнет/);
+ assert.match(plan.messages,/Вариант 3 · проживание исчезнет/);
  assert.doesNotMatch(plan.messages,/Обед у реки/);
  const result=f.preview(plan.commands);
  assert(result.preview.can_apply);
@@ -172,10 +175,66 @@ test('shortening a common edge keeps private nights and removes an emptied alter
  assert.match(summary.html,/Вариант 3[\s\S]*Жильё убрано из варианта/);
  f.apply(result);
  const m=f.model(),park=m.sources.placements.filter(p=>p.item_id===ids.parkHotel.item&&p.participation==='included');
- assert.deepEqual(park.map(p=>plannedNights(p)).sort(),[[date(14),date(15),date(16)],[date(16)]]);
+ assert.deepEqual(park.map(p=>plannedNights(p)),[[date(14),date(15)]]);
  assert.deepEqual(bookedNights(f.row('services',ids.riverService.service)),[18,19,20,21,22].map(date));
  const root=m.sources.scopes.find(scope=>!scope.parent_scope_id);
  assert(routeDayGroups(m,root.id,{focusDay:date(17)}).some(([,entries])=>entries.some(e=>e.row.item_id===ids.sharedLunch.item)));
+});
+for(const example of [
+ {edge:'checkout',day:18,phase:'Выезд',start:14,end:15,variants:[[16,17],[15,17]],remaining:[[14],[],[15]]},
+ {edge:'check-in',day:14,phase:'Заселение',start:17,end:18,variants:[[14,15,16],[14,16]],remaining:[[17],[],[16]]}
+])test(`shortening at the common ${example.edge} preserves a disjoint stay at the same hotel`,async t=>{
+ const f=await routeFixture(t),ids=extendedStayScenario(f);
+ const source=()=>f.row('placements',ids.parkHotel.placement);
+ const initial={start:date(14),end:date(17)};
+ f.write(stayPlan(f.model(),source(),{...initial,end:date(18),segment:initial,commonEnd:true}).commands);
+ const scopes=[ids.stayChoiceA,ids.stayChoiceB,ids.stayChoiceC].map(o=>o.scope);
+ const placements=()=>{
+  const rows=f.model().sources.placements;
+  return scopes.map(scope=>rows.find(p=>p.item_id===ids.parkHotel.item&&p.scope_id===scope&&p.participation==='included'));
+ };
+ if(example.edge==='check-in')f.write([f.change('placements',ids.streetHotel.placement,'set_participation',{participation:'excluded'})]);
+ const variants=placements().slice(1);
+ f.write(example.variants.map((days,i)=>f.change('placements',variants[i].id,'upsert_placement',{
+  key:'dates'+i,data:stayDateFields(days.map(date))
+ })));
+ const model=f.model(),root=model.sources.scopes.find(scope=>!scope.parent_scope_id),commonDay=date(example.day);
+ assert(routeDayGroups(model,root.id,{focusDay:commonDay}).some(([,entries])=>entries.some(e=>
+  e.row.id===source().id&&e.date===commonDay&&e.stayPhase===example.phase)));
+ const plan=stayPlan(model,source(),{
+  start:date(example.start),end:date(example.end),segment:{...initial,end:date(18)},fromCommon:true,commonDay
+ });
+ assert.deepEqual(plan.blocking,[]);
+ assert.doesNotMatch(plan.messages,/Вариант 3 · проживание исчезнет/);
+ f.write(plan.commands);
+ assert.deepEqual(placements().map(plannedNights),example.remaining.map(days=>days.map(date)));
+});
+test('extending a linked check-in checks other variants and preserves their checkouts',async t=>{
+ const f=await routeFixture(t),ids=extendedStayScenario(f);
+ const source=()=>f.row('placements',ids.parkHotel.placement);
+ const initial={start:date(14),end:date(17)};
+ f.write(stayPlan(f.model(),source(),{...initial,end:date(18),segment:initial,commonEnd:true}).commands);
+ const [second,third]=[ids.stayChoiceB,ids.stayChoiceC].map(o=>f.model().sources.placements
+  .find(p=>p.item_id===ids.parkHotel.item&&p.scope_id===o.scope));
+ f.write([
+  f.change('placements',ids.streetHotel.placement,'upsert_placement',{key:'street',data:stayDateFields([date(13)])}),
+  f.change('placements',second.id,'upsert_placement',{key:'second',data:stayDateFields([14,15].map(date))}),
+  f.change('placements',third.id,'upsert_placement',{key:'third',data:stayDateFields([14,15,16].map(date))})
+ ]);
+ const plan=()=>stayPlan(f.model(),source(),{
+  start:date(13),end:date(18),segment:{...initial,end:date(18)},fromCommon:true,commonDay:date(14)
+ });
+ const blocked=plan();
+ assert.deepEqual(blocked.blocking,['Ночи уже заняты в варианте']);
+ assert.match(blocked.messages,/13–14 января[\s\S]*Апартаменты на Старой улице[\s\S]*Вариант 2/);
+ assert.equal(blocked.commands.length,0);
+ f.write([f.change('placements',ids.streetHotel.placement,'set_participation',{participation:'excluded'})]);
+ const accepted=plan();
+ assert.deepEqual(accepted.blocking,[]);
+ assert.match(accepted.messages,/Ночи будут добавлены/);
+ f.write(accepted.commands);
+ const saved=[source(),f.row('placements',second.id),f.row('placements',third.id)];
+ assert.deepEqual(saved.map(p=>[p.date_start,p.date_end]),[18,16,17].map(end=>[date(13),date(end)]));
 });
 test('a shared hotel edits all options together and reports a conflict in an unselected tab',async t=>{
  const f=await routeFixture(t),ids=extendedStayScenario(f),p=f.row('placements',ids.riverHotel.placement);
