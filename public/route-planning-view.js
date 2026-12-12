@@ -6,7 +6,7 @@ import {purchaseKind,purchaseTask,purchaseTitle} from './route-purchase.js';
 import {compactWhen} from './route-time.js';
 import {preparationItemRow} from './route-preparation-view.js';
 import {escapeHtml as esc} from './client-runtime.js';
-import {routeIcon as icon,pill,pills,statePill,readinessPill,itemAppearance,iconBadge,actionButton,sharedOptionLabel} from './route-ui.js';
+import {routeIcon as icon,pill,pills,statePill,readinessPill,itemAppearance,iconBadge,actionButton,sharedOptionLabel,visitResultActions,visitResults} from './route-ui.js';
 import {dateLabel,monthDays} from './planning-model.js';
 import {live} from './planning-readiness.js';
 import {decisionActive} from './planning-scopes.js';
@@ -61,12 +61,14 @@ export function placementCard(model,p,{compact=false,shared=false,stayPhase='',d
  const places=s.placement_places.filter(l=>live(l)&&l.placement_id===p.id);
  const appearance=itemAppearance(s,i,p);
  const visit=i.kind==='visit'&&!compact;
- const mark=visit&&['done','cancelled'].includes(i.state)?`<span class="route-visit-mark" data-result="${i.state}">${icon(i.state==='done'?'complete':'skipped')}${i.state==='done'?'Состоялось':'Пропущено'}</span>`:'';
- const actions=visit&&allowed?`<div class="route-visit-actions" hidden>${btn('visit-result',i.id+':done','Состоялось','quiet','complete')}${btn('visit-result',i.id+':cancelled','Пропущено','quiet','skipped')}</div>`:'';
+ const result=visit&&['done','cancelled'].includes(i.state)?visitResults[i.state]:null;
+ const time=`<span class="route-time">${stayPhase?esc(stayPhase):icon('clock')+esc(compactWhen(p))}</span>`;
+ const timing=result?`<span class="route-visit-meta">${time}<span class="route-visit-mark" data-result="${i.state}">${icon(result.icon)}${result.label}</span></span>`:time;
+ const actions=visit&&allowed?`<div class="route-visit-actions" inert role="group" aria-label="Отметить посещение">${visitResultActions(p.id,i.state,{iconOnly:true})}</div>`:'';
  const start=p.date_start||p.date_end,end=p.date_end||start;
  const period=start?` data-route-start="${esc(start)}" data-route-end="${esc(end)}"`:'';
  const context=stayPhase?` data-stay-day="${esc(day)}"`:'';
- return `<article class="route-card" data-kind="${esc(i.kind)}" data-placement="${esc(p.id)}"${context}${period}><button type="button" class="route-card-open" data-route-action="open" data-id="placement:${esc(p.id)}"${context}>${iconBadge(appearance)}<span class="route-card-copy"><span class="route-time">${stayPhase?esc(stayPhase):icon('clock')+esc(compactWhen(p))}${mark}</span><strong class="route-card-name">${esc(i.title)}</strong>${shared?sharedOptionLabel():''}${places.length&&i.kind!=='stay'?`<span class="route-caption">${places.map(l=>esc(byId(s,'places',l.place_id)?.name||l.label_snapshot||'Место уточняется')).join(' / ')}</span>`:''}${!compact&&i.kind==='visit'&&i.note?`<span class="route-note">${esc(i.note)}</span>`:''}</span></button>${actions}${readinessRow(model,p,readiness)}</article>`;
+ return `<article class="route-card" data-kind="${esc(i.kind)}" data-placement="${esc(p.id)}"${context}${period}><button type="button" class="route-card-open" data-route-action="open" data-id="placement:${esc(p.id)}"${context}>${iconBadge(appearance)}<span class="route-card-copy">${timing}<strong class="route-card-name">${esc(i.title)}</strong>${shared?sharedOptionLabel():''}${places.length&&i.kind!=='stay'?`<span class="route-caption">${places.map(l=>esc(byId(s,'places',l.place_id)?.name||l.label_snapshot||'Место уточняется')).join(' / ')}</span>`:''}${!compact&&i.kind==='visit'&&i.note?`<span class="route-note">${esc(i.note)}</span>`:''}</span></button>${readinessRow(model,p,readiness)}${actions}</article>`;
 }
 export function taskCard(t,model){
  const s=model.sources,deadline=model.derived.deadlines.find(d=>d.task_id===t.id),assignee=s.users.find(u=>u.id===t.assignee_id);
@@ -79,7 +81,8 @@ export function ticketRequirementRow(requirement){
  return softRow({title:purchaseTitle(need)+' · '+context,metaHtml:pill(state,status==='satisfied'?'success':'warning'),icon:icon('ticket'),iconTone:status==='satisfied'?'success':'warning',
   attributes:`data-route-action="open" data-id="purchase:${esc(need.id)}"`});
 }
-function preparationEntries(model,filters){
+function preparationEntries(model,filters={}){
+ filters={...filters,state:filters.state||'active'};
  const tasks=preparationRows(model,filters),active=tasks.filter(t=>t.derived.applicable),inactive=tasks.filter(t=>!t.derived.applicable);
  const requirements=ticketRequirements(model,filters).filter(r=>!purchaseTask(model.sources,r.need));
  return {active,inactive,requirements,count:active.length+requirements.length};
@@ -115,15 +118,15 @@ export function calendar(model,{focusDay,today,calendarMonth,kind,state,search})
  return `<section id="route-calendar" class="route-month ui-panel" aria-label="Календарь поездки" data-weeks="${weeks}">${header}<div class="route-month-grid">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d=>`<span class="route-caption">${d}</span>`).join('')}${days}</div><div class="route-month-actions">${btn('day',today,'Сегодня','quiet')}${model.trip.start_date&&model.trip.start_date!==today?btn('day',model.trip.start_date,'К началу поездки','quiet'):''}</div></section>`;
 }
 const routeKinds={'':'Все типы',visit:'Посещения',stay:'Проживание',transport:'Переезды',decision:'Решения'};
-const routeStates={active:'Активные','':'Все',done:'Выполненные',cancelled:'Отменённые'};
+const routeStates={'':'Все',active:'Активные',done:'Выполненные',cancelled:'Отменённые'};
 function filtersHtml({kind,state,search,filtersOpen,comparing}){
- const count=Number(Boolean(kind))+Number(state!=='active');
+ const count=Number(Boolean(kind))+Number(Boolean(state));
  const fields=(field,label,options,value)=>`<label>${label}<select class="ui-field" data-route-filter="${field}">${Object.entries(options).map(([key,name])=>`<option value="${key}" ${key===value?'selected':''}>${name}</option>`).join('')}</select></label>`;
  const clearSearch=search?`<button type="button" class="ui-button ui-button--quiet ui-button--icon route-search-clear" data-route-action="clear-search" aria-label="Очистить поиск" title="Очистить поиск">${icon('close')}</button>`:'';
  return `<div class="route-search-controls"><div class="planner-search ui-field-group"><label for="route-search">${icon('search')}</label><input id="route-search" type="search" data-route-filter="search" placeholder="Найти в плане" aria-label="Поиск по плану" value="${esc(search)}">${clearSearch}</div>
  <div class="route-search-actions"><button type="button" class="ui-button ui-button--soft route-button" data-route-action="filters" aria-controls="route-filter-panel" aria-expanded="${filtersOpen}">${icon('sliders')}<span>Фильтры${count?' · '+count:''}</span></button><details class="route-more"><summary class="ui-button ui-button--quiet ui-button--icon route-button" aria-label="Ещё" title="Ещё">${icon('ellipsis')}</summary><div>${btn('registry','','Билеты и брони','quiet')}${btn('excluded','','Исключённые пункты','quiet')}${comparing?btn('reset-view','','Вернуться к рабочему маршруту','quiet'):''}</div></details></div></div>
  <div id="route-filter-panel" class="route-filter-panel" ${filtersOpen?'':'hidden'}>${fields('kind','Тип маршрута',routeKinds,kind)}${fields('state','Состояние',routeStates,state)}${btn('clear-filters','','Сбросить','quiet')}</div>
- ${count?`<div class="route-active-filters">${kind?btn('clear-kind','',esc(routeKinds[kind])+icon('close'),'quiet'):''}${state!=='active'?btn('clear-state','',esc(routeStates[state])+icon('close'),'quiet'):''}</div>`:''}`;
+ ${count?`<div class="route-active-filters">${kind?btn('clear-kind','',esc(routeKinds[kind])+icon('close'),'quiet'):''}${state?btn('clear-state','',esc(routeStates[state])+icon('close'),'quiet'):''}</div>`:''}`;
 }
 
 function routeDecisionCard(s,{row,options,option,branch},{focusDay,filtered,allowed,renderCard}){
@@ -162,10 +165,10 @@ function routeDecisionCard(s,{row,options,option,branch},{focusDay,filtered,allo
  </header>${panel}</section>`;
 }
 
-export function routeHtml(model,{focusDay,visibleDay=focusDay,today,calendarMonth=focusDay.slice(0,7),kind='',state='active',search='',choices={},prepMode='trip',allowed=false,calendarOpen=false,filtersOpen=false}){
+export function routeHtml(model,{focusDay,visibleDay=focusDay,today,calendarMonth=focusDay.slice(0,7),kind='',state='',search='',choices={},prepMode='trip',allowed=false,calendarOpen=false,filtersOpen=false}){
  const viewed=viewedModel(model,choices),s=viewed.sources,root=s.scopes.find(sc=>!sc.parent_scope_id&&live(sc));
  const filters={kind,state,search};
- const hasFilters=Boolean(kind||search.trim()||state!=='active');
+ const hasFilters=Boolean(kind||search.trim()||state);
  const card=(entry,compact=false)=>entry.type==='placement'?placementCard(viewed,entry.row,{compact,shared:entry.shared,stayPhase:entry.stayPhase,day:entry.date,allowed}):
   routeDecisionCard(model.sources,entry,{focusDay,filtered:hasFilters,allowed,renderCard:card});
  const prep={mode:prepMode,day:focusDay,search,state,allowed};

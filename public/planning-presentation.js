@@ -60,13 +60,16 @@ export function issueRefs(issue){
  return Object.entries(issue.refs||{}).flatMap(([key,id])=>key.endsWith('_id')&&typeof id==='string'?[{type:key.slice(0,-3),id}]:[]);
 }
 const technical=new Set(['id','trip_id','created_at','created_by','updated_at','updated_by','archived_by','version','approved_context_json','context_hash','place_match_context_hash','decision_mode','preparation_state_version','task_completion_key']);
+const projectedDateFields=new Set(['date_start','date_end','starts_at','ends_at','event_timezone','fixed_external','sort_order']);
 export function visibleChangeField(s,collection,row,key){
  return !technical.has(key)&&(!['title','label','description'].includes(key)||!routeNaming(s,collection,row));
 }
 export function presentChanges(changes,s){
  const projected=new Set(changes.filter(c=>c.collection==='placements').map(c=>(c.after||c.before).item_id));
+ const scheduled=new Set((s.placements||[]).filter(p=>p.archived_at==null).map(p=>p.item_id));
  return changes.map(c=>{
-  const display=row=>row?Object.fromEntries(Object.entries(row).filter(([key])=>visibleChangeField(s,c.collection,row,key)&&!(c.collection==='items'&&projected.has(c.id)&&['date_start','date_end','starts_at','ends_at','event_timezone','fixed_external','sort_order'].includes(key)))):null;
+  const hasPlacement=c.collection==='items'&&(projected.has(c.id)||scheduled.has(c.id)&&['visit','stay','transport'].includes((c.after||c.before).kind));
+  const display=row=>row?Object.fromEntries(Object.entries(row).filter(([key])=>visibleChangeField(s,c.collection,row,key)&&!(hasPlacement&&projectedDateFields.has(key)))):null;
   const before=display(c.before),after=display(c.after);
   const fields=[...new Set([...Object.keys(before||{}),...Object.keys(after||{})])].filter(k=>JSON.stringify(before?.[k])!==JSON.stringify(after?.[k]));
   return {entity:c.collection,id:c.id,name:labelFor({...s,[c.collection]:[...(s[c.collection]||[]).filter(r=>r.id!==c.id),c.after||c.before]},c.collection,c.id),action:c.before?'update':'create',fields,before,after};

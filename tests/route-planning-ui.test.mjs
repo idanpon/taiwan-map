@@ -262,6 +262,45 @@ test('form commands preserve metadata, exact zones and reject DST ambiguity; rou
  const service=serviceInput({kind:'admission',state:'confirmed',title:'Ticket',validity:'exact_start',starts_at:'2035-01-04T16:00',start_timezone:'Asia/Taipei',end_timezone:'Asia/Taipei',unit_type:'person',capacity_units:'2',cancellation_policy:'allowed',change_policy:'unknown',terms_notes:'Keep conditions'});
  f.write([{key:'booking',type:'record_booking',data:{category:'activity'}},{key:'service',type:'add_service',booking_id:{command:'booking',entity:'booking'},data:service}]);
 });
+
+test('visit marks retain the route interval and require confirmation only for a real ticket consequence',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),day='2035-01-04';
+ const dates=row=>[row.date_start,row.date_end,row.starts_at,row.ends_at];
+ const original=dates(f.row('placements',ids.lunch.placement));
+ const setState=(entry,state)=>f.preview([f.change('items',entry.item,'set_route_state',{state})]);
+ const prep=preparationHtml(f.model(),{state:'active'});
+ for(const state of ['cancelled','done','open']){
+  const change=setState(ids.lunch,state);
+  assert.equal(change.preview.can_apply,true);
+  assert.deepEqual(change.preview.allowed_acknowledgements,[]);
+  const displayed=presentChanges(change.preview.changes,f.model().sources).find(c=>c.id===ids.lunch.item);
+  assert.ok(displayed.fields.includes('state'));
+  assert.ok(!displayed.fields.some(field=>['date_start','date_end','starts_at','ends_at'].includes(field)));
+  f.apply(change);
+  const model=f.model();
+  assert.deepEqual(dates(f.row('placements',ids.lunch.placement)),original);
+  assert.equal(f.row('items',ids.lunch.item).state,state);
+  const html=routeHtml(model,{focusDay:day,today:day,allowed:true});
+  assert.ok(html.includes('data-placement="'+ids.lunch.placement+'"'));
+  assert.match(html,/<option value="" selected>Все<\/option>/);
+  assert.equal(preparationHtml(model,{state:''}),prep);
+  const card=placementCard(model,f.row('placements',ids.lunch.placement),{allowed:true});
+  assert.match(card,/route-visit-actions" inert role="group"/);
+  assert.equal((card.match(/data-route-action="visit-result"/g)||[]).length,2);
+  assert.ok(!card.includes('data-id="'+ids.lunch.placement+':'+state+'"'));
+  for(const opts of [{allowed:false},{allowed:true,compact:true}])assert.doesNotMatch(placementCard(model,f.row('placements',ids.lunch.placement),opts),/route-visit-actions/);
+ }
+ const ticket=setState(ids.tower,'cancelled');
+ assert.equal(ticket.preview.can_apply,true);
+ assert.ok(ticket.preview.allowed_acknowledgements.length);
+ assert.ok(ticket.preview.changes.some(c=>c.collection==='services'&&c.id===ids.ticket.service));
+ const scheduled=f.row('placements',ids.tower.placement);
+ f.apply(ticket);
+ f.apply(setState(ids.tower,'open'));
+ assert.deepEqual(dates(f.row('placements',ids.tower.placement)),dates(scheduled));
+ assert.equal(f.row('services',ids.ticket.service).state,'confirmed');
+ assert.equal(f.row('services',ids.ticket.service).route_disposition,null);
+});
 test('refresh resolves decision versions separately from item versions and supports indirect edit targets',async t=>{
  const f=await routeFixture(t),ids=routeUIScenario(f),s=f.model().sources;
  assert.deepEqual(commandVersionTarget({type:'choose_working',id:ids.decision.decision,expected_version:1},s),{collection:'decisions',id:ids.decision.decision});
@@ -360,7 +399,7 @@ test('date focus keeps surrounding route groups and shares filters with calendar
  ]);
  const m=f.model();
  const root=m.sources.scopes.find(s=>!s.parent_scope_id).id;
- const focusDay='2035-01-06',options={focusDay,today:'2035-01-04',state:'active'};
+ const focusDay='2035-01-06',options={focusDay,today:'2035-01-04',state:''};
  const away=routeDayGroups(m,root,options);
  assert.equal(away.find(([date])=>date==='2035-01-04')[1][0].stayPhase,'Заселение');
  assert.ok(away.some(([date])=>date===focusDay));

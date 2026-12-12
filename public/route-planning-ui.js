@@ -1,8 +1,8 @@
 import {newRequestId,fileHash} from './browser-crypto.js';
-import {installSwipeGesture} from './swipe-gesture.js';
+import {installRouteVisitSwipe} from './route-visit-swipe.js';
 import {changeSummary,routeCompositionSummary} from './route-change-summary.js';
 import {mountPdfPreview} from './route-pdf-preview.js';
-import {routeIcon as icon,entityHeading,iconBadge,disclosure,pill} from './route-ui.js';
+import {routeIcon as icon,entityHeading,iconBadge,disclosure,pill,visitResults,visitResultActions} from './route-ui.js';
 import {createPreparationEditors} from './route-preparation-editors.js';
 import {preparationPreview,preparationImpact} from './route-preparation-view.js';
 import {escapeHtml as esc} from './client-runtime.js';
@@ -207,12 +207,13 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   const today=options.today||display.today||new Date().toISOString().slice(0,10);
   const start=model.trip.start_date,end=model.trip.end_date;
   const focusDay=options.focusDay||display.focusDay||(start&&(today<start||end&&today>end)?start:today);
-  display={kind:'',state:'active',search:'',calendarOpen:false,filtersOpen:false,...display,...options,today,focusDay,
+  display={kind:'',state:'',search:'',calendarOpen:false,filtersOpen:false,...display,...options,today,focusDay,
    visibleDay:options.focusDay||display.visibleDay||focusDay};
   display.calendarMonth=options.calendarMonth||(options.focusDay?focusDay.slice(0,7):display.calendarMonth)||focusDay.slice(0,7);
   stopSidebarResize?.();
   stopCalendar?.();
   divider?.remove();
+  visitSwipe.close();
   manualMove.beforeRender();
   canvas.innerHTML=routeHtml(model,{...display,choices,prepMode,allowed});
   canvas.classList.add('route-canvas');
@@ -402,7 +403,19 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   previewContent.classList.toggle('route-decision-preview',decisionPreview);
   const applyLabel=draft.commands.length===1&&draft.commands[0].type==='accept_decision'?'Утвердить вариант':'Применить изменения';
   const preparationOnly=draft.commands.every(c=>['complete_preparation_task','change_preparation_link','resolve_legacy_decision','set_task_state'].includes(c.type)),affected=new Set(p.changes.map(c=>c.id)),visibleIssues=p.issues.filter(i=>i.blocking||p.allowed_acknowledgements.includes(i.key)||!['TRANSITION_ESTIMATE','DISTANCE_UNKNOWN_DEFAULT','DISTANCE_INCOMPLETE'].includes(i.code)&&(issueRefs(i).some(r=>affected.has(r.id))||!(p.before_derived?.issues||[]).some(old=>JSON.stringify(old)===JSON.stringify(i)))),otherIssues=p.issues.filter(i=>!visibleIssues.includes(i));
-  const changes=presentChanges(p.changes.filter(c=>c.collection!=='task_completion_exceptions'&&!(preparationOnly&&['preparation_links','task_prerequisites','decision_prerequisites'].includes(c.collection))),s),labels=sourceLabels(s),format=(v,key,row={})=>{if(v==null)return '—';if(['completed_at','archived_at'].includes(key)&&typeof v==='number')return new Date(v).toLocaleString('ru');if(key==='asset_id')return fileNames.get(v)||'Загруженный файл';if(['starts_at','ends_at','at'].includes(key)&&typeof v==='string')return when({at:v,timezone:row[key==='ends_at'?'end_timezone':'start_timezone']||row.timezone||row.event_timezone});if(typeof v==='boolean')return v?'Да':'Нет';if(key.endsWith('_json')){try{return format(JSON.parse(v),'');}catch{return String(v);}}if(Array.isArray(v))return v.map(x=>format(x,'')).join(', ')||'—';if(typeof v==='object')return Object.entries(v).filter(([k])=>k!=='schema_version').map(([k,v])=>(fieldNames[k]||k)+': '+format(v,k)).join('; ');return labels[v]||valueNames[v]||String(v);};
+  const changes=presentChanges(p.changes.filter(c=>c.collection!=='task_completion_exceptions'&&!(preparationOnly&&['preparation_links','task_prerequisites','decision_prerequisites'].includes(c.collection))),s),labels=sourceLabels(s);
+  const format=(v,key,row={})=>{
+   if(v==null)return '—';
+   if(key==='state'&&row.kind==='visit'&&Object.hasOwn(visitResults,v))return visitResults[v].label;
+   if(['completed_at','archived_at'].includes(key)&&typeof v==='number')return new Date(v).toLocaleString('ru');
+   if(key==='asset_id')return fileNames.get(v)||'Загруженный файл';
+   if(['starts_at','ends_at','at'].includes(key)&&typeof v==='string')return when({at:v,timezone:row[key==='ends_at'?'end_timezone':'start_timezone']||row.timezone||row.event_timezone});
+   if(typeof v==='boolean')return v?'Да':'Нет';
+   if(key.endsWith('_json')){try{return format(JSON.parse(v),'');}catch{return String(v);}}
+   if(Array.isArray(v))return v.map(x=>format(x,'')).join(', ')||'—';
+   if(typeof v==='object')return Object.entries(v).filter(([k])=>k!=='schema_version').map(([k,v])=>(fieldNames[k]||k)+': '+format(v,k)).join('; ');
+   return labels[v]||valueNames[v]||String(v);
+  };
   const summary=(decisionPreview?routeCompositionSummary(draft.commands[0],model.sources,s):'')+changeSummary(p,s),fieldDiff=changes.map(c=>`<section class="route-change"><h3>${esc(c.name)} <small>${esc(collectionLabels[c.entity]||'Связь')}</small></h3><dl>${c.fields.map(k=>`<dt>${esc(fieldNames[k]||k.replaceAll('_',' '))}</dt><dd>${c.before?esc(format(c.before[k],k,c.before))+' → ':''}${esc(format(c.after?.[k],k,c.after))}</dd>`).join('')}</dl></section>`).join('')||'<p>Изменений нет.</p>';
   const changeList=decisionPreview?`<div class="route-preview-changes">${fieldDiff}</div>`:fieldDiff;
   const acknowledgements=p.allowed_acknowledgements.map((key,i)=>`<label class="route-ack"><input type="checkbox" data-route-ack="${i}"><span>Я учитываю: ${esc(issueText(p.issues.find(i=>i.key===key)||{code:key}))}</span></label>`).join('');
@@ -554,7 +567,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  }
  const manualMove=createRoutePlanningDrag({canvas,getModel:()=>model,getDay:()=>display.focusDay,getZone,editable:()=>allowed,
   enabled:()=>Boolean(model)&&allowed&&!busy&&!document.querySelector('dialog[open]'),
-  cancelZone:document.getElementById('planning-drop-cancel'),onEnd:layout?.resetScrollTracking,
+  cancelZone:document.getElementById('planning-drop-cancel'),onStart:()=>visitSwipe.close(),onEnd:layout?.resetScrollTracking,
   mobile:()=>compact.matches,calendarOpen:()=>display.calendarOpen,
   openCalendar:()=>setMobileCalendar(true,{drag:true}),closeCalendar:()=>setMobileCalendar(false),
   pickDay,moveMonth,commit:commitManualMove,toast,editStay:(id,day)=>{selectedStayDay=day;return action('edit-slot',id);}});
@@ -572,8 +585,8 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    return;
   }
   if(name==='clear-kind')return render({kind:''});
-  if(name==='clear-state')return render({state:'active'});
-  if(name==='clear-filters')return render({kind:'',state:'active',search:''});
+  if(name==='clear-state')return render({state:''});
+  if(name==='clear-filters')return render({kind:'',state:'',search:''});
   if(name==='view-option'){
    const [decision,option]=id.split(':');
    return browseOption(decision,option,trigger);
@@ -599,10 +612,17 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    if(!item||!['sent','cancelled','impossible'].includes(result))return;
    return stage([{key:'outcome',type:'set_task_state',id:itemId,expected_version:item.version,state:result==='sent'?'in_progress':'done',...(result==='sent'?{}:{stay_outcome:result})}],'Обновить бронь','item:'+itemId);
   }
-  if(name==='visit-result'){
-   const [itemId,state]=id.split(':'),item=model.sources.items.find(i=>i.id===itemId);
-   if(!item||item.kind!=='visit'||!['done','cancelled'].includes(state)||item.state===state)return;
-   return stage([{key:'result',type:'set_route_state',id:itemId,expected_version:item.version,state}],state==='done'?'Состоялось':'Пропущено',null,{direct:true});
+  if(name==='route-state'||name==='visit-result'){
+   const [placementId,state]=id.split(':'),p=byId(model.sources,'placements',placementId),item=byId(model.sources,'items',p?.item_id);
+   if(item?.kind!=='visit'||item.archived_at!=null||p.archived_at!=null||p.participation!=='included')return;
+   if(name==='route-state'){
+    const currentLabel=(visitResults[item.state]||visitResults.open).label;
+    return show('Отметка посещения',`<p class="route-caption">${esc(item.title)} · ${currentLabel}</p><div class="route-actions">${visitResultActions(placementId,item.state)}</div>`);
+   }
+   if(!Object.hasOwn(visitResults,state)||item.state===state)return;
+   visitSwipe.close();
+   const label=visitResults[state].label,after=dialog.open?'placement:'+placementId:null;
+   return stage([{key:'result',type:'set_route_state',id:item.id,expected_version:item.version,state}],label,after,{direct:true,notice:{message:item.title+' · '+label}});
   }
   const choiceAction=choiceEditor.handle(name,id);
   if(choiceAction!==false)return choiceAction;
@@ -643,18 +663,15 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    render({filtersOpen:false});canvas.querySelector('[data-route-action="filters"]')?.focus({preventScroll:true});
   }
  });
- const visitSwipe=installSwipeGesture({surface:canvas,axis:'x',pointer:false,
-  enabled:target=>Boolean(allowed&&model&&!manualMove.moving&&!busy&&!dialog.open&&target.closest('.route-card[data-kind="visit"]')?.querySelector('.route-visit-actions')),
-  canStart:e=>!e.target.closest('.route-decision,.route-readiness,.route-visit-actions'),
-  onFinish:({dx,target})=>{if(Math.abs(dx)<42)return;const actions=target.closest('.route-card')?.querySelector('.route-visit-actions');if(actions)actions.hidden=dx>0;}
- });
+ const visitSwipe=installRouteVisitSwipe({canvas,document,
+  enabled:()=>Boolean(allowed&&model&&!manualMove.moving&&!busy&&!document.querySelector('dialog[open]'))});
  const optionSwipe=installRouteOptionNavigation({canvas,
   enabled:()=>Boolean(model)&&!manualMove.moving&&!busy&&!document.querySelector('dialog[open]'),
   navigateOption:browseOption});
  const dateSwipe=installRouteCalendarNavigation({canvas,
   enabled:()=>Boolean(model)&&!manualMove.moving&&!busy&&!document.querySelector('dialog[open]'),
   navigateMonth:moveMonth});
- return {update,render,open,edit:()=>editors.handle('new',''),canLeave:canClose,get active(){return Boolean(model)},get blocked(){return busy||dirty||dialog.open||preview.open},refreshDevices:()=>reminder?.updateDevices(),openHash(){const p=new URLSearchParams(location.hash.slice(1));for(const type of ['item','placement','placement-preparation','purchase','need','booking','service','decision','option','document','deadline'])if(p.has(type)){open(type,p.get(type));break;}},reset(){epoch++;stopSidebarResize?.();stopSidebarResize=null;stopCalendar?.();stopCalendar=null;calendarRowAdjustment=0;divider?.remove();divider=null;widthOwner.style.removeProperty('--sidebar-width-factor');visitSwipe.cancel();optionSwipe.cancel();dateSwipe.cancel();manualMove.reset();clearTimeout(refreshTimer);model=null;display={};choices={};prepMode='trip';draft=null;preparationEditors.reset();fileNames.clear();stack=[];setDirty(false);setBusy(false);discard.close();filePreview.close();preview.close();inspector.close();dialog.close();canvas.classList.remove('route-canvas');}};
+ return {update,render,open,edit:()=>editors.handle('new',''),canLeave:canClose,get active(){return Boolean(model)},get blocked(){return busy||dirty||dialog.open||preview.open},refreshDevices:()=>reminder?.updateDevices(),openHash(){const p=new URLSearchParams(location.hash.slice(1));for(const type of ['item','placement','placement-preparation','purchase','need','booking','service','decision','option','document','deadline'])if(p.has(type)){open(type,p.get(type));break;}},reset(){epoch++;stopSidebarResize?.();stopSidebarResize=null;stopCalendar?.();stopCalendar=null;calendarRowAdjustment=0;divider?.remove();divider=null;widthOwner.style.removeProperty('--sidebar-width-factor');visitSwipe.close();optionSwipe.cancel();dateSwipe.cancel();manualMove.reset();clearTimeout(refreshTimer);model=null;display={};choices={};prepMode='trip';draft=null;preparationEditors.reset();fileNames.clear();stack=[];setDirty(false);setBusy(false);discard.close();filePreview.close();preview.close();inspector.close();dialog.close();canvas.classList.remove('route-canvas');}};
 }
 const fieldNames={previous_item_id:'Предыдущий шаг',next_item_id:'Зависимая задача',selected_option_id:'Выбранный вариант',title:'Название',description:'Описание',note:'Заметка',state:'Состояние',label:'Название',kind:'Тип',priority:'Приоритет',assignee_id:'Ответственный',date_start:'Дата начала',date_end:'Дата окончания',starts_at:'Начало',ends_at:'Окончание',start_timezone:'Пояс начала',end_timezone:'Пояс окончания',precision:'Точность',part_of_day:'Часть дня',intended_duration_minutes:'Длительность, мин',order_key:'Порядок',commitment:'Утверждение времени',participation:'Участие',item_id:'Запись',placement_id:'Пункт',need_id:'Потребность',task_id:'Задача',service_id:'Услуга',booking_id:'Бронь',document_id:'Документ',option_id:'Вариант',decision_id:'Решение',working_option_id:'Рабочий вариант',accepted_option_id:'Принятый вариант',resolution:'Решение',provider_name:'Поставщик',reference:'Номер брони',category:'Категория',source_urls:'Источники',source_url:'Источник',validity:'Условия времени',capacity_units:'Количество',required_units:'Требуется единиц',allocated_units:'Используется единиц',unit_type:'Единицы',terms_json:'Условия',criteria_json:'Условия готовности',scope_id:'Участок',activation_scope_id:'Область подготовки',task_activation:'Применимость задачи',owner_scope_id:'Общий участок',owner_decision_id:'Владелец вариантов',archived_at:'Архивировано',completed_at:'Выполнено',at:'Момент',local_date:'Дата',timezone:'Часовой пояс',mode:'Способ',origin:'Источник срока',selection:'Выбор',role:'Роль места',place_id:'Место',label_snapshot:'Название места',expected_version:'Версия',relation:'Связь',required_task_id:'Блокирующая задача',required_option_id:'Необходимый вариант',other_option_id:'Другой вариант',reason:'Причина',external_url:'Ссылка',replaces_document_id:'Предыдущая версия',replaces_service_id:'Предыдущая услуга',asset_id:'Загруженный файл',hold_expires_at:'Временная бронь до',arrival_lead_minutes:'Прибыть заранее, мин',exit_allowance_minutes:'После окончания, мин',use_mode:'Использование',context_note:'Пояснение',lifecycle:'Актуальность',minimum_minutes:'Минимальный интервал',minutes:'Минуты',route_checked:'Маршрут проверен',from_placement_id:'От пункта',to_placement_id:'До пункта',action:'Действие',cancellation_policy:'Отмена',change_policy:'Изменения',notes:'Условия',min_duration_minutes:'Минимальная длительность',max_duration_minutes:'Максимальная длительность'};
 const valueNames={order:'Связь по порядку',required:'Обязательная задача',file:'Файл',link:'Внешняя ссылка',open:'Открыто',in_progress:'В работе',done:'Выполнено',cancelled:'Отменено',confirmed:'Подтверждено',held:'Временная бронь',pending:'Ожидает подтверждения',used:'Использовано',superseded:'Заменено',tentative:'Предварительно',approved:'Утверждено',included:'Включено',excluded:'Исключено',exact:'Точное',approximate:'Примерное',day:'Дата',unscheduled:'Без даты',exact_start:'Фиксировано начало',exact_interval:'Фиксирован интервал',date_range:'Диапазон дат',open_window:'Допустимое окно',unknown:'Неизвестно',active:'Требуется',retired:'Больше не требуется',waived:'Отказались',visit:'Посещение',task:'Подготовка',stay:'Проживание',transport:'Транспорт',decision:'Решение',accepted:'Принято',normal:'Обычный',person:'Человек',room:'Номер',group:'Группа',unspecified:'Не указаны',admission:'Вход',accommodation:'Проживание',exclusive:'Одно использование',shared:'Многоразовое',chosen:'Выбрано',candidate:'Кандидат',allowed:'Разрешено',forbidden:'Запрещено'};

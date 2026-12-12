@@ -12,7 +12,7 @@ const lanes='.route-list-day,.route-option-date';
 const cardSelector=':scope>.route-card,:scope>.route-decision';
 const insertionDelay=150;
 
-export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable,enabled,mobile,calendarOpen,openCalendar,closeCalendar,moveMonth,pickDay,commit,toast,editStay,cancelZone,onEnd}){
+export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable,enabled,mobile,calendarOpen,openCalendar,closeCalendar,moveMonth,pickDay,commit,toast,editStay,cancelZone,onStart,onEnd}){
  const records=new Map(),decorated=new Map(),emptyBranches=new Set(),calendarTargets=new Map();
  let source=null,sourceContext=null,active=null,released=null,hover=null,hoverTimer=0,nav='',navTimer=0;
  let calendarOpenedForDrag=false,lastPoint=null,pickedAt=null,outsidePoint=null;
@@ -210,6 +210,7 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
   scrollEdges,scrollAnchor,
   onBlocked(id,card){toast('Даты проживания меняются в карточке','neutral',{label:'Изменить даты',run:()=>editStay(id,card.dataset.stayDay)});},
   makePreview(id){
+   onStart?.();
    clear();released=null;runSource(id);register();
    if(cancelZone)cancelZone.hidden=false;
    return element(routeDropGhost({title:selectedName(),appearance:appearance()}));

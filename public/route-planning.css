@@ -687,10 +687,25 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 
 .route-readiness,button.route-readiness {padding:4px 8px;min-height:32px}
 .route-readiness .route-readiness-link {margin-inline-start:auto}
-.route-time,.route-visit-mark {display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
-.route-visit-mark {margin-inline-start:4px;color:light-dark(#23654f,#a0d2b7)}
-.route-visit-mark[data-result="cancelled"] {color:light-dark(#704965,#ddb3d4)}
-.route-visit-actions {display:flex;gap:8px;padding:4px 8px}
-.route-visit-actions[hidden] {display:none}
+.route-time { display:inline-flex; align-items:center; gap:4px; flex-wrap:wrap; }
+.route-card[data-kind="visit"] { --route-visit-skipped-ink:light-dark(#704965,#ddb3d4); }
+.route-visit-meta { display:flex; flex-wrap:wrap; align-items:center; gap:var(--ui-space-1) var(--ui-space-2); }
+.route-visit-mark { display:inline-flex; align-items:center; gap:var(--ui-space-1); font-size:var(--ui-text-caption); line-height:1.5; white-space:nowrap; color:light-dark(#23654f,#a0d2b7); }
+.route-visit-mark svg { width:14px; height:14px; flex:none; }
+.route-visit-mark[data-result="cancelled"] { color:var(--route-visit-skipped-ink); }
+.route-card:has(>.route-visit-actions) { position:relative; --route-visit-actions-width:calc(2 * (var(--ui-control) + var(--ui-space-4))); }
+.route-card[data-visit-open] { --route-visit-offset:calc(-1 * var(--route-visit-actions-width)); }
+.route-card:has(>.route-visit-actions)>.route-card-open { touch-action:pan-y pinch-zoom; }
+.route-card:has(>.route-visit-actions)>:is(.route-card-open,.route-readiness,.route-visit-actions) {
+ translate:var(--route-visit-offset,0px) 0;
+ transition:translate var(--ui-duration-selection) var(--ui-ease-selection);
+}
+.route-card[data-visit-swiping]>:is(.route-card-open,.route-readiness,.route-visit-actions) { transition:none; }
+.route-visit-actions { position:absolute; inset-block:0; inset-inline-start:100%; inline-size:var(--route-visit-actions-width); display:grid; grid-auto-flow:column; grid-auto-columns:1fr; }
+.route-visit-actions>.route-button { inline-size:auto; block-size:auto; padding:0; border:0; border-inline-start:1px solid var(--ui-border-panel); border-radius:0; --ui-action-fill:var(--ui-surface-soft); }
+.route-visit-actions>.route-button svg { width:var(--ui-icon-control); height:var(--ui-icon-control); }
+.route-visit-actions>.route-button:focus-visible { outline-offset:-3px; }
+.route-visit-actions>[data-visit-result="done"] { --ui-action-fill:var(--ui-success-action); color:var(--ui-success); }
+.route-visit-actions>[data-visit-result="cancelled"] { --ui-action-fill:color-mix(in srgb,var(--route-visit-skipped-ink) 13%,var(--ui-surface-panel)); color:var(--route-visit-skipped-ink); }
 .route-card:is([data-kind="stay"],[data-kind="transport"])>.route-card-open {padding-block:8px}
 @media(pointer:coarse){button.route-readiness {min-height:44px}}

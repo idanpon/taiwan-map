@@ -2,6 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {installSwipeGesture} from '../public/swipe-gesture.js';
 import {installPlanningNavigation,installRouteCalendarNavigation,installRouteOptionNavigation,createMonthWheelGesture} from '../public/planning-navigation.js';
 import {installSheetSwipe} from '../public/sheet-swipe.js';
+import {installRouteVisitSwipe} from '../public/route-visit-swipe.js';
 function surface(){
  const handlers={};return {handlers,addEventListener(type,fn,options){handlers[type+(options===true||options?.capture?'Capture':'')]=fn},setPointerCapture(){}};
 }
@@ -161,6 +162,57 @@ test('an initially vertical gesture stays native even if the finger later travel
  assert.equal(touch(canvas,'touchmove',102,190,20).prevented,undefined);
  assert.equal(touch(canvas,'touchmove',220,180,200).prevented,undefined);
  touch(canvas,'touchend',220,180,220);assert.deepEqual(finished,[]);
+});
+
+function visitSwipeFixture(){
+ const canvas=surface(),document=surface();let enabled=true;
+ const gesture=installRouteVisitSwipe({canvas,document,enabled:()=>enabled});
+ function card(withActions=true){
+  const attributes=new Set(),styles=new Map();
+  const face={closest:selector=>selector==='.route-card-open'?face:null};
+  const action={closest:()=>null};
+  const panel={inert:true,offsetWidth:120,contains:node=>node===action};
+  face.parentElement={querySelector:()=>withActions?panel:null,setAttribute:name=>attributes.add(name),removeAttribute:name=>attributes.delete(name),
+   style:{setProperty:(name,value)=>styles.set(name,value),removeProperty:name=>styles.delete(name)}};
+  return {face,action,panel,attributes,styles};
+ }
+ const swipe=(type,dx,dy,time,node)=>touch(canvas,type,200+dx,100+dy,time,{node});
+ return {canvas,document,card,gesture,swipe,setEnabled:value=>{enabled=value;}};
+}
+
+test('visit actions follow horizontal touch and settle without exposing buttons to a stray tap',()=>{
+ const f=visitSwipeFixture(),first=f.card(),second=f.card();
+ f.swipe('touchstart',0,0,0,first.face);
+ assert.equal(f.swipe('touchmove',-50,2,50,first.face).prevented,true);
+ assert.equal(first.styles.get('--route-visit-offset'),'-50px');
+ assert.equal(first.panel.inert,true);
+ f.swipe('touchend',-50,2,100,first.face);
+ assert.equal(first.attributes.has('data-visit-open'),true);
+ assert.equal(first.styles.size,0);
+ assert.equal(first.panel.inert,false);
+ f.swipe('touchstart',0,0,150,second.face);f.swipe('touchmove',-60,0,200,second.face);f.swipe('touchend',-60,0,250,second.face);
+ assert.equal(first.panel.inert,true);
+ assert.equal(second.panel.inert,false);
+ f.swipe('touchstart',0,0,300,second.face);f.swipe('touchmove',60,0,350,second.face);
+ assert.equal(second.styles.get('--route-visit-offset'),'-60px');
+ f.swipe('touchend',60,0,400,second.face);
+ assert.equal(second.panel.inert,true);
+ assert.equal(second.attributes.size,0);
+});
+
+test('visit action reveal leaves vertical scroll, option cards and an active drag available',()=>{
+ const f=visitSwipeFixture(),row=f.card(),branch=f.card(false);
+ for(const [node,dx,dy] of [[row.face,-4,65],[branch.face,-90,0]]){
+  f.swipe('touchstart',0,0,0,node);
+  assert.equal(f.swipe('touchmove',dx,dy,70,node).prevented,undefined);
+  f.swipe('touchend',dx,dy,100,node);
+  assert.equal(row.attributes.size,0);
+ }
+ f.swipe('touchstart',0,0,200,row.face);f.swipe('touchmove',-20,0,230,row.face);
+ f.setEnabled(false);
+ assert.equal(f.swipe('touchmove',-100,0,650,row.face).prevented,undefined);
+ assert.equal(row.styles.size,0);
+ assert.equal(row.panel.inert,true);
 });
 test('a week table with native horizontal overflow never claims touch gestures',()=>{
  const canvas=surface(),document=surface(),moves=[],area={scrollWidth:980,clientWidth:393},node={closest:s=>s.includes('[data-planning-scroll]')?area:null};

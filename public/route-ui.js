@@ -111,3 +111,18 @@ export function actionButton(action,id,label,style='quiet',symbol=null){
  const name=symbol??actionIcons[action],text=String(label).replace(/^[＋+]\s*/, '');
  return `<button type="button" class="ui-button ui-button--${style} route-button" data-route-action="${esc(action)}" data-id="${esc(id||'')}">${name?routeIcon(name):''}<span>${text}</span></button>`;
 }
+
+export const visitResults={
+ open:{label:'Запланировано',icon:'undo'},
+ cancelled:{label:'Пропущено',icon:'skipped'},
+ done:{label:'Состоялось',icon:'complete'}
+};
+
+export function visitResultActions(placementId,state,{iconOnly=false}={}){
+ const current=Object.hasOwn(visitResults,state)?state:'open';
+ return Object.entries(visitResults).filter(([result])=>result!==current).map(([result,{label,icon}])=>{
+  const id=placementId+':'+result;
+  return iconOnly?`<button type="button" class="ui-button ui-button--quiet ui-button--icon route-button" data-route-action="visit-result" data-visit-result="${result}" data-id="${esc(id)}" aria-label="${label}" title="${label}">${routeIcon(icon)}</button>`:
+   actionButton('visit-result',id,label,'soft',icon);
+ }).join('');
+}
