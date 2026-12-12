@@ -56,7 +56,9 @@ function readinessRow(model,p,{status,scheduleIssues}){
  const target=checks.length===1?checks[0].target:'placement-preparation:'+p.id;
  return `<button type="button" class="route-readiness ui-button-feedback" data-route-action="open" data-id="${esc(target)}">${readinessPill(state)}<span class="route-readiness-link">${done} из ${checks.length}</span></button>`;
 }
-export function placementCard(model,p,{compact=false,shared=false,stayPhase='',day='',allowed=false}={}){
+const stayTransferPath='M12 5v14M7.333 14.333 12 19l4.667-4.667';
+const stayTransferArrow=`<svg class="route-icon route-stay-transfer-arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="route-stay-transfer-outline" d="${stayTransferPath}"/><path d="${stayTransferPath}"/></svg>`;
+export function placementCard(model,p,{compact=false,shared=false,stayPhase='',day='',allowed=false,afterCheckout=false}={}){
  const s=model.sources,i=byId(s,'items',p.item_id),readiness=placementStatus(model,p);
  const places=s.placement_places.filter(l=>live(l)&&l.placement_id===p.id);
  const appearance=itemAppearance(s,i,p);
@@ -69,7 +71,8 @@ export function placementCard(model,p,{compact=false,shared=false,stayPhase='',d
  const period=start?` data-route-start="${esc(start)}" data-route-end="${esc(end)}"`:'';
  const context=stayPhase?` data-stay-day="${esc(day)}"`:'';
  const face=`<button type="button" class="route-card-open" data-route-action="open" data-id="placement:${esc(p.id)}"${context}>${iconBadge(appearance)}<span class="route-card-copy">${timing}<strong class="route-card-name">${esc(i.title)}</strong>${shared?sharedOptionLabel():''}${places.length&&i.kind!=='stay'?`<span class="route-caption">${places.map(l=>esc(byId(s,'places',l.place_id)?.name||l.label_snapshot||'Место уточняется')).join(' / ')}</span>`:''}${!compact&&i.kind==='visit'&&i.note?`<span class="route-note">${esc(i.note)}</span>`:''}</span></button>${readinessRow(model,p,readiness)}`;
- const content=actions?`<div class="route-visit-clip"><div class="route-visit-track"><div class="route-visit-frame">${face}</div>${actions}</div></div>`:face;
+ const content=actions?`<div class="route-visit-clip"><div class="route-visit-track"><div class="route-visit-frame">${face}</div>${actions}</div></div>`:
+  afterCheckout?`<div class="route-stay-transfer-body">${face}</div>${stayTransferArrow}`:face;
  return `<article class="route-card${actions?' route-visit-row':''}" data-kind="${esc(i.kind)}" data-placement="${esc(p.id)}"${context}${period}>${content}</article>`;
 }
 export function taskCard(t,model){
@@ -131,7 +134,7 @@ function filtersHtml({kind,state,search,filtersOpen,comparing}){
  ${count?`<div class="route-active-filters">${kind?btn('clear-kind','',esc(routeKinds[kind])+icon('close'),'quiet'):''}${state?btn('clear-state','',esc(routeStates[state])+icon('close'),'quiet'):''}</div>`:''}`;
 }
 
-function routeDecisionCard(s,{row,options,option,branch},{focusDay,filtered,allowed,renderCard}){
+function routeDecisionCard(s,{row,options,option,branch},{focusDay,filtered,allowed,renderEntries}){
  const original=byId(s,'decisions',row.id);
  const headingId='route-decision-title-'+row.id,panelId='route-option-panel-'+row.id;
  const tabId=optionId=>'route-option-tab-'+optionId;
@@ -151,7 +154,7 @@ function routeDecisionCard(s,{row,options,option,branch},{focusDay,filtered,allo
   `<button type="button" class="ui-button ui-button--quiet route-button route-nav-button" role="tab" id="${esc(tabId(candidate.id))}" aria-controls="${esc(panelId)}" aria-selected="${i===index}" tabindex="${i===index?0:-1}" data-route-action="view-option" data-id="${esc(row.id+':'+candidate.id)}" aria-label="${routeOptionName(i+1)}${i===workingIndex?(accepted?', рабочий, утверждён':', рабочий'):''}" ${i===workingIndex?'data-working':''}><span class="planning-day-number">${i+1}</span></button>`
  ).join('')}</div>`:'';
  const days=groupRouteEntries(branch).map(([day,entries])=>
-  `<section class="route-option-date" data-route-branch-date="${day}" ${day===focusDay?'data-selected="true"':''}><h5 class="route-date" tabindex="-1">${day==='9999'?'Без даты':esc(dateLabel(day))}</h5>${entries.map(entry=>renderCard(entry,true)).join('')}</section>`
+  `<section class="route-option-date" data-route-branch-date="${day}" ${day===focusDay?'data-selected="true"':''}><h5 class="route-date" tabindex="-1">${day==='9999'?'Без даты':esc(dateLabel(day))}</h5>${renderEntries(entries,true)}</section>`
  ).join('');
  const navigation=tabs?`<div class="route-option-navigation">${arrow('previous',previous,'left','Предыдущий вариант')}${tabs}${arrow('next',next,'right','Следующий вариант')}</div>`:'';
  const swipe=options.length>1?` data-route-swipe="${esc(row.id)}" data-prev="${esc(previous?.id||'')}" data-next="${esc(next?.id||'')}"`:'';
@@ -171,15 +174,23 @@ export function routeHtml(model,{focusDay,visibleDay=focusDay,today,calendarMont
  const viewed=viewedModel(model,choices),s=viewed.sources,root=s.scopes.find(sc=>!sc.parent_scope_id&&live(sc));
  const filters={kind,state,search};
  const hasFilters=Boolean(kind||search.trim()||state);
- const card=(entry,compact=false)=>entry.type==='placement'?placementCard(viewed,entry.row,{compact,shared:entry.shared,stayPhase:entry.stayPhase,day:entry.date,allowed}):
-  routeDecisionCard(model.sources,entry,{focusDay,filtered:hasFilters,allowed,renderCard:card});
+ const renderEntries=(entries,compact=false)=>{
+  const stays=entries.filter(entry=>entry.stayPhase&&byId(s,'items',entry.row.item_id)?.state!=='cancelled');
+  const [checkout,checkin]=stays;
+  const transfer=stays.length===2&&checkout.stayPhase==='Выезд'&&checkin.stayPhase==='Заселение'&&checkout.row.item_id!==checkin.row.item_id;
+  return entries.map((entry,index)=>{
+   if(entry.type!=='placement')return routeDecisionCard(model.sources,entry,{focusDay,filtered:hasFilters,allowed,renderEntries});
+   const afterCheckout=transfer&&entry===checkin&&entries[index-1]===checkout;
+   return placementCard(viewed,entry.row,{compact,shared:entry.shared,stayPhase:entry.stayPhase,day:entry.date,allowed,afterCheckout});
+  }).join('');
+ };
  const prep={mode:prepMode,day:focusDay,search,state,allowed};
  const taskCount=preparationCount(model,prep);
  const groups=root?routeDayGroups(viewed,root.id,{focusDay,...filters}):[];
  const days=groups.map(([date,entries])=>{
   const filtered=!entries.length&&hasFilters;
   const selected=date===focusDay;
-  return `<section class="route-list-day" data-route-date="${date}" ${selected?'data-selected="true"':''}><h3 class="route-date" tabindex="-1">${date==='9999'?'Без даты':esc(dateLabel(date))}${date===today?pill('Сегодня','accent'):''}</h3>${entries.map(entry=>card(entry)).join('')||
+  return `<section class="route-list-day" data-route-date="${date}" ${selected?'data-selected="true"':''}><h3 class="route-date" tabindex="-1">${date==='9999'?'Без даты':esc(dateLabel(date))}${date===today?pill('Сегодня','accent'):''}</h3>${renderEntries(entries)||
    `<div class="route-empty"><p>${filtered?'На эту дату нет совпадений.':'На этот день планов нет'}</p>${filtered?btn('clear-filters','','Сбросить фильтры','quiet'):''}</div>`}</section>`;
  }).join('');
  const toolbar=`<div class="route-agenda-controls">${filtersHtml({kind,state,search,filtersOpen,comparing:Object.keys(choices).length>0})}</div>`;

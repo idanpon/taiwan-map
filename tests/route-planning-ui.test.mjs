@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routeFixture,ref} from './route-ui-fixture.mjs';
-import {manualRouteDemoScenario,routeUIScenario} from './route-ui-scenario.mjs';
+import {extendedStayScenario,manualRouteDemoScenario,routeUIScenario} from './route-ui-scenario.mjs';
 import {routeHtml,placementCard,preparationHtml} from '../public/route-planning-view.js';
+import {stayPlan} from '../public/route-stay-editor.js';
 import {detail,registry} from '../public/route-planning-details.js';
 import {attachmentBindings,attachmentUses,localAttachmentCommands} from '../public/route-attachments.js';
 import {viewedModel,calendarFacts,preparationRows,routeDayGroups,slotInput,instantInput,commandVersionTarget} from '../public/route-planning-model.js';
@@ -429,6 +430,25 @@ test('date focus keeps surrounding route groups and shares filters with calendar
  const cancelled=f.model();
  assert.equal(calendarFacts(cancelled,'2035-01-04',{kind:'visit',state:'cancelled'}).count,1);
  assert.ok(routeDayGroups(cancelled,root,{...options,focusDay:'2035-01-04',kind:'visit',state:'cancelled'})[0][1].some(e=>e.row.id===ids.lunch.placement));
+});
+
+test('a same-day lodging transfer follows the visible pair from a variant into the main feed',async t=>{
+ const f=await routeFixture(t), ids=extendedStayScenario(f);
+ const day='2035-01-16', options={focusDay:day,today:'2035-01-04'};
+ const choiceId=ids.stayChoice.decision, second=ids.stayChoiceB.option;
+ const source=f.row('placements',ids.parkHotel.placement);
+ f.write(stayPlan(f.model(),source,{
+  start:day,end:'2035-01-17',segment:{start:'2035-01-14',end:'2035-01-17'},mode:'copy',selected:new Set([second])
+ }).commands);
+ const pair=/Выезд[\s\S]*Апартаменты на Старой улице[\s\S]*Заселение[\s\S]*Отель у парка[\s\S]*route-stay-transfer-arrow"[^>]*aria-hidden="true"[^>]*focusable="false"/;
+ const visibleVariant={...options,choices:{[choiceId]:second}};
+ assert.match(routeHtml(f.model(),visibleVariant),pair);
+ assert.doesNotMatch(routeHtml(f.model(),options),/route-stay-transfer-arrow/);
+ assert.doesNotMatch(routeHtml(f.model(),{...visibleVariant,search:'на Старой улице'}),/route-stay-transfer-arrow/);
+ f.write([f.change('decisions',choiceId,'choose_working',{option_id:second})]);
+ f.write([f.change('decisions',choiceId,'accept_decision')]);
+ const mainDay=routeHtml(f.model(),options).match(new RegExp(`<section class="route-list-day" data-route-date="${day}"[^>]*>([\\s\\S]*?)</section>`))?.[1];
+ assert.match(mainDay??'',pair);
 });
 
 test('the tabbed decision keeps only the viewed placements on their dates inside it, with generated copy',async t=>{
