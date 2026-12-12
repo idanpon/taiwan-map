@@ -27,7 +27,7 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
   for(const card of elements(canvas,'.route-agenda [data-placement]')){
    const p=byId(sources(),'placements',card.dataset.placement),i=byId(sources(),'items',p?.item_id);
    if(!editable()||p?.participation!=='included'||['done','cancelled'].includes(i?.state))continue;
-   const open=card.querySelector(':scope>.route-card-open');
+   const open=card.querySelector('.route-card-open');
    card.dataset.dragItem=p.id;open.dataset.item=p.id;
    if(i.kind==='stay'){
     open.title='Даты проживания меняются в карточке';

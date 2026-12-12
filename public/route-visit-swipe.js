@@ -1,10 +1,7 @@
 import {installSwipeGesture} from './swipe-gesture.js';
 
-const actions=card=>card?.querySelector(':scope>.route-visit-actions');
-function cardFor(target){
- const card=target.closest('.route-card-open')?.parentElement;
- return actions(card)?card:null;
-}
+const actions=card=>card.querySelector('.route-visit-actions');
+const cardFor=target=>target.closest?.('.route-card-open')?.closest('.route-visit-row');
 
 export function installRouteVisitSwipe({canvas,document,enabled}){
  const threshold=42;
@@ -52,7 +49,7 @@ export function installRouteVisitSwipe({canvas,document,enabled}){
   if(event.key!=='Escape'||event.defaultPrevented||!opened)return;
   const card=opened,hadFocus=actions(card).contains(document.activeElement);
   close();
-  if(hadFocus)card.querySelector(':scope>.route-card-open')?.focus({preventScroll:true});
+  if(hadFocus)card.querySelector('.route-card-open')?.focus({preventScroll:true});
   event.preventDefault();
  });
  return {close};

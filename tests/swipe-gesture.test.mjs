@@ -169,11 +169,11 @@ function visitSwipeFixture(){
  const gesture=installRouteVisitSwipe({canvas,document,enabled:()=>enabled});
  function card(withActions=true){
   const attributes=new Set(),styles=new Map();
-  const face={closest:selector=>selector==='.route-card-open'?face:null};
   const action={closest:()=>null};
   const panel={inert:true,offsetWidth:120,contains:node=>node===action};
-  face.parentElement={querySelector:()=>withActions?panel:null,setAttribute:name=>attributes.add(name),removeAttribute:name=>attributes.delete(name),
+  const row={querySelector:()=>withActions?panel:null,setAttribute:name=>attributes.add(name),removeAttribute:name=>attributes.delete(name),
    style:{setProperty:(name,value)=>styles.set(name,value),removeProperty:name=>styles.delete(name)}};
+  const face={closest:selector=>selector==='.route-card-open'?face:selector==='.route-visit-row'&&withActions?row:null};
   return {face,action,panel,attributes,styles};
  }
  const swipe=(type,dx,dy,time,node)=>touch(canvas,type,200+dx,100+dy,time,{node});
