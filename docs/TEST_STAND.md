@@ -9,7 +9,8 @@
 
 ## Действующее размещение
 
-25 ноября 2026 года опубликована сборка `df6b808eb2a2`. Служба
+25 ноября 2026 года опубликована сборка `df6b808eb2a2`. С 26 ноября на
+стенде работает сборка `70b024e66bc5` с правкой перетаскивания. Служба
 `taiwan-map-test.service` включена в автозапуск и слушает
 `127.0.0.1:18081`. Node берётся из
 `/opt/node-v24.22.0-linux-x64/bin/node`. Исходный bundle демопоездки хранится
@@ -32,7 +33,7 @@ origin. Пакет собирается из проверенного комми
 выпуска укажите его проверенный коммит.
 
 ```sh
-rev=$(git rev-parse df6b808eb2a2)
+rev=$(git rev-parse 70b024e66bc5)
 archive=taiwan-map-test-$rev.tar.gz
 git archive --format=tar --prefix="taiwan-map-test-$rev/" "$rev" | gzip -n > "$archive"
 shasum -a 256 "$archive" > "$archive.sha256"
