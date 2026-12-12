@@ -16,7 +16,7 @@ test('compact route time retains local dates, different zones and approximate pr
 });
 test('time preview names each changed item and preserves both old and new times',async t=>{
  const f=await routeFixture(t),ids=routeUIScenario(f),before=f.row('placements',ids.walk.placement),after={...before,starts_at:'2035-01-04T07:30:00.000Z',ends_at:'2035-01-04T08:30:00.000Z'};
- const html=changeSummary({changes:[{collection:'placements',id:before.id,before,after}]},f.model().sources);
+ const {html}=changeSummary({changes:[{collection:'placements',id:before.id,before,after}]},f.model().sources);
  assert.match(html,/Прогулка по Синьи/);assert.match(html,/15:00/);assert.match(html,/15:30/);assert.match(html,/Сейчас/);assert.match(html,/После переноса/);
 });
 test('the mobile date caption can follow the feed without selecting a new calendar day',async t=>{

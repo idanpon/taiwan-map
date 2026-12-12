@@ -606,6 +606,10 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-shift-times { display:grid; grid-template-columns:minmax(0,1fr) 20px minmax(0,1fr); gap:12px; align-items:center; margin-top:12px; font-size:13px; }
 .route-shift-times small { display:block; color:var(--ui-text-muted); margin-bottom:4px; }
 .route-shift-times svg { width:20px; height:20px; color:var(--ui-text-muted); }
+.route-stay-shift { margin-top:var(--ui-space-3); }
+.route-stay-shift+.route-stay-shift { border-top:1px solid var(--ui-border-panel); padding-top:var(--ui-space-3); }
+.route-stay-shift>.route-caption { margin:0 0 var(--ui-space-1); }
+.route-stay-shift>.route-shift-times { margin:0; }
 @media(max-width:380px) { .route-shift-times { grid-template-columns:minmax(0,1fr); gap:8px; } .route-shift-times>svg { transform:rotate(90deg); } }
 
 .planning-model-3 :is(.planner-toolbar,.planner-filter-row,.planner-navigation) { display:none; }

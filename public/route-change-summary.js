@@ -1,14 +1,52 @@
 import {ticketUseSummary} from './route-ticket-review.js';
 import {compactWhen} from './route-time.js';
 import {escapeHtml as esc} from './client-runtime.js';
-import {when,labelFor,serviceStateLabels} from './planning-presentation.js';
+import {when,labelFor,serviceStateLabels,routeOptions} from './planning-presentation.js';
+import {nightRanges,plannedNights} from './planning-stay-nights.js';
 import {routeIcon as icon,iconBadge,pill,pills,itemAppearance} from './route-ui.js';
 
 function timeShiftTimes(before,after){
- return `<div class="route-shift-times"><div><small>Сейчас</small><span>${esc(compactWhen(before))}</span></div>${icon('transport')}<div><small>После переноса</small><span>${esc(compactWhen(after))}</span></div></div>`;
+ return `<div class="route-shift-times"><div><small>Сейчас</small><span>${esc(before)}</span></div>${icon('transport')}<div><small>После переноса</small><span>${esc(after)}</span></div></div>`;
 }
 
-// Human summary of the actual preview. The complete field diff stays available.
+const variantList=new Intl.ListFormat('ru');
+const shiftSection=(title,cards)=>cards.length?`<section class="route-section"><h3>${title}</h3><div class="route-shift-list">${cards.join('')}</div></section>`:'';
+
+function stayDateShifts(changes,sources,items){
+ const stays=new Map(),placementIds=new Set();
+ for(const c of changes){
+  const item=items.get(c.after.item_id);
+  if(item?.kind!=='stay')continue;
+  const before=nightRanges(plannedNights(c.before)),after=nightRanges(plannedNights(c.after));
+  const beforeKey=JSON.stringify(before),afterKey=JSON.stringify(after);
+  if(beforeKey===afterKey)continue;
+  placementIds.add(c.id);
+  if(!stays.has(item.id))stays.set(item.id,{item,placement:c.after,transitions:new Map()});
+  const {transitions}=stays.get(item.id);
+  const key=beforeKey+'>'+afterKey;
+  if(!transitions.has(key))transitions.set(key,{before,after,sample:c,scopeIds:new Set()});
+  transitions.get(key).scopeIds.add(c.after.scope_id);
+ }
+ if(!stays.size)return {html:'',placementIds};
+ const scopes=new Map(sources.scopes.map(scope=>[scope.id,scope.option_id]));
+ const cards=[...stays.values()].map(({item,placement,transitions})=>{
+  const numbers=new Map(routeOptions(sources,item.route_owner_decision_id).map((option,index)=>[option.id,index+1]));
+  const groups=[...transitions.values()].map(group=>({
+   ...group,variants:[...group.scopeIds].map(id=>numbers.get(scopes.get(id))).filter(Boolean).sort((a,b)=>a-b)
+  })).sort((a,b)=>(a.variants[0]||0)-(b.variants[0]||0));
+  const rows=groups.map(({before,after,sample,variants})=>{
+   const years=new Set([...before,...after].flatMap(({start,end})=>[start.slice(0,4),end.slice(0,4)]));
+   const year=years.size>1;
+   const label=(ranges,row)=>ranges.length?ranges.map(({start,end})=>compactWhen({date_start:start,date_end:end},{year})).join(', '):compactWhen(row,{year});
+   const variant=variants.length?`<p class="route-caption">${variants.length===1?'Вариант':'Варианты'} ${esc(variantList.format(variants.map(String)))}</p>`:'';
+   return `<div class="route-stay-shift">${variant}${timeShiftTimes(label(before,sample.before),label(after,sample.after))}</div>`;
+  }).join('');
+  return `<article class="route-shift"><header>${iconBadge(itemAppearance(sources,item,placement))}<h4>${esc(item.title)}</h4></header>${rows}</article>`;
+ });
+ return {html:shiftSection('Изменение дат проживания',cards),placementIds};
+}
+
+// Use the same placement IDs to remove dates already shown in the summary.
 export function changeSummary(preview,sources){
  const createdServices=preview.changes.filter(c=>c.collection==='services'&&!c.before&&c.after);
  const services=createdServices.map(c=>{
@@ -16,8 +54,14 @@ export function changeSummary(preview,sources){
   const documents=sources.booking_documents.filter(l=>l.archived_at==null&&(l.service_id===service.id||!l.service_id&&l.booking_id===service.booking_id)).map(l=>sources.documents.find(d=>d.id===l.document_id)).filter(Boolean);
   return `<section class="route-change-summary"><header>${iconBadge({icon:icon(service.kind==='stay'?'bed-double':'ticket'),tone:service.kind==='stay'?'lodging':'accent'})}<div><h3>${esc(service.title)}</h3>${pills([pill(serviceStateLabels[service.state]||service.state,service.state==='confirmed'?'success':'neutral',service.state==='confirmed'?'complete':'ticket')])}</div></header><p class="route-detail-time">${icon('clock')}${esc(when(service))}</p>${needs.length?`<p class="route-caption">Для: ${needs.map(esc).join(' · ')}</p>`:'<p class="route-caption">В реестре, без привязки к пункту</p>'}<div class="route-preview-documents">${documents.map(d=>`<p>${icon(d.kind==='file'?'file':'link')}<span>${esc(d.title)}<small>${d.kind==='file'?'Файл':'Ссылка'} · Доступ участникам поездки</small></span></p>`).join('')||'<p class="route-caption">Документ можно добавить позже.</p>'}</div></section>`;
  }).join('');
- const moves=preview.changes.filter(c=>c.collection==='placements'&&c.before&&c.after&&['starts_at','ends_at','date_start','date_end','precision'].some(k=>c.before[k]!==c.after[k]));
- const shifts=moves.length?`<section class="route-section"><h3>Изменение времени</h3><div class="route-shift-list">${moves.map(c=>{const item=sources.items.find(i=>i.id===c.after.item_id);return `<article class="route-shift"><header>${iconBadge(itemAppearance(sources,item,c.after))}<h4>${esc(item?.title||'Пункт маршрута')}</h4></header>${timeShiftTimes(c.before,c.after)}</article>`;}).join('')}</div></section>`:'';
+ const items=new Map(sources.items.map(item=>[item.id,item]));
+ const placements=preview.changes.filter(c=>c.collection==='placements'&&c.before&&c.after);
+ const stays=stayDateShifts(placements,sources,items);
+ const moves=placements.filter(c=>!stays.placementIds.has(c.id)&&['starts_at','ends_at','date_start','date_end','precision'].some(k=>c.before[k]!==c.after[k]));
+ const shifts=shiftSection('Изменение времени',moves.map(c=>{
+  const item=items.get(c.after.item_id);
+  return `<article class="route-shift"><header>${iconBadge(itemAppearance(sources,item,c.after))}<h4>${esc(item?.title||'Пункт маршрута')}</h4></header>${timeShiftTimes(compactWhen(c.before),compactWhen(c.after))}</article>`;
+ }));
  const exchangeTasks=preview.changes.filter(c=>c.collection==='reschedule_requests'&&c.after?.state==='open').map(c=>{
   const task=sources.items.find(i=>i.id===c.after.task_id);
   return task?{title:task.title,description:c.before?'Задача обновится':'Появится задача',tone:'warning'}:null;
@@ -30,7 +74,7 @@ export function changeSummary(preview,sources){
  const unusedTickets=choiceChanges.length?(preview.route_impact?.bookings||[]).filter(b=>b.needs_action).map(b=>({
   title:labelFor(sources,'service',b.service_id),description:'Билет останется в реестре',symbol:'archive'
  })):[];
- return services+shifts+ticketUseSummary([...exchangeTasks,...ticketTasks,...unusedTickets]);
+ return {html:services+shifts+stays.html+ticketUseSummary([...exchangeTasks,...ticketTasks,...unusedTickets]),stayDatePlacements:stays.placementIds};
 }
 
 export function routeCompositionSummary(command,before,after){

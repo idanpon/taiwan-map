@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {routeFixture,ref} from './route-ui-fixture.mjs';
 import {routeUIScenario,extendedStayScenario} from './route-ui-scenario.mjs';
 import {addRouteOptionCommands,choiceRanges,routeChoiceContext} from '../public/route-choice-actions.js';
+import {changeSummary} from '../public/route-change-summary.js';
 import {stayPlan} from '../public/route-stay-editor.js';
 import {plannedNights,stayDays,bookedNights,stayDateFields} from '../public/planning-stay-nights.js';
 import {routeDayGroups} from '../public/route-planning-model.js';
@@ -52,6 +53,26 @@ test('restoring a shared checkout previews only the returned night in a stay wit
  const extra=stayPlan(model,f.row('placements',ids.hotel.placement),{...segment,end:date(8),segment});
  assert.deepEqual(extra.blocking,[]);
  assert.match(extra.messages,/Нужна бронь на новые ночи[\s\S]*7–8 января/);
+});
+test('stay preview groups identical changes by variant and also shows a changed night inside an unchanged span',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),decision=ids.decision.decision;
+ const late=f.write([
+  f.change('placements',ids.alternative.placement,'upsert_placement',{key:'early',data:{date_end:date(7)}}),
+  f.change('decisions',decision,'add_option',{key:'late',decision_id:decision,data:{label:'Уехать 8 января',sort_order:2}}),
+  {key:'lateHotel',type:'add_variant_placement',item_id:ids.hotel.item,expected_version:f.row('items',ids.hotel.item).version,
+   option_id:ref('late','option'),source_placement_id:ids.hotel.placement},
+  {key:'lateDates',type:'upsert_placement',id:ref('lateHotel','placement'),expected_version:1,data:{date_end:date(8)}}
+ ]).lateHotel.placement;
+ const model=f.model();
+ const plan=stayPlan(model,f.row('placements',ids.hotel.placement),{...segment,end:date(6),segment,all:true});
+ const {preview}=f.preview(plan.commands);
+ assert.equal(preview.can_apply,true);
+ const {html,stayDatePlacements}=changeSummary(preview,model.sources);
+ assert.equal((html.match(/<article class="route-shift">/g)||[]).length,1);
+ assert.match(html,/Варианты 1 и 2/);
+ assert.match(html,/Вариант 3[\s\S]*4 янв\. — 6 янв\., 7 янв\. — 8 янв\./);
+ assert.deepEqual(stayDatePlacements,new Set([ids.hotel.placement,ids.alternative.placement,late]));
+ assert.deepEqual(preview.route_impact.bookings.flatMap(b=>b.lost_nights),[date(6)]);
 });
 test('a confirmed partial cancellation stays cancelled when the plan comes back',async t=>{
  const f=await routeFixture(t),ids=routeUIScenario(f),p=()=>f.row('placements',ids.hotel.placement);
