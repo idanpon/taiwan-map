@@ -17,6 +17,9 @@ a { color: var(--ui-accent); text-decoration: none; }
 .brand { display: flex; gap: 10px; align-items: center; color: var(--ui-accent); font-size: 30px; line-height: 1; text-decoration: none !important; }
 .brand span { font-size: 15px; letter-spacing: 2.5px; font-weight: 700; }
 .brand small { display: block; font-size: 8px; letter-spacing: 2px; margin-top: 5px; }
+.test-stand-label { display: inline-block; padding: var(--ui-space-1) var(--ui-space-2); border-radius: var(--ui-radius-control); color: var(--ui-warning); background: var(--ui-warning-surface); font-size: var(--ui-text-caption); font-weight: 600; line-height: 1.25; }
+.topbar .test-stand-label { margin-inline-end: auto; }
+.login-copy .test-stand-label { margin-block-end: var(--ui-space-3); }
 .login-screen { min-height: 100dvh; display: grid; place-items: center; padding: max(32px, env(safe-area-inset-top)) 24px max(32px, env(safe-area-inset-bottom)); }
 .login-panel { width: 100%; max-width: 400px; }
 #auth-content { padding: var(--ui-space-6); }
@@ -548,11 +551,19 @@ input[type=checkbox] { accent-color: var(--ui-accent); }
  .topbar .top-actions>.ui-button--quiet, .topbar .top-actions .theme-control button { padding-inline: 6px; }
  .topbar .top-actions>#logout { padding-inline: 6px; }
  .topbar .top-actions>.planning-nav, .topbar .top-actions>.help-entry, .topbar .top-actions .theme-control button { width: 36px; min-width: 36px; padding: 0; }
+ .topbar:has(.test-stand-label) { gap: var(--ui-space-1); }
+ .topbar .test-stand-label { padding-inline: var(--ui-space-1); }
 }
 @media(max-width:359px) {
  .topbar .top-actions { flex-shrink: 1; min-width: 0; gap: 2px; font-size: 12px; }
  .topbar .top-actions>#accounts-open { white-space: normal; }
  .topbar .top-actions>.planning-nav, .topbar .top-actions>.help-entry, .topbar .top-actions .theme-control button { width: 32px; min-width: 32px; }
+ .topbar:has(.test-stand-label) {
+  padding-inline: max(var(--ui-space-2), env(safe-area-inset-left)) max(var(--ui-space-2), env(safe-area-inset-right));
+ }
+ .topbar:has(.test-stand-label) > .brand { display: none; }
+ .topbar:has(.test-stand-label) .top-actions { flex-shrink: 0; }
+ .topbar:has(.test-stand-label) .top-actions>#accounts-open { white-space: nowrap; }
 }
 
 /* Login overlays preserve the map camera, filters and the selected place. */

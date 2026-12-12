@@ -40,7 +40,7 @@ async function handleApi(request, env, context = {}) {
       await db.prepare('SELECT 1').first();
       return json({ ok: true });
     }
-    if (path === '/api/public/data' && request.method === 'GET') return await publicCatalog(db);
+    if (!env.TEST_STAND && path === '/api/public/data' && request.method === 'GET') return await publicCatalog(db);
     if (!['GET', 'HEAD'].includes(request.method)) {
       if (!allowedOrigins(env, url).has(request.headers.get('origin')))
         fail(403, 'Источник запроса не разрешён.');

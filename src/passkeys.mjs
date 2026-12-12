@@ -3,6 +3,7 @@ import {TRIP,body,fail,json,stmt,session,sessionToken,sha,random,issueSession,li
 
 const algorithms=[-7,-257];
 export function passkeyConfig(env){
+ if(env.TEST_STAND)return null;
  try{const origin=new URL(env.FRONTEND_ORIGIN||env.APP_ORIGIN).origin,url=new URL(origin);if(url.protocol!=='https:'&&url.hostname!=='localhost')return null;return {origin,rpID:url.hostname}}catch{return null}
 }
 async function userHandle(id){return Buffer.from(await sha(TRIP+':'+id),'hex')}

@@ -16,33 +16,44 @@ import {createDocumentStorage} from './document-storage.mjs';
 import {backupDocuments} from './document-backup.mjs';
 import {collectDocumentGarbage} from '../src/documents.mjs';
 import {pdfAssetResponse} from '../src/pdf-preview-assets.mjs';
+import {assertTestStandStorage,testStandPage} from './test-stand.mjs';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 
 const origin=new URL(process.env.APP_ORIGIN||'http://localhost:8080');
 if(!['http:','https:'].includes(origin.protocol))throw new Error('APP_ORIGIN must be http(s).');
+const testStand=process.env.TAIWAN_TEST_STAND==='1';
+const host=process.env.HOST||'127.0.0.1';
 const localPreview=process.env.LOCAL_DEMO==='1'||['localhost','127.0.0.1','[::1]'].includes(origin.hostname);
 const previewPrefix='/preview-assets';
 function renderPage(source){
+ if(testStand)source=testStandPage(source);
  // Give local modules a new URL tree so even cached relative imports are bypassed.
  const html=localPreview?source.replace(/((?:src|href)=")\/(?!config\.js")([a-z-]+\.(?:js|css))"/g,`$1${previewPrefix}/$2"`):source;
- return new Response(html,{headers:securityHeaders});
+ return new Response(html,{headers:testStand?{...securityHeaders,'X-Robots-Tag':'noindex'}:securityHeaders});
 }
 const databasePath=resolve(process.env.DATABASE_PATH||'data/taiwan.sqlite');
+const documentRoot=resolve(process.env.DOCUMENT_ROOT||resolve(dirname(databasePath),'documents'));
+if(testStand){
+ if(!process.env.DATABASE_PATH||origin.protocol!=='https:'||origin.origin!==process.env.APP_ORIGIN||!['127.0.0.1','::1'].includes(host)){
+  throw new Error('Test stand requires its own DATABASE_PATH, an exact HTTPS APP_ORIGIN and a loopback bind.');
+ }
+ assertTestStandStorage(databasePath,documentRoot);
+}
 const DB=openDatabase(databasePath);migrate(DB,resolve(root,'drizzle'));
-DB.documentStore=createDocumentStorage(process.env.DOCUMENT_ROOT||resolve(dirname(databasePath),'documents'),{
+DB.documentStore=createDocumentStorage(documentRoot,{
  ...(process.env.DOCUMENT_MAX_BYTES?{maxBytes:Number(process.env.DOCUMENT_MAX_BYTES)}:{}),
  ...(process.env.DOCUMENT_QUOTA_BYTES?{quotaBytes:Number(process.env.DOCUMENT_QUOTA_BYTES)}:{}),
 });
-const frontend=process.env.FRONTEND_ORIGIN?new URL(process.env.FRONTEND_ORIGIN):null;
+const frontend=!testStand&&process.env.FRONTEND_ORIGIN?new URL(process.env.FRONTEND_ORIGIN):null;
 if(frontend&&(frontend.origin!==process.env.FRONTEND_ORIGIN||frontend.protocol!=='https:'))throw new Error('FRONTEND_ORIGIN must be an exact HTTPS origin without a path.');
 const cookiePath=process.env.SESSION_COOKIE_PATH||'/';
 if(!/^\/[a-zA-Z0-9/_-]*$/.test(cookiePath))throw new Error('Invalid SESSION_COOKIE_PATH');
-const authMode=process.env.AUTH_MODE||'cookie';
+const authMode=testStand?'cookie':(process.env.AUTH_MODE||'cookie');
 if(!['cookie','bearer'].includes(authMode))throw new Error('AUTH_MODE must be cookie or bearer');
 const automaticBackups=process.env.AUTO_BACKUPS!=='0';
-const PUSH=pushTransport(process.env,frontend?.origin,origin.origin);
-const env={DB,PUSH,APP_PASSWORD_HASH:process.env.APP_PASSWORD_HASH,APP_ORIGIN:origin.origin,FRONTEND_ORIGIN:frontend?.origin,SESSION_COOKIE_PATH:cookiePath,AUTH_MODE:authMode,TELEGRAM_CLIENT_ID:process.env.TELEGRAM_CLIENT_ID};
-for(const key of ['ASSISTANT_ENABLED','ASSISTANT_CLIENT_ID','ASSISTANT_REDIRECT_URIS','ASSISTANT_USER_IDS','ASSISTANT_UI_URL'])env[key]=process.env[key];
+const PUSH=testStand?null:pushTransport(process.env,frontend?.origin,origin.origin);
+const env={DB,PUSH,TEST_STAND:testStand,APP_ORIGIN:origin.origin,FRONTEND_ORIGIN:frontend?.origin,SESSION_COOKIE_PATH:cookiePath,AUTH_MODE:authMode};
+if(!testStand)for(const key of ['APP_PASSWORD_HASH','TELEGRAM_CLIENT_ID','ASSISTANT_ENABLED','ASSISTANT_CLIENT_ID','ASSISTANT_REDIRECT_URIS','ASSISTANT_USER_IDS','ASSISTANT_UI_URL'])env[key]=process.env[key];
 const scheduler=PUSH&&createPushScheduler(DB,PUSH.send,{onError:error=>console.error('Push queue failed',error.name)});
 const mime={'.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.txt':'text/plain; charset=utf-8','.webmanifest':'application/manifest+json'};
 const generatedIcons=new Map();
@@ -71,16 +82,16 @@ const server=http.createServer(async(req,res)=>{
   }else if(req.method!=='GET'&&req.method!=='HEAD'){response=new Response('Method not allowed',{status:405})}
   else if(url.pathname==='/'){response=renderPage(page)}
   else if(url.pathname==='/planning.html'){response=renderPage(planningPage)}
-  else if(url.pathname==='/assistant.html'){response=renderPage(assistantPage)}
+  else if(url.pathname==='/assistant.html'&&!testStand){response=renderPage(assistantPage)}
   else if(/^\/icon-(192|512)\.png$/.test(url.pathname)){
    const size=Number(url.pathname.match(/\d+/)[0]);if(!generatedIcons.has(size))generatedIcons.set(size,appIcon(size));
    response=new Response(generatedIcons.get(size),{headers:{'Content-Type':mime['.png'],'Cache-Control':'public, max-age=86400'}});
   }
-  else if(url.pathname==='/config.js'){response=new Response('window.TAIWAN_CONFIG = Object.freeze('+JSON.stringify({apiBase:'',requiresApi:false,authMode})+');',{headers:{'Content-Type':mime['.js'],'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})}
+  else if(url.pathname==='/config.js'){response=new Response('window.TAIWAN_CONFIG = Object.freeze('+JSON.stringify({apiBase:'',requiresApi:false,authMode,...(testStand?{testStand}: {})})+');',{headers:{'Content-Type':mime['.js'],'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})}
   else{
    const previewAsset=localPreview&&url.pathname.startsWith(previewPrefix+'/');
    const assetPath=previewAsset?url.pathname.slice(previewPrefix.length):url.pathname;
-   const cache=assetPath==='/sw.js'?'no-cache':previewAsset&&!assetPath.startsWith('/vendor/')?'no-store':'public, max-age=3600';
+   const cache=assetPath==='/sw.js'?'no-cache':(testStand||previewAsset)&&!assetPath.startsWith('/vendor/')?'no-store':'public, max-age=3600';
    let path;try{path=resolve(root,'public','.'+decodeURIComponent(assetPath))}catch{path=''}
    const pdfAsset=pdfAssetResponse(assetPath);
    if(pdfAsset)response=pdfAsset;
@@ -112,5 +123,5 @@ function tryGarbageCollection(){try{collectDocumentGarbage(DB);}catch(e){console
 const documentTimer=setInterval(tryGarbageCollection,3600000);documentTimer.unref();tryGarbageCollection();
 const timer=automaticBackups?setInterval(tryBackup,6*3600000):null;
 if(timer){tryBackup();timer.unref()}
-server.listen(Number(process.env.PORT||8080),process.env.HOST||'127.0.0.1',()=>{console.log('Taiwan Map listening on port '+server.address().port);scheduler?.start()});
+server.listen(Number(process.env.PORT||8080),host,()=>{console.log('Taiwan Map listening on port '+server.address().port);scheduler?.start()});
 for(const signal of ['SIGTERM','SIGINT'])process.once(signal,()=>{clearInterval(timer);clearInterval(documentTimer);const stopped=scheduler?.stop();server.close(async()=>{await stopped;await pendingBackup;DB.close();process.exit(0)});setTimeout(()=>process.exit(1),10000).unref()});

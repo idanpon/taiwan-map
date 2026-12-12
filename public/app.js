@@ -26,6 +26,7 @@ trackTouchInput(document);
 const closeDatePicker=installDatePicker(document,{today:taipeiDay});
 const config=window.TAIWAN_CONFIG||{apiBase:'',requiresApi:false};
 const {apiBase,configurationError,authMode}=readClientConfiguration(config,{missing:'Сервер данных ещё не подключён. Адрес API будет добавлен после настройки VPS.',invalid:'В настройках сайта указан некорректный HTTPS-адрес API.'});
+const testStand=config.testStand===true;
 
 let planning=null,loadSequence=0;
 let data,map,selected=null,city='',types=new Set(),status='',query='',tags=new Set(),dirty=false,busy=false,stateDirty=false,tagDirty=false,tagControls;
@@ -35,7 +36,11 @@ const notice=createNotice($('toast'));
 const placeRatings=createPlaceRatings({api,notice});
 const toast=(message,tone='neutral')=>notice.show(message,{tone});
 const {storage,legacyStorage}=sessionStores(window);
-const transport=createApiClient({apiBase,authMode,storage,legacyStorage,onUnauthorized:()=>{if(!startup?.running)void load().then(()=>toast('Вход завершился. Карта доступна для просмотра.')).catch(e=>toast(e.message))}});
+const transport=createApiClient({apiBase,authMode,storage,legacyStorage,onUnauthorized:()=>{
+ if(startup?.running)return;
+ if(testStand){showLogin();return}
+ void load().then(()=>toast('Вход завершился. Карта доступна для просмотра.')).catch(e=>toast(e.message));
+}});
 async function api(path,options={}){if(configurationError)throw new Error(configurationError);return transport(path,options)}
 async function exportData(event){event.preventDefault();try{const content=await api('/api/export');const blob=new Blob([JSON.stringify(content,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download='taiwan-map.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(e){toast(e.message)}}
 let accountUI,placeUI,startup;
@@ -72,6 +77,14 @@ function showLogin(){
  notice.clear();
  closeDatePicker();
  if(placeGroup.open)placeGroup.close();
+ if(testStand&&data){
+  ++loadSequence;data=null;planning=null;selected=null;openGroupKey=null;
+  resetDirty();map?.dispose();map=null;
+  for(const id of ['place-list','detail','place-group-list','help-content'])$(id).replaceChildren();
+  $('detail').hidden=true;$('application').classList.remove('detail-open');
+  placeUI?.close();$('accounts-dialog').close();$('help-dialog').close();
+  $('application').hidden=true;document.body.classList.remove('app-active');
+ }
  $('auth-loading').hidden=true;$('auth-content').hidden=false;$('login').hidden=false;
  $('login').classList.toggle('login-overlay',Boolean(data));
  $('login-back').hidden=!data;$('application').inert=Boolean(data);accountUI?.showLogin();$('username').focus({preventScroll:true});
@@ -263,9 +276,40 @@ async function saveState(event,p){
  }
 }
 
-async function load({signal}={}){const sequence=++loadSequence,wasAuthenticated=Boolean(data?.user),id=selected;let next;try{next=await api(transport.hasSession()?'/api/data':'/api/public/data',{signal,allowAnonymous:true})}catch(error){if(error.status!==401)throw error;next=await api('/api/public/data',{signal})}if(sequence!==loadSequence)return;closeDatePicker();data=next;data.statuses=fixedPlaceStatuses(data.statuses);planning=null;if(!data.user&&wasAuthenticated){resetDirty();$('detail').replaceChildren();$('detail').hidden=true;$('application').classList.remove('detail-open');placeUI?.close();$('accounts-dialog').close();$('help-dialog').close()}if(data.user)void hydratePlanningLinks({api,current:data,getCurrent:()=>data,signal,onReady:value=>{planning=value;const target=$('place-planning-links');if(target&&selected)target.innerHTML=planningPlaceSummary(planning,selected,esc)},onError:error=>toast('Календарь временно недоступен. '+error.message)});accountUI?.update();accountUI?.hideLogin();$('login').hidden=true;$('application').inert=false;$('application').hidden=false;document.body.classList.add('app-active');populateFilters();$('verified').textContent=hoursOverview(data.places);if(!map){setSidebar(false);initMap()}render();if(id&&data.places.some(p=>p.id===id)&&!dirty)detail(data.places.find(p=>p.id===id));if(map)setTimeout(()=>map.resize(),0);await openPlanningHash()}
+async function load({signal}={}){
+ const sequence=++loadSequence,wasAuthenticated=Boolean(data?.user),id=selected;
+ let next;
+ try {
+  next=await api(testStand||transport.hasSession()?'/api/data':'/api/public/data',{signal,allowAnonymous:true});
+ }catch(error){
+  if(testStand||error.status!==401)throw error;
+  next=await api('/api/public/data',{signal});
+ }
+ if(sequence!==loadSequence)return;
+ closeDatePicker();data=next;data.statuses=fixedPlaceStatuses(data.statuses);planning=null;
+ if(!data.user&&wasAuthenticated){
+  resetDirty();$('detail').replaceChildren();$('detail').hidden=true;
+  $('application').classList.remove('detail-open');placeUI?.close();$('accounts-dialog').close();$('help-dialog').close();
+ }
+ if(data.user)void hydratePlanningLinks({api,current:data,getCurrent:()=>data,signal,onReady:value=>{planning=value;const target=$('place-planning-links');if(target&&selected)target.innerHTML=planningPlaceSummary(planning,selected,esc)},onError:error=>toast('Календарь временно недоступен. '+error.message)});
+ accountUI?.update();accountUI?.hideLogin();
+ $('login').hidden=true;$('application').inert=false;$('application').hidden=false;document.body.classList.add('app-active');
+ populateFilters();$('verified').textContent=hoursOverview(data.places);
+ if(!map){setSidebar(false);initMap()}
+ render();if(id&&data.places.some(p=>p.id===id)&&!dirty)detail(data.places.find(p=>p.id===id));
+ if(map)setTimeout(()=>map.resize(),0);
+ await openPlanningHash();
+}
 $('login-form').onsubmit=async e=>{e.preventDefault();const button=e.currentTarget.querySelector('button[type=submit]');if(button.disabled)return;button.disabled=true;$('login-error').textContent='';try{await api('/api/login',{method:'POST',body:JSON.stringify({username:$('username').value,password:$('password').value})});accountUI.resetLoginPassword();await load()}catch(err){$('login-error').textContent=err.message}finally{button.disabled=false}};
-$('logout').onclick=async()=>{if(dirty){toast('Сначала сохраните изменения.');return}try{await api('/api/logout',{method:'POST'});await accountUI.notifications.signOut();await load();toast('Вы вышли. Карта доступна для просмотра.')}catch(e){toast(e.message)}};
+$('logout').onclick=async()=>{
+ if(dirty){toast('Сначала сохраните изменения.');return}
+ try{
+  await api('/api/logout',{method:'POST'});
+  if(testStand)showLogin();
+  await accountUI.notifications.signOut();
+  if(!testStand){await load();toast('Вы вышли. Карта доступна для просмотра.')}
+ }catch(e){toast(e.message)}
+};
 $('city-filter').onchange=e=>{if(dirty){e.target.value=city;toast('Сначала сохраните изменения.');return}city=e.target.value;render();fit()};
 $('category-filters').onclick=e=>{const b=e.target.closest('[data-category]');if(!b)return;if(dirty){toast('Сначала сохраните изменения.');return}const id=b.dataset.category;types.has(id)?types.delete(id):types.add(id);populateFilters();render()};
 $('status-filter').onchange=e=>{if(dirty){e.target.value=status;toast('Сначала сохраните изменения.');return}status=e.target.value;render()};
