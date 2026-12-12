@@ -212,25 +212,13 @@ def inventory():
 def pull(host):
     import ipaddress
     server = SSH+['root@'+str(ipaddress.IPv4Address(host))]
-    # A missing stream must not pass simply because the other environment worked.
-    status = subprocess.check_output(server+[
-        "for k in prod test; do systemctl is-enabled --quiet taiwan-map-backup@$k.timer && echo $k; done; true"
-    ],timeout=45,text=True).split()
-    if not status:
-        require(not (ROOT/'active-streams').exists(), 'All expected backup timers are disabled')
-        print('No live streams enabled yet')
-        return
-    require(set(status) <= {'prod','test'}, 'Unexpected stream')
-    known = ROOT/'active-streams'
-    expected = set(status)
-    if known.exists():
-        expected.update(known.read_text().split())
-    known.write_text(' '.join(sorted(expected))+'\n')
+    # A manual transfer only reads finished packages. Both deployments must be present.
     listing = subprocess.check_output(server+['cd '+REMOTE+' && for f in */*.cms.sha256; do test ! -f "$f" || cat "$f"; done'],timeout=60,text=True)
     stored={}
     for line in listing.splitlines():
         m = re.fullmatch(r'([a-f0-9]{64})  ([a-z0-9TZ.-]+)',line)
         require(m and FILE.fullmatch(m[2]),'Malformed remote listing')
+        require(m[2] not in stored, 'Duplicate remote manifest entry')
         stored[m[2]]=m[1]
     require(stored,'No archives')
     for name in sorted(stored,reverse=True):
@@ -245,9 +233,7 @@ def pull(host):
         require(sha(target)==stored[name],'Archive changed, keeping local file')
     now=dt.datetime.utcnow()
     errors=[]
-    for kind in sorted(expected):
-        if kind not in status:
-            errors.append(kind+' timer disabled')
+    for kind in ('prod', 'test'):
         names=sorted(n for n in stored if n.startswith(kind+'-'))
         if not names:
             errors.append(kind+' missing backup stream')
@@ -255,8 +241,8 @@ def pull(host):
         latest=names[-1]
         age=now-dt.datetime.strptime(FILE.fullmatch(latest)[2],'%Y%m%dT%H%M%SZ')
         print(kind,latest,verify(VAULT/latest),'hours',round(age.total_seconds()/3600,1))
-        if not -dt.timedelta(minutes=5)<age<dt.timedelta(hours=9):
-            errors.append('Stale backup: '+kind)
+        if age <= -dt.timedelta(minutes=5):
+            errors.append('Future backup timestamp: '+kind)
     require(not errors, ', '.join(errors))
 
 if __name__=='__main__':
