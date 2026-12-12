@@ -690,17 +690,7 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-visit-mark { display:inline-flex; align-items:center; gap:var(--ui-space-1); font-size:var(--ui-text-caption); line-height:1.5; white-space:nowrap; color:light-dark(#23654f,#a0d2b7); }
 .route-visit-mark svg { width:14px; height:14px; flex:none; }
 .route-visit-mark[data-result="cancelled"] { color:var(--route-visit-skipped-ink); }
-@property --route-visit-offset {
- syntax:"<length>";
- inherits:true;
- initial-value:0px;
-}
-/* One animated offset drives the track and the button widths on the same frame. */
-.route-visit-row {
- --route-visit-actions-width:calc(2 * (var(--ui-control) + var(--ui-space-4)));
- transition:--route-visit-offset var(--ui-duration-selection) var(--ui-ease);
-}
-.route-visit-row[data-visit-swiping] { transition:none; }
+.route-visit-row { --route-visit-actions-width:calc(2 * (var(--ui-control) + var(--ui-space-4))); }
 .route-visit-clip {
  position:relative;
  overflow:clip;
@@ -739,6 +729,7 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-visit-track {
  position:relative;
  translate:var(--route-visit-offset,none);
+ transition:translate var(--ui-duration-selection) var(--ui-ease);
 }
 .route-visit-actions {
  /* Keep the measured resting width. Only the button columns grow into the overpull. */
@@ -749,7 +740,9 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
  inline-size:var(--route-visit-actions-width);
  display:grid;
  grid-template-columns:repeat(2,var(--route-visit-button-width));
+ transition:grid-template-columns var(--ui-duration-selection) var(--ui-ease);
 }
+.route-visit-row[data-visit-swiping] :is(.route-visit-track,.route-visit-actions) { transition:none; }
 .route-visit-actions>.route-button {
  inline-size:auto;
  block-size:auto;
