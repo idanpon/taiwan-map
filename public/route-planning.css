@@ -378,10 +378,10 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
  .route-calendar-frame>.route-month { --route-calendar-min-row:36px; --route-calendar-default-row:36px; max-width:440px; width:100%; height:calc(var(--route-calendar-fitted-height) - var(--route-calendar-pull,0px)); max-height:calc(100dvh - var(--topbar-height) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 76px); margin:0 auto var(--ui-space-2); overscroll-behavior:contain; }
  .route-calendar-frame>.route-month[data-rebounding] { transition:height var(--ui-duration-selection) var(--ui-ease-selection); }
  .route-month-day { justify-content:flex-start; padding:3px 0 0; }
- .route-month-day .planning-day-dots { position:absolute; bottom:2px; }
+ .route-month-day .planning-day-dots { position:absolute; bottom:5px; }
  .route-sidebar[data-calendar-open=false]>.route-calendar-frame,.route-prep-heading,.route-prep-scroll { display:none; }
  .route-calendar-boundary { margin-left:calc(-1 * var(--route-controls-inset-left)); margin-right:calc(-1 * var(--route-controls-inset-right)); }
- .route-calendar-boundary>.sidebar-divider--height { display:grid; top:-22px; height:24px; }
+ .route-calendar-boundary>.sidebar-divider--height { display:grid; top:-13px; height:24px; }
  .route-agenda-controls {
   position:relative; z-index:1; top:auto;
   margin-left:calc(-1 * var(--route-list-inset-left)); margin-right:calc(-1 * var(--route-list-inset-right));
@@ -651,8 +651,16 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-sheet .route-form-preview-messages > .route-issue { margin-block:0; }
 .route-sheet input[name="duration"] { inline-size:8ch; }
 @media(max-width:1000px),(pointer:coarse) {
- .route-decision .route-option-toolbar { display:grid; grid-template-columns:minmax(0,1fr) auto; }
- .route-decision .route-option-action { grid-column:2; }
+ .route-decision>header { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:2px var(--ui-space-2); }
+ .route-decision-heading { grid-area:1 / 1 / 2 / -1; }
+ .route-decision>header:has([data-route-action=route-composition])>.route-decision-heading {
+  padding-inline-end:calc(44px + var(--ui-space-2));
+ }
+ .route-decision :is(.route-option-toolbar,.route-option-action) { display:contents; }
+ .route-decision .route-option-navigation { grid-area:2 / 1; }
+ .route-decision>header:not(:has(.route-option-action>.route-button:not([data-route-action=route-composition]))) .route-option-navigation { grid-column:1 / -1; }
+ .route-decision .route-option-action>.route-button { grid-area:2 / 2; justify-self:end; min-height:44px; }
+ .route-decision .route-option-action>[data-route-action=route-composition] { grid-row:1; min-width:44px; }
  .route-decision .route-option-navigation>[data-option-direction] { display:none; }
  .route-decision .route-option-tabs { min-width:0; overscroll-behavior-x:contain; touch-action:pan-x pan-y pinch-zoom; }
  .route-decision .route-option-tabs [role=tab] { width:34px; min-width:34px; }

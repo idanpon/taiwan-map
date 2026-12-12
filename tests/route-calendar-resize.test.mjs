@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {installRouteCalendarResize} from '../public/route-planning-calendar.js';
 
-test('the compact calendar resists an upward pull and closes only on release beyond the threshold',t=>{
+test('the compact calendar resists an upward pull, then closes as soon as it crosses the threshold',t=>{
  const properties=new Map(),attributes=new Set(),aria=new Map();
  const pixels=name=>parseFloat(properties.get(name))||0;
  const rowHeight=()=>pixels('--route-calendar-row-size')||36;
@@ -38,17 +38,19 @@ test('the compact calendar resists an upward pull and closes only on release bey
  pointer('pointerdown',300);pointer('pointermove',284);frame();
  const first=pull();
  assert.ok(first>0&&first<16);
- pointer('pointermove',248);frame();
+ pointer('pointermove',264);frame();
  assert.ok(pull()-first<first);
  assert.equal(closed,0);
- pointer('pointercancel',248);
+ pointer('pointercancel',264);
  assert.equal(pull(),0);assert.equal(closed,0);
  pointer('pointerdown',300);pointer('pointermove',284);frame();pointer('pointerup',284);
  assert.equal(pull(),0);assert.ok(attributes.has('data-rebounding'));
  assert.equal(closed,0);
  dispose();dispose=bind();
- pointer('pointerdown',300);pointer('pointermove',248);frame();
+ pointer('pointerdown',300);pointer('pointermove',253);frame();
  assert.equal(closed,0);
+ pointer('pointermove',252);
+ assert.equal(closed,1);
  pointer('pointerup',248);
  assert.equal(closed,1);
 });

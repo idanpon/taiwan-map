@@ -139,7 +139,7 @@ function mobileCalendarFixture(t){
  };
  const preview={classList:classes(),style:{},removeAttribute(){},setAttribute(){},remove(){},getBoundingClientRect:()=>box(0,40)};
  const sidebar={getBoundingClientRect:()=>box(56,116),hasAttribute:()=>calendarOpen};
- const opener={getAttribute:()=>String(calendarOpen)};
+ const opener={};
  const target=(selector,node)=>({closest:value=>value===selector?node:null});
  Object.assign(canvas,{contains:()=>true,querySelectorAll:()=>[],getBoundingClientRect:()=>box(0,2000),
   querySelector:selector=>selector==='.route-sidebar'?sidebar:selector==='.route-agenda-controls'?{getBoundingClientRect:()=>box(0,100)}:null});
@@ -148,8 +148,8 @@ function mobileCalendarFixture(t){
   requestAnimationFrame:fn=>(frame=fn,1),cancelAnimationFrame(){}});
  Object.assign(globalThis,{document,window,CSS:{escape:String}});
  t.after(()=>{delete globalThis.document;delete globalThis.window;delete globalThis.CSS;});
- const drag=createRoutePlanningDrag({canvas,getModel:()=>fixture.model,getDay:()=>fixture.day,getZone:()=>zone,editable:()=>true,enabled:()=>true,mobile:()=>true,
-  openCalendar(){calendarOpen=true;navigation.push('open');},closeCalendar(){calendarOpen=false;},
+ const drag=createRoutePlanningDrag({canvas,getModel:()=>fixture.model,getDay:()=>fixture.day,getZone:()=>zone,editable:()=>true,enabled:()=>true,mobile:()=>true,calendarOpen:()=>calendarOpen,
+  openCalendar(){calendarOpen=true;navigation.push('open');},closeCalendar(){if(calendarOpen)navigation.push('close');calendarOpen=false;},
   moveMonth:direction=>navigation.push(direction),pickDay:day=>{navigation.push(day);calendarOpen=false;hit=null;},
   commit:(placement,fit)=>drops.push({id:placement.id,day:fit.preview.date_start,time:routeDropClock(fit.preview)}),
   toast:message=>assert.fail(message)});
@@ -158,8 +158,10 @@ function mobileCalendarFixture(t){
   const event={target:origin,touches:name==='touchend'?[]:[point],changedTouches:[point],cancelable:true,preventDefault(){}};
   canvas.handlers[name](event);
  };
- return {drag,navigation,drops,window,touch,tickFrame:()=>frame(),
+ return {drag,navigation,drops,window,touch,tickFrame:()=>frame(),get calendarOpen(){return calendarOpen;},
   onButton(){hit=target('.route-mobile-tools [data-route-action=calendar]',opener);touch('touchmove',86);},
+  onOutside(y){hit=null;touch('touchmove',y);},
+  onCalendar(y){hit=target('.route-calendar-frame',{});touch('touchmove',y);},
   onDate(day,y){hit=target('.route-month [data-route-action]',{dataset:{id:day,routeAction:'day'}});touch('touchmove',y);},
   onNext(){hit=target('.route-month [data-route-action]',{dataset:{id:'1',routeAction:'month'}});touch('touchmove',150);}
  };
@@ -191,6 +193,22 @@ test('lifting over an empty date after dwell saves the original hours',t=>{
  assert.deepEqual(f.drops,[]);
  f.touch('touchend',240);
  assert.deepEqual(f.drops,[{id:'Lunch',day:'2035-01-12',time:'13:00–14:00'}]);
+});
+
+test('holding outside the calendar folds it without dropping or ending the drag',t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const f=mobileCalendarFixture(t);
+ f.touch('touchstart',272);t.mock.timers.tick(400);
+ f.onButton();t.mock.timers.tick(900);assert.equal(f.calendarOpen,true);
+ f.onOutside(510);t.mock.timers.tick(300);
+ f.onOutside(525);t.mock.timers.tick(449);assert.equal(f.calendarOpen,true);
+ t.mock.timers.tick(1);assert.equal(f.calendarOpen,false);assert.equal(f.drag.moving,true);
+ f.onButton();t.mock.timers.tick(450);assert.equal(f.calendarOpen,true);
+ f.onCalendar(245);t.mock.timers.tick(450);assert.equal(f.calendarOpen,true);
+ f.onButton();t.mock.timers.tick(450);assert.equal(f.calendarOpen,false);
+ f.touch('touchend',86);
+ assert.deepEqual(f.navigation,['open','close','open','close']);
+ assert.deepEqual(f.drops,[]);
 });
 
 test('housing leaves the clock free and timed transport is a drop boundary',()=>{

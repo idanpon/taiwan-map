@@ -23,11 +23,11 @@ export function rememberedTicketFit(s,p,service){
 
 export function recordTicketFit({sources:s,audit,mark,trip},p,service,fits){
  const context=ticketReviewContext(s,p,service);
- let row=s.ticket_reviews.find(r=>live(r)&&r.service_id===service.id&&r.item_id===p.item_id&&r.route_context===context.route_context&&r.service_context===context.service_context);
+ let row=s.ticket_reviews.find(r=>r.service_id===service.id&&r.item_id===p.item_id&&r.route_context===context.route_context&&r.service_context===context.service_context);
  if(!row){
   row={id:'ticket-review-'+s.ticket_reviews.length,trip_id:trip.id,service_id:service.id,item_id:p.item_id,...context,...audit};
   s.ticket_reviews.push(row);
- }else if(row.fits===Number(fits))return;
- row.fits=Number(fits);
+ }else if(live(row)&&row.fits===Number(fits))return;
+ Object.assign(row,{fits:Number(fits),archived_at:null,archived_by:null});
  mark('ticket_reviews',row);
 }

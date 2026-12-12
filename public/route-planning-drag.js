@@ -11,10 +11,10 @@ const element=html=>{const t=document.createElement('template');t.innerHTML=html
 const lanes='.route-list-day,.route-option-date';
 const cardSelector=':scope>.route-card,:scope>.route-decision';
 
-export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable,enabled,mobile,openCalendar,closeCalendar,moveMonth,pickDay,commit,toast,editStay}){
+export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable,enabled,mobile,calendarOpen,openCalendar,closeCalendar,moveMonth,pickDay,commit,toast,editStay}){
  const records=new Map(),decorated=new Map(),emptyBranches=new Set(),calendarTargets=new Map();
  let source=null,sourceContext=null,active=null,released=null,hover=null,hoverTimer=0,nav='',navTimer=0;
- let calendarOpenedForDrag=false,lastPoint=null,pickedAt=null;
+ let calendarOpenedForDrag=false,lastPoint=null,pickedAt=null,outsidePoint=null;
  const sources=()=>getModel().sources;
  const selectedName=()=>byId(sources(),'items',source.item_id)?.title||'Пункт маршрута';
  const appearance=()=>itemAppearance(sources(),byId(sources(),'items',source.item_id),source);
@@ -128,7 +128,7 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
   if(active?.cue)active.node.removeAttribute('data-armed');else if(active)paint(active,false);
   active=null;
  }
- function stopNavigation(){clearTimeout(navTimer);navTimer=0;nav='';}
+ function stopNavigation(){clearTimeout(navTimer);navTimer=0;nav='';outsidePoint=null;}
  function clear(){
   stopNavigation();clearHover();calendarTargets.clear();clean();
   if(calendarOpenedForDrag)closeCalendar();
@@ -158,6 +158,17 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
    if(nav===key)navTimer=setTimeout(update,650);
   };
   navTimer=setTimeout(update,450);
+ }
+ function hoverOutsideCalendar(x,y){
+  if(outsidePoint&&Math.hypot(x-outsidePoint.x,y-outsidePoint.y)<=8)return;
+  stopNavigation();
+  hoverCalendar('close',()=>{
+   clearHover();
+   calendarOpenedForDrag=false;
+   pickedAt={...lastPoint,target:null};
+   closeCalendar();
+  });
+  outsidePoint={x,y};
  }
  function calendarDrop(date){
   if(!calendarTargets.has(date)){
@@ -202,12 +213,13 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
     if(Math.hypot(x-pickedAt.x,y-pickedAt.y)<6){released=pickedAt.target;return;}
     pickedAt=null;
    }
+   const calendarShowing=mobile()&&calendarOpen();
    const opener=mobile()&&hit?.closest('.route-mobile-tools [data-route-action=calendar]');
-   if(opener){
+   if(opener&&(!calendarShowing||nav==='open')){
     clearHover();released=null;
-    if(opener.getAttribute('aria-expanded')==='false'){
+    if(!calendarShowing){
      hoverCalendar('open',()=>{calendarOpenedForDrag=true;openCalendar();});
-    }else stopNavigation();
+    }
     return;
    }
    const button=hit?.closest('.route-month [data-route-action]');
@@ -227,10 +239,13 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
     }
     return;
    }
-   stopNavigation();
-   const record=hitTarget(hit,x,y);
+   if(calendarShowing&&!hit?.closest('.route-calendar-frame'))hoverOutsideCalendar(x,y);
+   else stopNavigation();
+   let record=hitTarget(hit,x,y);
    if(record!==(hover||active)){
+    const expandedGap=active&&!active.cue&&!active.empty;
     clearHover();
+    if(expandedGap)record=hitTarget(document.elementFromPoint(x,y),x,y);
     if(record?.cue){
      hover=record;
      hoverTimer=setTimeout(()=>{

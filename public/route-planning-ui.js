@@ -422,7 +422,8 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
    if(notice?.day)display={...display,focusDay:notice.day,calendarMonth:notice.day.slice(0,7)};
    await onRefresh();
    if(notice?.day)scrollToDay();
-   if(notice)toast(notice.message,'neutral',notice.action);
+   if(notice?.undo&&receipt.undo_move_until)showMoveNotice(draft.id,notice);
+   else if(notice)toast(notice.message,'neutral',notice.action);
    else toast('Изменения сохранены.');
    if(resume){stack=parents;preparationEditors.handle('complete-preparation',resume.id,{resume:true});setDirty(true);}
    else if(after){
@@ -444,10 +445,37 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
   }
   finally{setBusy(false);}
  }
+ function showMoveNotice(id,notice,tone='neutral'){
+  const shown=toast(notice.message,tone,{label:'Отменить',run:async()=>{
+   if(!allowed||busy||dirty||!shown.active)return;
+   setBusy(true);shown.setWaiting(true);
+   try{
+    await post('/api/planning/changesets/'+id+'/undo-move',{});
+    const day=notice.undo.day;
+    if(day)Object.assign(display,{focusDay:day,visibleDay:day,calendarMonth:day.slice(0,7)});
+    await onRefresh();
+    if(day)scrollToDay();
+    toast('Перенос отменён.');
+   }catch(e){
+    if(e.status===409)await onRefresh().catch(()=>{});
+    if(!e.status||e.status>=500)showMoveNotice(id,{...notice,message:e.message},'warning');
+    else toast(e.message,'warning');
+   }finally{
+    shown.setWaiting(false);
+    setBusy(false);
+   }
+  }});
+ }
  async function refreshPreview(){
   if(busy||!draft)return;setBusy(true);
   try{
-   const status=await api('/api/planning/changesets/'+draft.id);if(status.result){preview.close();setDirty(false);setBusy(false);await onRefresh();dialog.close();toast('Сохранение подтверждено.');draft=null;return;}
+   const status=await api('/api/planning/changesets/'+draft.id);if(status.result){
+    const {id,notice}=draft;
+    preview.close();setDirty(false);setBusy(false);await onRefresh();dialog.close();
+    if(notice?.undo&&status.result.undo_move_until)showMoveNotice(id,notice);
+    else toast('Сохранение подтверждено.');
+    draft=null;return;
+   }
    const fresh=await api('/api/planning?model=3'),old=model,changed=[];draft={...draft,...status};const commands=structuredClone(draft.commands);
    for(const c of commands){const target=commandVersionTarget(c,old.sources);if(!target||!c.expected_version)continue;const previous=byId(old.sources,target.collection,target.id),current=byId(fresh.sources,target.collection,target.id);if(current&&current.version!==c.expected_version){if(!changed.some(r=>r.collection===target.collection&&r.id===target.id))changed.push({...target,before:previous||{},after:current});c.expected_version=current.version;}}
    update(fresh,allowed);render();
@@ -486,7 +514,7 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
    const difference=p.date_start!==slot.date_start||routeDropClock(p)!==routeDropClock(slot);
    const text=title+' — '+(changedChoice&&label?'перенос '+label:'перенос сохранён');
    return {day:slot.date_start,message:difference?text+' · '+dropWhen(p)+' → '+dropWhen(slot):text,
-    action:{label:'Изменить время',run:()=>{void action('edit-slot',p.id);}}};
+    undo:{day:p.date_start}};
   };
   const save=async(slot,review,answers={})=>{
    let commands=moveRouteCommands(snapshot,p,slot,fit.options);
@@ -524,7 +552,8 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
  }
  const manualMove=createRoutePlanningDrag({canvas,getModel:()=>model,getDay:()=>display.focusDay,getZone,editable:()=>allowed,
   enabled:()=>Boolean(model)&&allowed&&!busy&&!document.querySelector('dialog[open]'),
-  mobile:()=>compact.matches,openCalendar:()=>setMobileCalendar(true,{drag:true}),closeCalendar:()=>setMobileCalendar(false),
+  mobile:()=>compact.matches,calendarOpen:()=>display.calendarOpen,
+  openCalendar:()=>setMobileCalendar(true,{drag:true}),closeCalendar:()=>setMobileCalendar(false),
   pickDay,moveMonth,commit:commitManualMove,toast,editStay:(id,day)=>{selectedStayDay=day;return action('edit-slot',id);}});
  async function action(name,id,trigger){
   if(busy||!model)return;

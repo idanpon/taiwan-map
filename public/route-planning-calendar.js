@@ -8,7 +8,7 @@ export function installRouteCalendarResize({panel,calendar,divider,compact,rowAd
  const weeks=Number(calendar.dataset.weeks);
  const boundary=divider.parentElement;
  const closeDistance=48,elasticLimit=32;
- let pullFrame=0,pull=0;
+ let pullFrame=0,pull=0,closing=false;
  const height=(element)=>element.getBoundingClientRect().height;
  const pixels=(value)=>Number.parseFloat(value)||0;
  const measure=()=>{
@@ -44,21 +44,29 @@ export function installRouteCalendarResize({panel,calendar,divider,compact,rowAd
   const offset=elasticLimit*distance/(elasticLimit+distance);
   calendar.style.setProperty('--route-calendar-pull',offset+'px');
  };
+ const closeOnPull=distance=>{
+  if(closing)return true;
+  if(distance<closeDistance)return false;
+  closing=true;
+  window.cancelAnimationFrame(pullFrame);
+  pullFrame=0;
+  onClose();
+  return true;
+ };
  const stop=installSidebarHeightResize({
   divider,measure,
   apply:(size,bounds)=>setHeight((size-bounds.defaultHeight)/weeks,bounds,true),
   reset:()=>setHeight(0,measure(),true),
   onPull:distance=>{
-   if(!compact.matches)return;
+   if(!compact.matches||closeOnPull(distance))return;
    pull=distance;
    calendar.removeAttribute('data-rebounding');
    if(!pullFrame)pullFrame=window.requestAnimationFrame(()=>{pullFrame=0;paintPull(pull);});
   },
   onRelease:distance=>{
-   if(!compact.matches)return;
+   if(!compact.matches||closeOnPull(distance))return;
    window.cancelAnimationFrame(pullFrame);
    pullFrame=0;
-   if(distance>=closeDistance){onClose();return;}
    calendar.toggleAttribute('data-rebounding',pull>0);
    pull=0;
    paintPull(0);

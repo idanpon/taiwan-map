@@ -17,9 +17,18 @@ import { routeImpact } from '../public/planning-route-effects.js';
 import { affectedReferences } from '../public/planning-impact.js';
 import { documentAllocations } from '../public/planning-documents.js';
 import { commandAssetGrants } from './document-assets.mjs';
+import { validateRouteGraph } from '../public/planning-route-validation.js';
+import { transitionContext } from '../public/planning-transitions.js';
 
 const TTL = 15 * 60 * 1000;
 const PLANNING_POLICY_VERSION = 9;
+const reversibleMoveCommands = new Set([
+  'upsert_placement','request_reschedule','reassign_route_owner','set_participation',
+  'archive_placement','add_variant_placement','create_decision','add_option','choose_working',
+]);
+const isReversibleMove = (commands,changes) => commands.every(c=>reversibleMoveCommands.has(c.type))&&
+  commands.some(c=>c.manual_route===true&&['upsert_placement','request_reschedule'].includes(c.type))&&
+  changes.some(c=>c.collection==='placements')&&changes.every(c=>c.before||Object.hasOwn(c.after,'archived_at'));
 function domain(fn) {
   try { return fn(); } catch (e) {
     if (!(e instanceof PlanningDomainError)) throw e;
@@ -158,7 +167,7 @@ function receipt(db,user,key,hash){
   if(previous&&previous.request_hash!==hash)problem(409,'IDEMPOTENCY_CONFLICT','Этот ключ использован для другого запроса.');
   return previous ? JSON.parse(previous.result_json) : null;
 }
-function persist(db,user,e,{key,hash,changesetId=null,now}){
+function persist(db,user,e,{key,hash,changesetId=null,now,undoOf=null}){
   // Targets before their FK children; no DELETE/INSERT rewrite or disabled FKs.
   const rank={items:0,scopes:1,options:1,decisions:1,placements:2,bookings:1,needs:2,services:2,placement_places:3,service_places:3,need_targets:3,need_tasks:3,need_services:3,need_task_results:3,service_tasks:3,task_prerequisites:3,need_exemptions:3,deadlines:3,deadline_rules:4,constraints:3,time_links:3,transition_overrides:3,reschedule_requests:3,option_constraints:3,decision_gaps:3,need_decision_results:3,decision_prerequisites:3};
   Object.assign(rank,{ticket_reviews:3,documents:2,booking_documents:3,task_documents:3,preparation_links:3,task_completion_exceptions:4});
@@ -180,9 +189,11 @@ function persist(db,user,e,{key,hash,changesetId=null,now}){
   refreshDeadlineReminders(db,e.snapshot.sources,e.result.sources,now);
   const operationId=crypto.randomUUID(),result={schema_version:3,operation_id:operationId,revision:one(db,'SELECT planning_revision FROM trips WHERE id=?',TRIP).planning_revision,
     changed:changes.map(c=>({type:c.collection,id:c.id,version:c.after.version}))};
+  if(undoOf)result.undo_of=undoOf;
+  else if(changesetId&&isReversibleMove(e.commands,changes))result.undo_move_until=now+TTL;
   insertRow(db,'planning_operations',{id:operationId,trip_id:TRIP,actor_id:user.id,idempotency_key:key,request_hash:hash,changeset_id:changesetId,result_json:JSON.stringify(result),applied_at:now});
   const eventId=crypto.randomUUID();
-  insertRow(db,'planning_events',{id:eventId,trip_id:TRIP,item_id:null,actor_id:user.id,action:'model3_apply',payload:JSON.stringify({commands:e.commands,changes,issues:e.result.issues,acknowledgements:e.acknowledgements||[]}),created_at:now,operation_id:operationId});
+  insertRow(db,'planning_events',{id:eventId,trip_id:TRIP,item_id:null,actor_id:user.id,action:undoOf?'model3_undo_move':'model3_apply',payload:JSON.stringify({commands:e.commands,changes,issues:e.result.issues,acknowledgements:e.acknowledgements||[],...(undoOf?{undo_of:undoOf}:{})}),created_at:now,operation_id:operationId});
   for(const id of e.result.affected_references.items)
     run(db,'INSERT INTO planning_event_refs(event_id,item_id) VALUES(?,?)',eventId,id);
   for(const id of e.result.affected_references.placements)
@@ -216,7 +227,57 @@ export function applyChangeset(db,user,id,body,now=null){
     return result;
   });
 }
-// The only no-preview domain write: metadata, with the same authorization/audit/receipt.
+
+export function undoRouteMove(db,user,id,body,now=null){
+  closed(body,[]);
+  return transaction(db,()=>{
+    now ??= Date.now();
+    authorizePlanning(db,user,true);requireModel3(db);
+    const row=draft(db,user,id);
+    const original=JSON.parse(row.applied_result_json||'null');
+    const key='undo-move:'+id,hash=fingerprint({undo_move:id});
+    const replay=receipt(db,user,key,hash);if(replay)return replay;
+    if(!original?.undo_move_until||original.undo_move_until<=now)
+      problem(409,'MOVE_UNDO_UNAVAILABLE','Срок отмены переноса истёк или перенос недоступен.');
+    const snapshot=readSources(db);
+    const stale=()=>problem(409,'MOVE_UNDO_STALE','Маршрут уже изменился после переноса.');
+    if(snapshot.trip.planning_revision!==original.revision)stale();
+    const event=one(db,"SELECT payload FROM planning_events WHERE trip_id=? AND actor_id=? AND action='model3_apply' AND operation_id=?",TRIP,user.id,original.operation_id);
+    const {commands,changes:applied}=JSON.parse(event?.payload||'{}');
+    if(!applied||!isReversibleMove(commands,applied))problem(409,'MOVE_UNDO_UNAVAILABLE','Не удалось восстановить исходный перенос.');
+    const sources=structuredClone(snapshot.sources),changes=[];
+    const restore=(collection,before,fields)=>{
+      const after={...fields,version:before.version+1,updated_at:now,updated_by:user.id};
+      const rows=sources[collection];rows[rows.findIndex(r=>r.id===before.id)]=after;
+      changes.push({collection,id:before.id,before,after});
+    };
+    for(const change of applied){
+      const current=snapshot.sources[change.collection]?.find(r=>r.id===change.id);
+      if(!current||current.version!==change.after.version)stale();
+      restore(change.collection,current,change.before||{...current,archived_at:now,archived_by:user.id});
+    }
+    // A previously valid travel allowance follows the restored service version.
+    const previousServices=new Map(applied.filter(c=>c.collection==='services'&&c.before).map(c=>[c.id,c.before]));
+    if(previousServices.size){
+      const originalContext={...sources,services:sources.services.map(s=>previousServices.get(s.id)||s)};
+      for(const row of sources.transition_overrides.filter(r=>r.archived_at==null&&previousServices.has(r.service_id))){
+        const from=sources.placements.find(p=>p.id===row.from_placement_id),to=sources.placements.find(p=>p.id===row.to_placement_id);
+        if(row.context_hash!==transitionContext(originalContext,from,to,row.service_id))continue;
+        const fields={...row,context_hash:transitionContext(sources,from,to,row.service_id),
+          source_service_version:sources.services.find(s=>s.id===row.service_id).version};
+        const existing=changes.find(c=>c.collection==='transition_overrides'&&c.id===row.id);
+        if(existing)Object.assign(existing.after,fields);
+        else restore('transition_overrides',row,fields);
+      }
+    }
+    domain(()=>validateRouteGraph(sources));
+    const result={sources,changes,issues:derivePlanning(sources,now).issues,
+      affected_references:affectedReferences(snapshot.sources,sources,changes)};
+    return persist(db,user,{snapshot,result,commands:[]},{key,hash,changesetId:id,now,undoOf:original.operation_id});
+  });
+}
+
+// Direct commands are limited to metadata and use the same authorization, audit and receipt.
 export function applyMetadataCommands(db,user,body,now=Date.now()){
   closed(body,['version','commands','idempotency_key']);
   return transaction(db,()=>{
