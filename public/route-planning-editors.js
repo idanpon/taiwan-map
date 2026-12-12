@@ -1,3 +1,4 @@
+import {createTicketEditor} from './route-ticket-form.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {byId,activeRows,ref,slotInput,instantInput,localInput} from './route-planning-model.js';
 import {live} from './planning-readiness.js';
@@ -8,6 +9,7 @@ import {input,area,select,check,form,values,kinds,needKinds,units,metadataFields
 export function createRouteEditors(ctx){
  const {showForm,stage,getModel,getUsers,upload}=ctx;
  const model=()=>getModel(),sources=()=>model().sources;
+ const shortTicket=createTicketEditor(ctx);
  const row=(key,id)=>byId(sources(),key,id);
  const command=(type,collection,id,extra={})=>({key:'change',type,id,expected_version:row(collection,id).version,...extra});
  const options=(collection,filter=live)=>Object.fromEntries(sources()[collection].filter(filter).map(r=>[r.id,labelFor(sources(),collection,r.id)]));
@@ -46,7 +48,7 @@ export function createRouteEditors(ctx){
   if(action==='edit-item'){const i=row('items',id);return edit('Название и заметка',metadataFields(i,getUsers()),v=>one('edit_item','items',id,{data:metadata(v)}),'item:'+id);}
   if(action==='edit-slot'){
    const p=row('placements',id),fixed=model().derived.schedule.constraints.some(c=>c.placement_id===id&&['fixed_start','fixed_interval','date_range'].includes(c.kind));
-   return edit('Время и перенос',`<p class="muted">Сначала покажем изменения и ограничения. ${fixed?'Время связано с билетом или бронью. По умолчанию меняется только длительность.':''}</p>`+select('operation','Что изменить',{'duration':'Только длительность',single:'Перенести один пункт',forward:'Сдвинуть следующие свободные пункты',backward:'Сдвинуть предыдущие свободные пункты',request:'Запросить перенос с проверкой билета'},fixed?(p.starts_at?'duration':'request'):'single')+input('duration','Длительность, минут',p.intended_duration_minutes||60,'number','min="1" step="1"')+slotFields(p)+reason(),v=>{
+   return edit('Время и перенос',`<input type="hidden" name="kind" value="${esc(row('items',p.item_id).kind)}"><p class="muted">Сначала покажем изменения и ограничения. ${fixed?'Время связано с билетом или бронью. По умолчанию меняется только длительность.':''}</p>`+select('operation','Что изменить',{'duration':'Только длительность',single:'Перенести один пункт',forward:'Сдвинуть следующие свободные пункты',backward:'Сдвинуть предыдущие свободные пункты',request:'Запросить перенос с проверкой билета'},fixed?(p.starts_at?'duration':'request'):'single')+input('duration','Длительность, минут',p.intended_duration_minutes||60,'number','min="1" step="1"')+slotFields(p)+reason(),v=>{
     if(v.operation==='duration'){if(!p.starts_at)throw Error('Сначала задайте начало пункта.');const end=new Date(Date.parse(p.starts_at)+Number(v.duration)*60000).toISOString();return one('upsert_placement','placements',id,{data:{...slotInput({...v,starts_at:localInput(p.starts_at,p.start_timezone),ends_at:localInput(end,p.end_timezone),precision:'exact'}),intended_duration_minutes:Number(v.duration)}});}
     const data=slotInput(v);if(['forward','backward'].includes(v.operation))return one('apply_group_shift','placements',id,{data:{starts_at:data.starts_at,direction:v.operation,duration_minutes:data.intended_duration_minutes}});
     return one(v.operation==='request'?'request_reschedule':'upsert_placement','placements',id,{data,...(v.operation==='request'?{reason:v.reason}:{})});
@@ -60,7 +62,8 @@ export function createRouteEditors(ctx){
   if(action==='prepare-need'){const n=row('needs',id);return edit('Подготовка потребности',input('title','Название задачи','Подготовить: '+n.label)+choose('task_id','Или связать существующую задачу','items',t=>live(t)&&t.kind==='task')+check('as_result','Выполнение задачи само является результатом потребности',n.kind==='task_result'),v=>[{key:'prepare',type:'ensure_preparation',need_id:id,expected_version:n.version,data:{title:v.title},...(v.task_id?{task_id:v.task_id}:{}),as_result:Boolean(v.as_result)}],'need:'+id);}
   if(action==='need-lifecycle')return edit('Актуальность потребности',select('lifecycle','Состояние',{active:'Требуется',retired:'Больше не требуется',waived:'Осознанно отказались'},row('needs',id).lifecycle)+reason(),v=>one('set_need_lifecycle','needs',id,{lifecycle:v.lifecycle,reason:v.reason}),'need:'+id);
   if(action==='bind-service')return edit('Связать билет / бронь',choose('service_id','Услуга','services')+input('allocated_units','Использовать единиц','','number','min="1"')+select('use_mode','Использование',{exclusive:'Одно использование',shared:'Многоразовое'},'exclusive')+area('context_note','Пояснение')+check('verify_place','Проверено: текстовые места совпадают с пунктом (если нет точек)'),v=>[{key:'bind',type:'set_need_service',expected_version:0,need_id:id,service_id:v.service_id,data:{allocated_units:v.allocated_units?Number(v.allocated_units):null,use_mode:v.use_mode,context_note:v.context_note,verify_place:Boolean(v.verify_place)}}],'need:'+id);
-  if(action==='record-result')return createResult(id);
+  if(action==='record-result')return shortTicket(id);
+  if(action==='record-result-advanced')return createResult(id);
   if(action==='new-booking')return edit('Новая бронь',bookingFields(),v=>[{key:'booking',type:'record_booking',data:bookingInput(v)}]);
   if(action==='edit-booking')return edit('Бронь',bookingFields(row('bookings',id)),v=>one('edit_booking','bookings',id,{data:bookingInput(v)}),'booking:'+id);
   if(action==='new-service'||action==='edit-service'){const old=action==='edit-service'?row('services',id):{};return edit(action==='new-service'?'Новая услуга':'Исправить условия услуги',serviceFields(old)+(action==='edit-service'?reason():''),v=>action==='new-service'?[{key:'service',type:'add_service',booking_id:id,data:serviceInput(v)}]:one('correct_service','services',id,{data:serviceInput(v,old),reason:v.reason}),action==='new-service'?'booking:'+id:'service:'+id);}

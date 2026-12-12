@@ -1,3 +1,4 @@
+import {preparationEdges} from './planning-preparation-graph.js';
 // Typed reverse links for history/navigation; no title matching and no inferred facts.
 export function affectedReferences(before,after,changes){
   const result={items:new Set(),placements:new Set(),needs:new Set(),services:new Set(),bookings:new Set(),documents:new Set()};
@@ -7,11 +8,13 @@ export function affectedReferences(before,after,changes){
     for(const row of [c.before,c.after].filter(Boolean)){
       if(row.document_id)result.documents.add(row.document_id);
       if(row.replaces_document_id)result.documents.add(row.replaces_document_id);
-      for(const [field,collection] of Object.entries({item_id:'items',task_id:'items',required_task_id:'items',decision_id:'items',placement_id:'placements',anchor_placement_id:'placements',from_placement_id:'placements',to_placement_id:'placements',need_id:'needs',service_id:'services',booking_id:'bookings'}))if(row[field])result[collection].add(row[field]);
+      for(const [field,collection] of Object.entries({previous_item_id:'items',next_item_id:'items',source_item_id:'items',item_id:'items',task_id:'items',required_task_id:'items',decision_id:'items',placement_id:'placements',anchor_placement_id:'placements',from_placement_id:'placements',to_placement_id:'placements',need_id:'needs',service_id:'services',booking_id:'bookings'}))if(row[field])result[collection].add(row[field]);
       for(const s of [before,after])for(const key of ['option_id','other_option_id','required_option_id']){const option=s.options.find(o=>o.id===row[key]);if(option)result.items.add(option.item_id);}
     }
   }
   for(const s of [before,after]){
+    const edges=preparationEdges(s),queue=[...result.items],seen=new Set(queue);
+    while(queue.length){const id=queue.shift();for(const e of edges.filter(e=>e.from===id))if(!seen.has(e.to)){seen.add(e.to);result.items.add(e.to);queue.push(e.to);}}
     for(const l of s.booking_documents||[])if(result.documents.has(l.document_id)||result.services.has(l.service_id)||result.bookings.has(l.booking_id)){
       result.documents.add(l.document_id);result.bookings.add(l.booking_id);if(l.service_id)result.services.add(l.service_id);
     }

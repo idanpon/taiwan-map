@@ -1,3 +1,5 @@
+import {recoveryAllocations} from '../public/planning-preparation-recovery.js';
+import {legacyDecisionPreviews,persistLegacyDecisions} from './planning-preparation-recovery.mjs';
 import { transaction, all, one, run } from './sqlite.mjs';
 import { TRIP, Problem } from './auth.mjs';
 import { refreshItemReminders, refreshDeadlineReminders, reminderAnchor } from './reminders.mjs';
@@ -35,7 +37,7 @@ function allocate(commands, previous={}) {
   const ids=structuredClone(previous);
   for(const c of commands){
     ids[c.key] ??= {};
-    for(const entity of domain(()=>[...preparationAllocations(c),...scheduleAllocations(c),...routeAllocations(c),...documentAllocations(c)])){
+    for(const entity of domain(()=>[...recoveryAllocations(c),...preparationAllocations(c),...scheduleAllocations(c),...routeAllocations(c),...documentAllocations(c)])){
       const primary={create_need:'need',record_booking:'booking',add_service:'service',create_decision:'decision',add_option:'option',create_document:'document'}[c.type];
       const explicit=(entity===primary||c.expected_version===0&&entity==='link')?c.id:undefined;
       if(explicit!==undefined&&!validId(explicit))problem(400,'INVALID_ID','Некорректный ID.');
@@ -75,9 +77,11 @@ function evaluate(db,user,commands,ids,now,expectedHash=null){
     r.item_id IN (SELECT id FROM planning_items WHERE trip_id=?) OR
     r.deadline_id IN (SELECT id FROM planning_deadlines WHERE trip_id=?) ORDER BY r.id`,TRIP,TRIP);
   const assets=commandAssetGrants(db,user,commands,now);
-  const hash=fingerprint({snapshot,reminders,commands,ids,assets,policy_version:6});
+  const legacyPreviews=legacyDecisionPreviews(db,commands);
+  const hash=fingerprint({snapshot,reminders,commands,ids,assets,legacyPreviews,policy_version:7});
   if(expectedHash!==null&&hash!==expectedHash)problem(409,'PREVIEW_STALE','Данные поездки изменились. Пересмотрите последствия.');
-  const result=domain(()=>evaluateFoundation(snapshot,commands,ids,{actorId:user.id,now,assets}));
+  const result=domain(()=>evaluateFoundation(snapshot,commands,ids,{actorId:user.id,now,assets,legacyPreviews}));
+  result.decision_effects=legacyPreviews;
   result.affected_references=affectedReferences(snapshot.sources,result.sources,result.changes);
   const beforeDerived=derivePlanning(snapshot.sources,now);
   const applicabilityChanged=new Set(result.sources.items.filter(i=>i.kind==='task'&&taskApplicable(snapshot.sources,snapshot.sources.items.find(t=>t.id===i.id))!==taskApplicable(result.sources,i)).map(i=>i.id));
@@ -95,7 +99,7 @@ export function readModel3(db,user,now=Date.now()){
     authorizePlanning(db,user);requireModel3(db);
     const snapshot=readSources(db), s=snapshot.sources, derived=derivePlanning(s,now);
     return {schema_version:3,revision:snapshot.trip.planning_revision,timezone_revision:snapshot.trip.timezone_revision,
-      policy_version:6,evaluated_at:now,next_evaluation_at:derived.next_evaluation_at,capabilities:foundationCapabilities,...snapshot,
+      policy_version:7,evaluated_at:now,next_evaluation_at:derived.next_evaluation_at,capabilities:foundationCapabilities,...snapshot,
       working:{...resolveRoute(s),
         placement_ids:s.placements.filter(x=>activePlacement(s,x)).map(x=>x.id)},
       derived};
@@ -108,10 +112,10 @@ export function evaluatePlanning(db,user,body,now=Date.now()){
     if(body.choices!==undefined){
       if(body.version!==3)problem(400,'UNSUPPORTED_SCHEMA','Требуется версия 3.');
       const snapshot=readSources(db),s=domain(()=>comparisonSources(snapshot.sources,body.choices)),working=resolveRoute(snapshot.sources),viewed=resolveRoute(s);
-      return {schema_version:3,policy_version:6,context:'comparison',revision:snapshot.trip.planning_revision,viewed_choices:body.choices,working,viewed,derived:derivePlanning(s,now),route_impact:routeImpact(snapshot.sources,s,now),capabilities:foundationCapabilities};
+      return {schema_version:3,policy_version:7,context:'comparison',revision:snapshot.trip.planning_revision,viewed_choices:body.choices,working,viewed,derived:derivePlanning(s,now),route_impact:routeImpact(snapshot.sources,s,now),capabilities:foundationCapabilities};
     }
     const commands=commandBody(body),ids=allocate(commands),e=evaluate(db,user,commands,ids,now);
-    return {schema_version:3,context:'preview',revision:e.snapshot.trip.planning_revision,stable_ids:ids,resolved_ids:e.result.resolved_ids,derived:e.result.derived,route_impact:e.result.route_impact,affected_references:e.result.affected_references,changes:e.result.changes,issues:e.result.issues,can_apply:e.result.can_apply,groups:e.result.groups,allowed_acknowledgements:e.result.allowed_acknowledgements,reminder_impact:e.reminderImpact,capabilities:foundationCapabilities};
+    return {schema_version:3,context:'preview',revision:e.snapshot.trip.planning_revision,stable_ids:ids,resolved_ids:e.result.resolved_ids,derived:e.result.derived,route_impact:e.result.route_impact,affected_references:e.result.affected_references,changes:e.result.changes,decision_effects:e.result.decision_effects,issues:e.result.issues,can_apply:e.result.can_apply,groups:e.result.groups,allowed_acknowledgements:e.result.allowed_acknowledgements,reminder_impact:e.reminderImpact,capabilities:foundationCapabilities};
   });
 }
 export function createChangeset(db,user,body,now=Date.now()){
@@ -142,7 +146,7 @@ export function previewChangeset(db,user,id,body,now=Date.now()){
     authorizePlanning(db,user,true);requireModel3(db);
     const row=draft(db,user,id);mutable(row,body.version);
     const e=evaluate(db,user,JSON.parse(row.commands_json),JSON.parse(row.stable_ids_json),now);
-    const preview={context:'working',revision:e.snapshot.trip.planning_revision,fingerprint:e.hash,resolved_ids:e.result.resolved_ids,derived:e.result.derived,before_derived:e.beforeDerived,route_impact:e.result.route_impact,affected_references:e.result.affected_references,changes:e.result.changes,issues:e.result.issues,can_apply:e.result.can_apply,groups:e.result.groups,allowed_acknowledgements:e.result.allowed_acknowledgements,reminder_impact:e.reminderImpact,capabilities:foundationCapabilities};
+    const preview={context:'working',revision:e.snapshot.trip.planning_revision,fingerprint:e.hash,resolved_ids:e.result.resolved_ids,derived:e.result.derived,before_derived:e.beforeDerived,route_impact:e.result.route_impact,affected_references:e.result.affected_references,changes:e.result.changes,decision_effects:e.result.decision_effects,issues:e.result.issues,can_apply:e.result.can_apply,groups:e.result.groups,allowed_acknowledgements:e.result.allowed_acknowledgements,reminder_impact:e.reminderImpact,capabilities:foundationCapabilities};
     run(db,"UPDATE planning_changesets SET version=version+1,status='ready',preview_json=?,base_revision=?,fingerprint=?,expires_at=?,updated_at=? WHERE id=?",JSON.stringify(preview),preview.revision,e.hash,Math.min(now+TTL,e.result.derived.next_evaluation_at??Infinity,e.beforeDerived.next_evaluation_at??Infinity,e.assetExpiry),now,id);
     return draftResponse(draft(db,user,id));
   });
@@ -156,7 +160,7 @@ function receipt(db,user,key,hash){
 function persist(db,user,e,{key,hash,changesetId=null,now}){
   // Targets before their FK children; no DELETE/INSERT rewrite or disabled FKs.
   const rank={items:0,scopes:1,options:1,decisions:1,placements:2,bookings:1,needs:2,services:2,placement_places:3,service_places:3,need_targets:3,need_tasks:3,need_services:3,need_task_results:3,service_tasks:3,task_prerequisites:3,need_exemptions:3,deadlines:3,deadline_rules:4,constraints:3,time_links:3,transition_overrides:3,reschedule_requests:3,option_constraints:3,decision_gaps:3,need_decision_results:3,decision_prerequisites:3};
-  Object.assign(rank,{documents:2,booking_documents:3});
+  Object.assign(rank,{documents:2,booking_documents:3,preparation_links:3,task_completion_exceptions:4});
   const changes=[...e.result.changes].sort((a,b)=>rank[a.collection]-rank[b.collection]);
   // Close old links before replacements hit partial unique indexes. FK checks remain enabled.
   for(const change of changes.filter(c=>c.before&&c.after.archived_at!=null))updateRow(db,sourceTables[change.collection],change.after);
@@ -167,6 +171,7 @@ function persist(db,user,e,{key,hash,changesetId=null,now}){
     if(change.before&&change.after.archived_at!=null)continue;
     if(change.before)updateRow(db,table,change.after);else insertRow(db,table,change.after);
   }
+  persistLegacyDecisions(db,user,e.result.decision_effects,now);
   for(const item of e.result.sources.items){
     const old=e.snapshot.sources.items.find(i=>i.id===item.id);if(!old)continue;
     refreshItemReminders(db,old,item,now,{beforeApplicable:old.kind==='task'?taskApplicable(e.snapshot.sources,old):old.archived_at==null,applicable:item.kind==='task'?taskApplicable(e.result.sources,item):item.archived_at==null});

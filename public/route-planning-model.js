@@ -1,3 +1,4 @@
+import {reachablePreparationItems} from './planning-preparation-graph.js';
 import {live,activePlacement,nights} from './planning-readiness.js';
 import {comparisonSources,scopeAncestor} from './planning-scopes.js';
 import {derivePlanning} from './planning-projection.js';
@@ -32,14 +33,16 @@ export function placementDays(p,item){
  return item.kind==='stay'?nights(start,end):nights(start,new Date(Date.parse(end)+86400000).toISOString().slice(0,10));
 }
 export function preparationRows(model,{mode='trip',day,search='',state='active'}={}){
- const s=model.sources,match=i=>!search||[i.title,i.description,i.note].join(' ').toLowerCase().includes(search.toLowerCase());
- return model.derived.tasks.map(d=>({...byId(s,'items',d.id),derived:d})).filter(match).filter(t=>state==='active'?!['done','cancelled'].includes(t.state):!state||t.state===state).filter(t=>{
+ const s=model.sources,match=i=>!search||[i.title,i.description,i.note,...(s.legacy_places||[]).filter(l=>l.item_id===i.id).map(l=>byId(s,'places',l.place_id)?.name||l.place_name)].join(' ').toLowerCase().includes(search.toLowerCase());
+ const legacy=s.items.filter(i=>live(i)&&i.kind==='decision'&&!s.decisions.some(d=>d.id===i.id)).map(i=>({...i,derived:{applicable:true,blocked_by:[]}}));
+ return [...model.derived.tasks.map(d=>({...byId(s,'items',d.id),derived:d})),...legacy].filter(match).filter(t=>state==='active'?!['done','cancelled'].includes(t.state):!state||t.state===state).filter(t=>{
   if(mode==='trip')return true;
-  if(mode==='scheduled_day')return model.derived.deadlines.some(d=>d.task_id===t.id&&(d.local_date===day||d.at&&civil(d.at,byId(s,'deadlines',d.id)?.timezone||'Asia/Taipei').day===day));
-  const needIds=s.need_tasks.filter(l=>live(l)&&l.task_id===t.id).map(l=>l.need_id);
-  return s.need_targets.some(l=>live(l)&&needIds.includes(l.need_id)&&s.placements.some(p=>p.id===l.placement_id&&activePlacement(s,p)&&placementDays(p,byId(s,'items',p.item_id)).includes(day)));
+  if(mode==='scheduled_day')return model.derived.deadlines.some(d=>d.task_id===t.id&&(d.local_date===day||d.at&&civil(d.at,byId(s,'deadlines',d.id)?.timezone||'Asia/Taipei').day===day))||t.kind==='decision'&&t.date_start===day;
+  const related=reachablePreparationItems(s,t.id),needIds=s.need_tasks.filter(l=>live(l)&&related.has(l.task_id)).map(l=>l.need_id);
+  return s.placements.some(p=>activePlacement(s,p)&&placementDays(p,byId(s,'items',p.item_id)).includes(day)&&(related.has(p.item_id)||s.need_targets.some(l=>live(l)&&needIds.includes(l.need_id)&&l.placement_id===p.id)));
  });
 }
+
 export function calendarFacts(model,day){
  const s=model.sources;
  return {count:s.placements.filter(p=>activePlacement(s,p)&&placementDays(p,byId(s,'items',p.item_id)).includes(day)).length,

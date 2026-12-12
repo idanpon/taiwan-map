@@ -1,3 +1,4 @@
+import {softRow} from './soft-row.js';
 import {readClientConfiguration,sessionStores,trackTouchInput,escapeHtml as esc} from './client-runtime.js';
 import {planningPlaceSummary,planningConflictContent,hydratePlanningLinks} from './planning-links.js';
 import {createGoogleMapsOpener,googleMapsUrl} from './place-maps.js';
@@ -120,16 +121,10 @@ function initMap(){
 function renderPlaceGroup(group){
  const focused=document.activeElement?.dataset.groupPlace;
  $('place-group-title').textContent=placeCountLabel(group.length)+' в этой точке';
- placeGroupList.innerHTML=group.map(({id,name,category,status})=>`
-  <button type="button" class="ui-list-item" data-group-place="${esc(id)}">
-   <span class="place-icon" style="--category:${esc(category.color)}" role="img" aria-label="${esc(category.label)}">${icon(category.icon)}</span>
-   <span class="place-card-content"><span class="place-name">${esc(name)}</span>
-    <span class="card-status" style="--status-text:${esc(status?.textColor||'var(--ui-text-muted)')}">${esc(status?.label||'Без статуса')}</span>
-   </span>
-   <span class="place-group-chevron" aria-hidden="true">${tagIcon('chevron-down')}</span>
-  </button>`).join('');
+ placeGroupList.classList.add('ui-soft-list');
+ placeGroupList.innerHTML=group.map(({id,name,category,status})=>softRow({title:name,meta:category.label+' · '+(status?.label||'Без статуса'),icon:icon(category.icon),tone:category.color,attributes:`data-group-place="${esc(id)}"`})).join('');
  if(focused){
-  const row=Array.from(placeGroupList.children).find(el=>el.dataset.groupPlace===focused);
+  const row=Array.from(placeGroupList.querySelectorAll('[data-group-place]')).find(el=>el.dataset.groupPlace===focused);
   (row||$('place-group-title')).focus({preventScroll:true});
  }
 }

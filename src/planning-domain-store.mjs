@@ -4,6 +4,7 @@ import { TRIP, Problem } from './auth.mjs';
 import { sharedAssetMetadata } from './document-assets.mjs';
 
 export const sourceTables = {
+  preparation_links:'planning_preparation_links',task_completion_exceptions:'planning_task_completion_exceptions',
   documents:'documents', booking_documents:'booking_documents',
   items: 'planning_items', scopes: 'planning_scopes', placements: 'planning_placements',
   placement_places: 'planning_placement_places', constraints: 'planning_time_constraints',
@@ -41,7 +42,7 @@ export function readSources(db) {
   sources.document_assets=sharedAssetMetadata(db);
   sources.legacy_places = all(db, 'SELECT p.* FROM planning_item_places p JOIN planning_items i ON i.id=p.item_id WHERE i.trip_id=? ORDER BY p.id', TRIP);
   sources.legacy_dependencies = all(db, 'SELECT d.* FROM planning_dependencies d JOIN planning_items i ON i.id=d.item_id WHERE i.trip_id=? ORDER BY d.item_id,d.depends_on_id', TRIP);
-  sources.places = all(db, 'SELECT id,trip_id,name,lat,lon,coordinate_accuracy,coordinate_source_url,catalog_version,hidden,visibility_version FROM places WHERE trip_id=? ORDER BY id', TRIP);
+  sources.places = all(db, 'SELECT id,trip_id,name,category_id,lat,lon,coordinate_accuracy,coordinate_source_url,catalog_version,hidden,visibility_version FROM places WHERE trip_id=? ORDER BY id', TRIP);
   sources.users = all(db, 'SELECT u.id,u.display_name,m.role,u.disabled FROM users u JOIN memberships m ON m.user_id=u.id WHERE m.trip_id=? ORDER BY u.id', TRIP);
   sources.timezone_changes = all(db, 'SELECT * FROM trip_timezone_changes WHERE trip_id=? ORDER BY at', TRIP);
   return { trip: one(db, 'SELECT id,timezone,departure_date,start_date,end_date,planning_model,planning_revision,planning_version,timezone_revision FROM trips WHERE id=?', TRIP), sources };

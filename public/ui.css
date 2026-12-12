@@ -388,3 +388,37 @@ dialog.ui-overlay::backdrop { background: var(--ui-backdrop); }
   from { translate: 0 100%; }
   to { translate: 0 0; }
 }
+
+/* Soft rows share the whole surface; the adjacent action remains a separate control. */
+.ui-soft-list { display:block; padding-block:var(--ui-space-1); }
+.ui-soft-row { position:relative; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:0; margin:0; border-radius:var(--ui-radius-control); transition:background-color var(--ui-duration-feedback) var(--ui-ease); }
+.ui-soft-row:not(:last-child)::after { content:''; position:absolute; bottom:0; left:56px; right:12px; height:1px; background:var(--ui-border-panel); pointer-events:none; }
+.ui-soft-row-main { display:flex; width:100%; min-width:0; min-height:76px; padding:12px; border:0; border-radius:inherit; gap:12px; align-items:center; background:transparent; color:var(--ui-text); font:inherit; text-align:left; text-decoration:none; cursor:pointer; }
+.ui-soft-row-main:is(:hover,:active,:focus-visible),.ui-soft-row-main :is(strong,span) { text-decoration:none; }
+.ui-soft-row:has(>button:focus-visible) { background:var(--ui-hover-layer); }
+.ui-soft-row:has(.ui-soft-row-main:active) { background:var(--ui-press-layer); }
+@media(hover:hover) and (pointer:fine) {
+ :where(:root:not([data-ui-touch])) .ui-soft-row:hover:not(:has(.ui-soft-row-main:active)) { background:var(--ui-hover-layer); }
+}
+.ui-soft-row-main:focus-visible { outline-offset:-3px; }
+.ui-soft-row-icon { flex:none; width:32px; height:32px; display:grid; place-items:center; border-radius:50%; border:0; background:var(--ui-surface-icon); color:var(--ui-text-muted); }
+.ui-soft-row-icon svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.ui-soft-row-icon--colored { color:var(--ui-row-icon-color); background:color-mix(in srgb,var(--ui-row-icon-color) 14%,var(--ui-surface-panel)); }
+:root[data-theme=dark] .ui-soft-row-icon--colored svg { color:color-mix(in srgb,currentColor 65%,white); }
+.ui-soft-row-text { display:grid; min-width:0; gap:5px; }
+.ui-soft-row-title { color:var(--ui-text); font-size:var(--ui-text-body); font-weight:500; line-height:1.5; overflow-wrap:anywhere; }
+.ui-soft-row-meta { display:flex; flex-wrap:wrap; align-items:center; gap:5px 8px; color:var(--ui-text-muted); font-size:var(--ui-text-caption); line-height:1.5; overflow-wrap:anywhere; }
+.ui-soft-row .ui-soft-row-action { width:44px; height:44px; min-width:44px; padding:10px; margin-right:12px; border:1px solid var(--ui-border); border-radius:var(--ui-radius-control); color:var(--ui-accent); --ui-action-fill:var(--ui-surface-panel); }
+.ui-soft-row-action svg { width:18px; height:18px; }
+.ui-pill { display:inline-flex; align-items:center; gap:5px; max-width:100%; padding:3px 8px; border-radius:var(--ui-radius-pill); background:var(--ui-surface-soft); color:var(--ui-text-muted); font-size:var(--ui-text-caption); font-weight:500; line-height:1.5; overflow-wrap:anywhere; }
+.ui-pill svg { width:14px; height:14px; flex:none; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.ui-pill[data-tone=success] { background:var(--ui-success-surface); color:var(--ui-success); }
+.ui-pill[data-tone=warning] { background:var(--ui-warning-surface); color:var(--ui-warning); }
+.ui-pill[data-tone=danger] { background:var(--ui-danger-surface); color:var(--ui-danger); }
+.ui-pill[data-tone=accent] { background:var(--ui-surface-selected); color:var(--ui-accent); }
+.ui-pill[data-tone=decision] { background:var(--ui-decision-surface); color:var(--ui-decision); }
+.ui-pill[data-tone=lodging] { background:var(--ui-lodging-surface); color:var(--ui-lodging); }
+.ui-soft-row-meta .ui-pill { padding:1px 6px; }
+.ui-soft-row-icon[data-tone=decision] { color:var(--ui-decision); background:var(--ui-decision-surface); }
+.ui-soft-row-icon[data-tone=lodging] { color:var(--ui-lodging); background:var(--ui-lodging-surface); }
+.ui-soft-row-icon[data-tone=accent] { color:var(--ui-accent); background:var(--ui-surface-selected); }

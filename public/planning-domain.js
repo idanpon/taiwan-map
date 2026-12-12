@@ -1,3 +1,5 @@
+import {recoveryFields,validateRecoveryCommand,recoveryContext} from './planning-preparation-recovery.js';
+import {preparationEdges,conditionContext} from './planning-preparation-graph.js';
 import { validDate, dayInZone } from './planning-model.js';
 import { PlanningDomainError, invalid, object, closed, validId, reference, checkVersion, textField, validateIdentity, zoneValid } from './planning-domain-common.js';
 import { derivePlanning } from './planning-projection.js';
@@ -13,7 +15,7 @@ import { documentFields, validateDocumentCommand, documentContext } from './plan
 export { PlanningDomainError, validId } from './planning-domain-common.js';
 
 export const foundationCapabilities = Object.freeze({
-  placements: true, stable_links: true, changesets: true,
+  preparation_recovery: true, placements: true, stable_links: true, changesets: true,
   requirements: true, bookings: true, preparation: true, route_options: true, documents: true,
   route_completion: true, deadline_reminders: true, time_constraints: true, distance_buffer: true, group_shift: true, approved_slots: true,
 });
@@ -24,7 +26,7 @@ const commandFields = {
   upsert_placement: ['id', 'expected_version', 'data'],
   link_place: ['id', 'placement_id', 'expected_version', 'data'],
   unlink_place: ['id', 'expected_version'],
-  ...preparationFields, ...scheduleFields, ...routeFields, ...documentFields,
+  ...recoveryFields, ...preparationFields, ...scheduleFields, ...routeFields, ...documentFields,
 };
 export const planningCommandFields=Object.freeze(commandFields);
 export function normalizeCommands(input) {
@@ -38,6 +40,7 @@ export function normalizeCommands(input) {
     if (typeof command.key !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(command.key) || ['__proto__','constructor','prototype'].includes(command.key) || keys.has(command.key))
       invalid('INVALID_COMMAND_KEY', 'Нужны уникальные ключи команд.', 400);
     keys.add(command.key);
+    if (Object.hasOwn(recoveryFields,command.type)) { validateRecoveryCommand(command); continue; }
     if (Object.hasOwn(documentFields,command.type)) { validateDocumentCommand(command); continue; }
     if (Object.hasOwn(routeFields,command.type)) { validateRouteCommand(command); continue; }
     if (Object.hasOwn(scheduleFields,command.type)) { validateScheduleCommand(command); continue; }
@@ -94,8 +97,9 @@ function assertEditablePlacement(original, item, sources, now) {
 }
 
 // Pure final-graph evaluation shared by preview and apply. No persistence/clock/AI.
-export function evaluateFoundation(snapshot, input, ids, { actorId, now, assets=[] }) {
+export function evaluateFoundation(snapshot, input, ids, { actorId, now, assets=[], legacyPreviews=[] }) {
   const commands = normalizeCommands(input), sources = structuredClone(snapshot.sources);
+  sources.preparation_links??=[];sources.task_completion_exceptions??=[];
   const root = sources.scopes.find(s => !s.parent_scope_id && s.archived_at == null);
   if (!root) invalid('ROOT_SCOPE_MISSING', 'Корневая область поездки не найдена.');
   const before = snapshot.sources, dirty = new Map(), touched = new Set(), seen = new Set();
@@ -118,7 +122,7 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now, assets=
       event_timezone: snapshot.trip.timezone, sort_order: 0, fixed_external: 0, source_urls: '[]', selected_option_id: null,
       transport_json: data.kind === 'transport' ? JSON.stringify({mode:'other',arrival_timezone:snapshot.trip.timezone,service_number:'',departure_details:'',arrival_details:'',stops:[]}) : null,
       activation_scope_id: scopeId, route_owner_decision_id: null, decision_mode: null,
-      task_activation: data.kind === 'task' ? 'independent' : null, completion_placement_id: null, completion_snapshot_json: null, ...audit, ...data };
+      preparation_state_version:1,task_completion_key:null,task_activation: data.kind === 'task' ? 'independent' : null, completion_placement_id: null, completion_snapshot_json: null, ...audit, ...data };
     validateIdentity(item,sources); sources.items.push(item); mark('items',item); touched.add(id);
     if (['visit','stay','transport'].includes(item.kind)) {
       const scope=sources.scopes.find(x=>x.id===scopeId);if(!scope||scope.archived_at!=null)invalid('TARGET_UNAVAILABLE','Область пункта недоступна.',404);
@@ -139,7 +143,7 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now, assets=
   for(const c of commands.filter(c=>Object.hasOwn(routeFields,c.type)))routes.applyStructural(c);
   routes.finishStructural();
   const scheduling=scheduleContext({sources,before,ids:prep.resolved,root,audit,mark,now,actorId,trip:snapshot.trip,createItem,validatePlacement});
-  for (const c of commands.filter(c => c.type !== 'create_item'&&!Object.hasOwn(preparationFields,c.type)&&!Object.hasOwn(scheduleFields,c.type)&&!Object.hasOwn(routeFields,c.type)&&!Object.hasOwn(documentFields,c.type))) {
+  for (const c of commands.filter(c => c.type !== 'create_item'&&!Object.hasOwn(recoveryFields,c.type)&&!Object.hasOwn(preparationFields,c.type)&&!Object.hasOwn(scheduleFields,c.type)&&!Object.hasOwn(routeFields,c.type)&&!Object.hasOwn(documentFields,c.type))) {
     if (c.type === 'edit_item') {
       const id=reference(c.id,prep.resolved,'item'), item=sources.items.find(i=>i.id===id);
       checkVersion(before.items.find(i=>i.id===id),c); uniqueTarget('items',id);
@@ -219,12 +223,20 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now, assets=
     const fields={date_start:p?.date_start??null,date_end:p?.date_end??null,starts_at:p?.starts_at??null,ends_at:p?.ends_at??null,event_timezone:p?.start_timezone||snapshot.trip.timezone,sort_order:p?.order_key??0};
     if(Object.keys(fields).some(k=>item[k]!==fields[k])){Object.assign(item,fields);mark('items',item);}
   }
+  const recovery=recoveryContext({sources,before,ids:prep.resolved,audit,mark,now,actorId,trip:snapshot.trip,legacyPreviews});
+  for(const c of commands.filter(c=>Object.hasOwn(recoveryFields,c.type)))recovery.apply(c);
+  recovery.finish();
   const preparation=prep.finish(commands);
   const changes=[];
   for (const {collection,row} of dirty.values()) {
-    const old=before[collection].find(v=>v.id===row.id)||null;
+    const old=(before[collection]||[]).find(v=>v.id===row.id)||null;
     row.version=old?old.version+1:1;row.updated_at=now;row.updated_by=actorId;
     changes.push({collection,id:row.id,before:old,after:row});
+  }
+  // Capture final edge revisions, including a relation explicitly changed in this package.
+  for(const c of changes.filter(c=>c.collection==='task_completion_exceptions'&&!c.before)){
+    const e=preparationEdges(sources).find(e=>e.collection===c.after.edge_collection&&e.id===c.after.edge_id);
+    if(e)c.after.context_json=conditionContext(sources,e);
   }
   for(const c of commands.filter(c=>c.type==='set_transition_override')){
     const id=c.expected_version===0?prep.resolved[c.key].link:reference(c.id,prep.resolved,'link'),o=sources.transition_overrides.find(o=>o.id===id);

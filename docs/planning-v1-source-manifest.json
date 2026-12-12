@@ -1,0 +1,459 @@
+{
+  "version": "planning-v1-local-2026-11-15",
+  "status": "local baseline; full visual acceptance pending",
+  "scope": "UI sources and demo; no private data or production backup",
+  "sources": [
+    {
+      "path": "docs/planning-gallery.html",
+      "sha256": "e42ce14af7aefee55697d27a74583a23d38e783a811c8c37738b15fa1b8cffa5"
+    },
+    {
+      "path": "docs/planning-gallery.js",
+      "sha256": "8665a03dd803a55e09842c8ad60d4c14bc9d35c9a7f42d5ab64aab7fd0a8c203"
+    },
+    {
+      "path": "package-lock.json",
+      "sha256": "2e1ad914923ce5b03cb2a9844a27be8195f4f54a5a84125453338f2b9bc45dc6"
+    },
+    {
+      "path": "package.json",
+      "sha256": "a129d11e236b4f47ae2be7c6d6cea5c0e836b964fb1e0bf0f00c23aea46f59c8"
+    },
+    {
+      "path": "public/accounts.js",
+      "sha256": "ec7c5a94d62a04cf9a12e7fc83483eb41fbfc21c1853f3cd2f7a151a3d201946"
+    },
+    {
+      "path": "public/api-client.js",
+      "sha256": "b6a4411094153dbe0330ed6462b67034360b976c76316031118650145d971295"
+    },
+    {
+      "path": "public/app.js",
+      "sha256": "653eb691abf2abc0c0afe8025fd540cc3f13e61d2aa79ca95ed90ec6a7395b36"
+    },
+    {
+      "path": "public/apple-touch-icon.png",
+      "sha256": "d9fbb926ccaf5d574276b1ea5e3f26590f7bc3656d3153531e4233b7f90c1b23"
+    },
+    {
+      "path": "public/assistant-card.js",
+      "sha256": "aeb4f356f8b307edc27b9b75cd3273a7cb39a4717847b2a02411e6f19cf26488"
+    },
+    {
+      "path": "public/assistant.css",
+      "sha256": "a5fc5a8cb908e7e0201364e884029c0226a0da2abd19ff92548c4bebff3a6c1c"
+    },
+    {
+      "path": "public/assistant.js",
+      "sha256": "5bfa2e79b9b93dccc41a1a8803a56a2e4a9ec7944f6a248baa71944ff7dffcee"
+    },
+    {
+      "path": "public/auth-startup.js",
+      "sha256": "6e637e6053ee408e780a5d354fdf016c007e1524695a1fb00ef7ac304abe37c1"
+    },
+    {
+      "path": "public/basemap.js",
+      "sha256": "b35800fa0610772e84ed1f9bc3718b50251681b83d968c24f133f0b53cc93892"
+    },
+    {
+      "path": "public/brand-mark.js",
+      "sha256": "baca2654b98e89e6c9816d27e494b7022dab0bad0f7a1f5e98b5eb69cbfad767"
+    },
+    {
+      "path": "public/categories.js",
+      "sha256": "018845522a3bb8328403d457b4edd0feccc8011bb72f70f36968fed59ad39958"
+    },
+    {
+      "path": "public/client-runtime.js",
+      "sha256": "dc9e380f508a1921389e373def7f8145ce31a7132c5be88eac202f65eb025f5f"
+    },
+    {
+      "path": "public/config.js",
+      "sha256": "ba5cd1c4a8dc0bcfedaf119d42b3026466b3eaefef1abd0c8b5147d01b7e14b3"
+    },
+    {
+      "path": "public/copy-text.js",
+      "sha256": "a4b522bce2e254919a437dcc5659d6dfb90139863d066de508aa58aa4e6ac310"
+    },
+    {
+      "path": "public/date-picker.js",
+      "sha256": "e4e1a98f12db2feb98de5d3fd8ca4563608a828926c75a8eb6dbf49f95e56632"
+    },
+    {
+      "path": "public/dialogs.js",
+      "sha256": "b7ad4b3e871313593cbbf342eb6b8581057249eb58b051cf2b29d6efa2e2e504"
+    },
+    {
+      "path": "public/favicon.svg",
+      "sha256": "2b989a8bfe71d43d03e81b30b95242b5628baa73b5d0659792ef36625c02975f"
+    },
+    {
+      "path": "public/help.js",
+      "sha256": "a78892c660d1d3b036a810fd97fbec2b5d754b23c99dc6b07852ea33dd12fa09"
+    },
+    {
+      "path": "public/login-autofill.js",
+      "sha256": "c61e1ba6d094530668171c16781ddf2085c44c861c31021b91ed3f70eb61539b"
+    },
+    {
+      "path": "public/manifest.webmanifest",
+      "sha256": "39c5c98bceab95f5b8f133d0f633b0ffe5b7943b90978c8c5c5aee307ea6c32d"
+    },
+    {
+      "path": "public/map-compass.js",
+      "sha256": "11f9340d2f655187dce371d205371d34d223e38d406ab290ad73618e69f6f3a6"
+    },
+    {
+      "path": "public/map-config.js",
+      "sha256": "199cb2264829f1c87c93904f6e1e4d58bba67cbe7bbde2dd202c4c8aa52994ec"
+    },
+    {
+      "path": "public/map-framing.js",
+      "sha256": "dfb7c1ee488237cc605aed643eac5e51dc5d476b6cfc2acbabac7eed522995b7"
+    },
+    {
+      "path": "public/map-marker-actions.js",
+      "sha256": "5c07e469007f45830b0b3ea520d2ba4ded30fa9ed29a9d6cf6d0c7de5f58d852"
+    },
+    {
+      "path": "public/map-model.js",
+      "sha256": "eba743835569485c16926253b5202e68ae0ccbc009e564e942bdb0e5f5140ccc"
+    },
+    {
+      "path": "public/map-view.js",
+      "sha256": "e816ccdcbe35ffe0794eadd4f5b3246ca94ddade24a75f0e6ce7e4b387948800"
+    },
+    {
+      "path": "public/notice.js",
+      "sha256": "cce06195f98c1ccc4863e2730f40418feab2a79fa3de858f1f443e9340baa909"
+    },
+    {
+      "path": "public/notifications.js",
+      "sha256": "064fdf83ae7ba3c6fcfacbcf75ca65a72e014c3bebc55725405cb0c91ca6d561"
+    },
+    {
+      "path": "public/passkeys.js",
+      "sha256": "8356448981596af7ad0453965f44eda3f889ee25ac65b1dccb786b22ff45e940"
+    },
+    {
+      "path": "public/password-fields.js",
+      "sha256": "7c6a608465bac85b905a9644a4658a0f5ba5d8e2abbb4860267ae353421171ec"
+    },
+    {
+      "path": "public/place-lifecycle.js",
+      "sha256": "c92d01dc1914e07dbdf98a5bd4e26d2d94cf77458faffba2d97aba4a178c8ec4"
+    },
+    {
+      "path": "public/place-maps.js",
+      "sha256": "263e052e403684d669af0aeff6e112282580ed32cfcd2fce2ffa965ca958d215"
+    },
+    {
+      "path": "public/place-ratings.js",
+      "sha256": "a72abe91245aeb531bdc613bd4405d557e6b8ea9e85d259edf7f7afcd684e9b5"
+    },
+    {
+      "path": "public/place-statuses.js",
+      "sha256": "3d476e2da218b43ddafb3bbe701f4d514c10cd66720af33d9666e62cfd29cf18"
+    },
+    {
+      "path": "public/place-tag-controls.js",
+      "sha256": "06751d856a723cf7e5d303a0a3e3f95c57afd99d149894c9858aea3435021522"
+    },
+    {
+      "path": "public/place-tags.js",
+      "sha256": "930b743ffc1a477cb112f15644679b9667a28fae3bd4f2df2d876857e00fa3cb"
+    },
+    {
+      "path": "public/planning-deadline-view.js",
+      "sha256": "d48dcd938c66ea565cc3e777a701cd5cffdd4bf7e4ea793ece0418b091bbd99c"
+    },
+    {
+      "path": "public/planning-documents.js",
+      "sha256": "ea20ef7b5a6cd7138366386781e18bba69ca8a4872715885e9d5e99d54e658ae"
+    },
+    {
+      "path": "public/planning-domain-common.js",
+      "sha256": "6dfb6c7b7342652943b78a5103a2e1f43689635d4f30fd47c07765b6411fb2e0"
+    },
+    {
+      "path": "public/planning-domain.js",
+      "sha256": "78d63fc427a9e536b13f29aedf65f56ece6b9880b44aac662fd0fa9ecf9c805c"
+    },
+    {
+      "path": "public/planning-drag.js",
+      "sha256": "e60db5fd9ac2c6fa42de0a15b3d36ee3411e11d8c130b003c38e71e2c59634c1"
+    },
+    {
+      "path": "public/planning-group-shift.js",
+      "sha256": "1991635b133c8058390bdbb59aa6491b33097cbf0bd8c59ef6f91f0de4edafed"
+    },
+    {
+      "path": "public/planning-impact.js",
+      "sha256": "378509791b612d3e687d4e3b88ae7e5e2578a0adb1a8a7d87d285079d2fac3f0"
+    },
+    {
+      "path": "public/planning-layout.js",
+      "sha256": "5eb0408f024b6bf8a113bdc88815b33e268ed43d773617b342f99d54df7e54eb"
+    },
+    {
+      "path": "public/planning-links.js",
+      "sha256": "90ebcd062a5f82643b76911ebb4244c890d36e185a9a657e1f6d5f5d66be838b"
+    },
+    {
+      "path": "public/planning-model.js",
+      "sha256": "e9cac8eb40363075b61fd46845433ff3436fda13f8bd7cfc9a37b7efb6abd732"
+    },
+    {
+      "path": "public/planning-navigation.js",
+      "sha256": "64355fe598417bf4386a23ed263f316f0de3832f5861abc4216acf4e51bfc662"
+    },
+    {
+      "path": "public/planning-pilot-model.js",
+      "sha256": "ba8b5b11174d0aaffde3ca691f20f922b236698ef6faba60a17195f0dcbf43af"
+    },
+    {
+      "path": "public/planning-pilot-view.js",
+      "sha256": "1fe788ac968836198d38100a109797417f5e4fddad0ad7b52b8a25ce53b57480"
+    },
+    {
+      "path": "public/planning-preparation-graph.js",
+      "sha256": "e03338eab7f077643c5443006371919507a29c7ef415d6fa4aa3080a0ca9ca4b"
+    },
+    {
+      "path": "public/planning-preparation-recovery.js",
+      "sha256": "18f0bfa511bcad4a4d156edb125859efa1ef6ff05f86df6e28360a898be9d87f"
+    },
+    {
+      "path": "public/planning-preparation.js",
+      "sha256": "09aeb53abb8287af57c96c3a9887b408afdf9773a0b44bae5fb7d45874567c5f"
+    },
+    {
+      "path": "public/planning-presentation.js",
+      "sha256": "3066d01183a3c89312e1b0ca70b638bc211f3423af445e92abafd07f6523bdcd"
+    },
+    {
+      "path": "public/planning-projection.js",
+      "sha256": "429c322f0b6407c4e7e800acb6defea7eab5884dc039b8d16e59c3c997b2df41"
+    },
+    {
+      "path": "public/planning-readiness.js",
+      "sha256": "567eec4373946fe6764c16baa4c3c8adab422926e91e17ad73f64e7f9b871171"
+    },
+    {
+      "path": "public/planning-reminders-ui.js",
+      "sha256": "2d0c8479a4a2492551324277a4ec6264d919522c8cbe70d28d42adda9b17b93b"
+    },
+    {
+      "path": "public/planning-route-commands.js",
+      "sha256": "d0eebbae4a3bcaeb364d1d64d46fe0cbf6fd445d9247a31fb56af96096996608"
+    },
+    {
+      "path": "public/planning-route-effects.js",
+      "sha256": "9be39268f293415d6a4499a05f85fefc07efb73916ebe363d2592eef4504f05f"
+    },
+    {
+      "path": "public/planning-route-validation.js",
+      "sha256": "5ae466dd6a2bd230bda87e7995934ca8219adfaa14cdf7a0c2ba95f52cd55584"
+    },
+    {
+      "path": "public/planning-schedule-commands.js",
+      "sha256": "40c2e14d62502c0a21d3f708eab78e390df719caf52b6f32b99e6db1f98182f3"
+    },
+    {
+      "path": "public/planning-schedule.js",
+      "sha256": "529ec8e688b93734c72f0a1349da725d3607b4a34fca51046f34f8285535712d"
+    },
+    {
+      "path": "public/planning-scopes.js",
+      "sha256": "522186738910438c7e8e4fc70e7f3d2abb7fca95bf1a992cab8334e78aa7786b"
+    },
+    {
+      "path": "public/planning-scroll.js",
+      "sha256": "0209c3d6cfec388da739972079b99b9d6027a817f65e8441978d1c661fdb0812"
+    },
+    {
+      "path": "public/planning-targets.js",
+      "sha256": "ad37bef1940026333a8cb9942274aaaff88297206b5ea4d4baf5a64efd4caf2f"
+    },
+    {
+      "path": "public/planning-time-ui.js",
+      "sha256": "c429baad7efade422f6c80acdc5cb9f47ddb4405a343e7418fb6cd49583319f6"
+    },
+    {
+      "path": "public/planning-transitions.js",
+      "sha256": "febb875c4d62eb4055ede4b1dab0d0300d02e61e51c55d2f2511da770c5966b6"
+    },
+    {
+      "path": "public/planning-travel-editor.js",
+      "sha256": "999cb4bf01560db3b07757cea29ae5437d62dbc3057859f14569709c4eec3b2e"
+    },
+    {
+      "path": "public/planning-travel.js",
+      "sha256": "0eb74d0838497ac49fa4cb1553406509324d37416c0aedc0f96c34e4d05d50e1"
+    },
+    {
+      "path": "public/planning-viewport.js",
+      "sha256": "f9c6d803ee0c95580ef88a8f09f2d903e1f21355447bd7326abe37e4f8b8a0fd"
+    },
+    {
+      "path": "public/planning-zone-disclosure.js",
+      "sha256": "786c96ad22115b1ef882c41eaa83993f4ae94e310e7902963af7d59d966f86a0"
+    },
+    {
+      "path": "public/planning.css",
+      "sha256": "19f31f37e3883b39e644c7f721b41eddbc9a77a3a3c1f53b93ca4aeda281dc5c"
+    },
+    {
+      "path": "public/planning.js",
+      "sha256": "7b7bddf91b9ac4ea1302fa8b22b452f9efd91b6db66481866dd9899bc66a41b0"
+    },
+    {
+      "path": "public/route-change-summary.js",
+      "sha256": "087fdd1cad54699cea1c29c9e8ad8843e67fdee1937011628c71acb0567d4542"
+    },
+    {
+      "path": "public/route-planning-details.js",
+      "sha256": "3662d76933f37604d71bb4085cb3117b96afc124059b7f9a84f33c41b473fc25"
+    },
+    {
+      "path": "public/route-planning-editors.js",
+      "sha256": "7cd23a6d81da6ef7df28309573785ae8e8a2e2e1211a4c2f7e601b5576c22d9f"
+    },
+    {
+      "path": "public/route-planning-forms.js",
+      "sha256": "309dd53ce8b6ad613b78cb517efa2741d0b81d077da478fec8eb74a34a73309f"
+    },
+    {
+      "path": "public/route-planning-model.js",
+      "sha256": "c5bbb29eb65edc3957f279c5a4d401b4da3755e9c05ac6ba01c80e873c24978c"
+    },
+    {
+      "path": "public/route-planning-ui.js",
+      "sha256": "b524ee51a2786c0c39c1ea28e7523fd0b06fb5ee47de3214a9c8d77972c3cb55"
+    },
+    {
+      "path": "public/route-planning-view.js",
+      "sha256": "a4dddbaf291e96bd5d07f52010efb559e8cba68c6e29e7a5b1b14b45fdf1503f"
+    },
+    {
+      "path": "public/route-planning.css",
+      "sha256": "a76faec9ac47fc02d0c3d72fd7a033b999ca8b32ffcbbfd633418602a4bd341b"
+    },
+    {
+      "path": "public/route-preparation-editors.js",
+      "sha256": "01999ff17dbca771e59d5a9db86631cd2303da1e77db2c5f05e4a5cd90ce0e0c"
+    },
+    {
+      "path": "public/route-preparation-view.js",
+      "sha256": "5a5c2996f044ad0134aee7d098ddfbb597da0b0b53c8ecfb481f44a5bc65af26"
+    },
+    {
+      "path": "public/route-ticket-form.js",
+      "sha256": "5adb0b0d170acdb9167ad74a65405da26a17a190baca8ffa4ffa5bffa4ca9e65"
+    },
+    {
+      "path": "public/route-time.js",
+      "sha256": "9174176eb4f90623f296c191bb7782b8ef5ffe9f89d4aabf332107963a3e3d0c"
+    },
+    {
+      "path": "public/route-ui.js",
+      "sha256": "498c36555cbd74370adf6bea96bbe4b5a2aafff809dc77805cc3f232d5eb1917"
+    },
+    {
+      "path": "public/sheet-swipe.js",
+      "sha256": "75a71ef98b3e96410757d596efbde3310f64557fda9b1856e4bb09f19c984418"
+    },
+    {
+      "path": "public/sidebar-resize.js",
+      "sha256": "d07587918e01e346f2d4ef67db9f62009923cbadf855446019930d0b19adb1c9"
+    },
+    {
+      "path": "public/soft-row.js",
+      "sha256": "c7b4d5c42d1523faaa124867468a3c6c1c99e83e33fa87f9d79ec8d9301a11d3"
+    },
+    {
+      "path": "public/style.css",
+      "sha256": "83cc1569b6f8a4310a66125f054826c422f5fd181fa3f4ab299d1f38d459224e"
+    },
+    {
+      "path": "public/sw.js",
+      "sha256": "c671aaaa8488bb1eb630f04d90163fa195bb1a5a73800af5472797087a456747"
+    },
+    {
+      "path": "public/swipe-gesture.js",
+      "sha256": "3729603507255269c47def0e7dee75db3903bf47c511e320b09fb8cbda7d683b"
+    },
+    {
+      "path": "public/theme-init.js",
+      "sha256": "a427b3c981395877b50fb3e472c029b90a571cc272385116b311187710399c0e"
+    },
+    {
+      "path": "public/theme.js",
+      "sha256": "bad4fe199b9e55fd9d63ad608d454d8c1725de3f21868ad60ab20048a937eda3"
+    },
+    {
+      "path": "public/trip-timezones.js",
+      "sha256": "7588b793e66be347fc8ee5a66ff2201adf5aec273f08c396039b7590c282d43d"
+    },
+    {
+      "path": "public/ui-tokens.css",
+      "sha256": "8a8e4d657f920c156d08517bdf74739532c798677c50a7a9a0a082912dd27fb2"
+    },
+    {
+      "path": "public/ui.css",
+      "sha256": "921f83d906aaf5ac49b14b5193fbefeb93c257dcf817fc1185ea7fbf6e4a59eb"
+    },
+    {
+      "path": "public/vendor/lucide-LICENSE.txt",
+      "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
+    },
+    {
+      "path": "public/vendor/maplibre-6.15.0/LICENSE.txt",
+      "sha256": "ee5fc05a0677eaf69601d2c7db0d9ecd6cc27c3abc1d0733bc9ed34707cf8ef2"
+    },
+    {
+      "path": "public/vendor/maplibre-6.15.0/manifest.json",
+      "sha256": "b04fbc87908001e593fb187f0c3f3885f4ff6c6e373e73367bf251b8bc30fb74"
+    },
+    {
+      "path": "public/vendor/maplibre-6.15.0/maplibre-gl-worker.js",
+      "sha256": "1c69066368331aae63967ed24a9affcf962cf55fcc6d8f532a8b040f736dbcfa"
+    },
+    {
+      "path": "public/vendor/maplibre-6.15.0/maplibre-gl.css",
+      "sha256": "a90798a1953017790e590f7e1bd35ff103a8a4263972cb47290b78adf86f8c20"
+    },
+    {
+      "path": "public/vendor/maplibre-6.15.0/maplibre-gl.js",
+      "sha256": "41198b23679a7d8892183408bbef2eabdc74745beb90261f6be0f660b7aeb2fd"
+    },
+    {
+      "path": "public/vendor/simplewebauthn-LICENSE.md",
+      "sha256": "bd9e3f45696472076c7160c7f66e54b2d62d38bc2646c812d19be83ee4400c63"
+    },
+    {
+      "path": "public/vendor/simplewebauthn-browser-13.2.2.js",
+      "sha256": "2e855d98b9ba37f5124d250942fd04bb08b56800ddd86ba060944b8e0cfdeed7"
+    },
+    {
+      "path": "scripts/build-pages.mjs",
+      "sha256": "1cbb5dd248dc21b248d45e00fac0d08a1fbf6c4bee6db4b7c601fe8efd67e9bd"
+    },
+    {
+      "path": "scripts/preview-planning-ui.mjs",
+      "sha256": "48b2bcb1f4dbd2eeb5e9216d8ef23b72864a9e02c1211b3c43ad672ccdbd9d4a"
+    },
+    {
+      "path": "src/brand.mjs",
+      "sha256": "0233a1177766c7cbd6578173db0db9b33f9f5b337d6db32bf337243736ba8dc9"
+    },
+    {
+      "path": "src/planning-ui.mjs",
+      "sha256": "ea59d2b6c28393d66581e128aeb033c58d44c9b5488e655f5d59a54854ddbae8"
+    },
+    {
+      "path": "src/ui.mjs",
+      "sha256": "afb81827dab6087a43eb785c6086b1516ab0774873d59c76227a18f0d388c0d2"
+    }
+  ]
+}

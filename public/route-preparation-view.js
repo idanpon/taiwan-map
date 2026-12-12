@@ -1,0 +1,52 @@
+import {escapeHtml as esc} from './client-runtime.js';
+import {routeIcon as icon,pill,statePill,itemAppearance} from './route-ui.js';
+import {softRow} from './soft-row.js';
+import {preparationEdges,taskConditions,reachablePreparationItems} from './planning-preparation-graph.js';
+import {activePlacement} from './planning-readiness.js';
+import {readinessLabels} from './planning-presentation.js';
+export const preparationStates={open:'Открыта',in_progress:'В работе',done:'Выполнена',cancelled:'Отменена'};
+export const preparationIcon=i=>icon(i.kind==='task'?'list':i.kind);
+const title=(s,id)=>s.items.find(i=>i.id===id)?.title||'Недоступная запись';
+export function preparationItemRow(s,id,{meta,metaHtml,action=''}={}){
+ const i=s.items.find(i=>i.id===id);if(!i)return '';
+ const p=['visit','stay','transport'].includes(i.kind)&&s.placements.find(p=>p.item_id===id&&activePlacement(s,p));
+ const appearance=itemAppearance(s,i,p);
+ const status=['task','decision'].includes(i.kind)?statePill(i.state,i.kind):pill(i.state==='done'?'Состоялось':i.state==='cancelled'?'Отменено':'Запланировано',i.state==='done'?'success':'neutral',i.state==='done'?'complete':'calendar');
+ return softRow({title:i.title,meta,metaHtml:metaHtml??(!meta?status:''),icon:appearance.icon,tone:appearance.color,iconTone:appearance.tone,attributes:`data-route-action="open" data-id="${p?'placement:'+p.id:'item:'+esc(id)}"`,action});
+}
+export function preparationRelations(model,id,allowed){
+ const s=model.sources,edges=preparationEdges(s),incoming=edges.filter(e=>e.to===id),next=edges.filter(e=>e.from===id),conditions=taskConditions(s,id);
+ const row=(e,direction)=>{
+  const c=conditions.find(c=>c.id===e.id&&c.collection===e.collection),source=s.items.find(i=>i.id===e.from),target=s.items.find(i=>i.id===e.to),editable=allowed&&model.capabilities?.preparation_recovery&&target?.kind==='task'&&['task','decision'].includes(source?.kind);
+  const action=editable?`<button type="button" class="ui-button ui-soft-row-action" data-route-action="preparation-link" data-id="${esc(e.collection+':'+e.id)}" aria-label="Настроить связь: ${esc(title(s,e.from))} → ${esc(title(s,e.to))}" title="Настроить связь">${icon('sliders')}</button>`:'';
+  const item=direction==='in'?source:target;
+  const state=['task','decision'].includes(item?.kind)?statePill(item.state,item.kind):pill('Запланировано','neutral','calendar');
+  const relation=e.kind==='required'?pill(c?.exception?'Разовое исключение':'Обязательно',c?.exception?'warning':c?.satisfied?'neutral':'warning','lock'):pill('По порядку','neutral','link');
+  return preparationItemRow(s,direction==='in'?e.from:e.to,{metaHtml:state+relation+(e.option?`<span>Вариант: ${esc(s.options.find(o=>o.id===e.option)?.label||'Недоступен')}</span>`:''),action});
+ };
+ const group=(heading,list)=>list.length?`<section class="preparation-section"><h3>${heading}</h3><div class="ui-list ui-soft-list">${list.map(e=>row(e,'in')).join('')}</div></section>`:'';
+ const reachable=reachablePreparationItems(s,id),destinations=s.items.filter(i=>i.id!==id&&reachable.has(i.id)&&['visit','stay','transport'].includes(i.kind)&&i.archived_at==null);
+ const needs=s.need_tasks.filter(l=>l.archived_at==null&&l.task_id===id).map(l=>l.need_id);
+ const direct=s.need_targets.filter(t=>t.archived_at==null&&needs.includes(t.need_id)).map(t=>s.placements.find(p=>p.id===t.placement_id)).filter(Boolean).map(p=>s.items.find(i=>i.id===p.item_id));
+ const purpose=[...new Map([...direct,...destinations].map(i=>[i.id,i])).values()];
+ const history=(s.task_completion_exceptions||[]).filter(x=>x.task_id===id);
+ return group('Обязательные задачи',incoming.filter(e=>e.kind==='required'))+group('Связанные шаги',incoming.filter(e=>e.kind==='order'))+
+  (history.length?`<details class="preparation-section preparation-next"><summary>Исключения при завершении · ${history.length}</summary>${history.map(x=>`<div class="preparation-exception"><p>${esc(new Date(x.created_at).toLocaleString('ru'))} · ${esc(s.users.find(u=>u.id===x.created_by)?.display_name||'Участник')} · ${conditions.some(c=>c.exception?.id===x.id)?'Действует для этого завершения':'Сохранено в истории'}</p>${preparationItemRow(s,x.source_item_id)}${x.reason?`<p>${esc(x.reason)}</p>`:''}</div>`).join('')}</details>`:'')+
+  (purpose.length?`<section class="preparation-section"><h3>Связанные пункты маршрута</h3><div class="ui-list ui-soft-list">${purpose.map(i=>preparationItemRow(s,i.id)).join('')}</div></section>`:'')+
+  (next.length?`<details class="preparation-section preparation-next"><summary>Следующие шаги <span class="ui-status">${next.length}</span></summary><div class="ui-list ui-soft-list">${next.map(e=>row(e,'out')).join('')}</div></details>`:'');
+}
+export function relationDiagram(s,e){return `<div class="preparation-flow" aria-label="${esc(title(s,e.from))} ведёт к ${esc(title(s,e.to))}"><div><small>Предыдущий шаг</small><strong>${esc(title(s,e.from))}</strong></div><span class="preparation-flow-arrow" aria-hidden="true">${icon('transport')}</span><div><small>Зависимая задача</small><strong>${esc(title(s,e.to))}</strong></div></div>`;}
+export function preparationPreview(commands,s){
+ const relations=commands.filter(c=>c.type==='change_preparation_link').map(c=>{
+  const e=preparationEdges(s).find(e=>e.collection===c.collection&&e.id===c.id);if(!e)return '';
+  return `<section class="preparation-section"><h3>Изменение связи</h3>${relationDiagram(s,e)}<p>${e.kind==='required'?'Обязательная задача':'Связь по порядку'} → ${c.relation==='required'?'Обязательная задача':'Связь по порядку'}</p><p class="route-caption">Меняется только эта связь. Состояния обеих записей сохраняются.</p></section>`;
+ }).join('');
+ const choices=commands.filter(c=>c.type==='complete_preparation_task');
+ return relations+choices.map(c=>`<section class="preparation-section"><h3>Завершение задачи</h3><p>${esc(title(s,c.id))}</p><div class="ui-list ui-soft-list">${c.actions.map(a=>{const e=preparationEdges(s).find(e=>e.id===a.id&&e.collection===a.collection);return e?preparationItemRow(s,e.from,{meta:({keep_open_once:'Состояние сохранится · разовое исключение для этого завершения',complete_source:'Будет выполнена · общий факт для всех связанных записей',soften_link:'Состояние сохранится · только эта связь станет необязательной'})[a.action]}):'';}).join('')}</div>${c.reason?`<p>Пояснение: ${esc(c.reason)}</p>`:''}<p class="route-caption">Билеты, брони и потребности не подтверждаются выполнением задачи.</p></section>`).join('');
+}
+export function preparationImpact(p,s){
+ const tasks=p.derived.tasks.filter(t=>{const old=p.before_derived?.tasks.find(o=>o.id===t.id);return old&&old.state===t.state&&(JSON.stringify(old.blocked_by)!==JSON.stringify(t.blocked_by)||old.applicable!==t.applicable);});
+ const placements=p.derived.placements.filter(t=>{const old=p.before_derived?.placements.find(o=>o.id===t.id);return old&&old.readiness!==t.readiness;});
+ if(!tasks.length&&!placements.length)return '';
+ return `<section class="preparation-section"><h3>Готовность связанных записей</h3><div class="ui-list ui-soft-list">${tasks.map(t=>preparationItemRow(s,t.id,{meta:!t.applicable?'Вне рабочего маршрута':t.blocked_by.length?'Останется обязательных условий: '+t.blocked_by.length:'Открытых обязательных условий больше нет'})).join('')}${placements.map(p=>preparationItemRow(s,p.item_id,{meta:readinessLabels[p.readiness]})).join('')}</div><p class="route-caption">Их состояние выполнения не меняется автоматически.</p></section>`;
+}

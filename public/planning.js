@@ -122,7 +122,8 @@ function render({keepAgenda=false}={}){
  const completed=filtered(true).filter(item=>item.state==='done').length;
  $('planning-completed-control').hidden=!completed&&state==='active';$('planning-completed-label').textContent='Выполненные · '+completed;$('planning-completed').checked=state===''||state==='done';
  $('planning-canvas').dataset.view=view;canvas.dataset.day=focusDay;
- if(routeUI?.active){routeUI.render({view,focusDay,today,kind,state,search});for(const b of $('planning-views').querySelectorAll('[data-view]'))b.setAttribute('aria-pressed',String(b.dataset.view===view));layout.refresh({scrollTop:canvas.querySelector('[data-planning-scroller]').scrollTop,pageTop});return;}
+ document.body.classList.toggle('planning-model-3',Boolean(routeUI?.active));
+ if(routeUI?.active){$('planning-completed-control').hidden=true;routeUI.render({view,focusDay,today,kind,state,search});for(const b of $('planning-views').querySelectorAll('[data-view]'))b.setAttribute('aria-pressed',String(b.dataset.view===view));layout.refresh({scrollTop:canvas.querySelector('[data-planning-scroller]').scrollTop,pageTop});return;}
  renderPlanningCanvas(canvas,renderPlanningPilot({view,items,plan,zone,focusDay,today,allowed:allowed(),pendingId,listLimit,hasFilters:Boolean(kind||search||state!=='active'||plan.items.length&&!items.length)}));
  $('planning-prev').hidden=$('planning-next').hidden=view==='list';
  const agendaShift=agenda?agenda.getBoundingClientRect().top+window.scrollY-agendaTop:0;

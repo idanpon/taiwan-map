@@ -1,3 +1,4 @@
+import {taskConditions} from './planning-preparation-graph.js';
 // Deterministic projection of explicit links. No network, AI, persistence or implicit clock.
 import { dayInZone } from './planning-model.js';
 import { scopeActive, decisionSatisfied } from './planning-scopes.js';
@@ -192,10 +193,9 @@ export function derivePreparation(s, now) {
     n.status=aggregate(n.targets.map(t=>t.status));
   }
   for(const task of rows(s,'items').filter(i=>i.kind==='task')){
-    const missing=rows(s,'task_prerequisites').filter(l=>l.task_id===task.id).filter(l=>!s.items.some(i=>i.id===l.required_task_id&&live(i)&&i.state==='done')).map(l=>l.required_task_id);
-    const decisionMissing=rows(s,'decision_prerequisites').filter(l=>l.task_id===task.id&&!decisionSatisfied(s,l.decision_id,l.required_option_id));
-    missing.push(...decisionMissing.map(l=>l.decision_id));
-    tasks.push({id:task.id,state:task.state,applicable:taskApplicable(s,task),blocked_by:missing,blocked_by_decisions:decisionMissing.map(l=>({decision_id:l.decision_id,required_option_id:l.required_option_id})),
+    const conditions=taskConditions(s,task.id),unmet=conditions.filter(e=>!e.satisfied&&!e.exception),missing=unmet.map(e=>e.from);
+    tasks.push({id:task.id,state:task.state,applicable:taskApplicable(s,task),blocked_by:missing,blocked_by_decisions:unmet.filter(e=>s.items.find(i=>i.id===e.from)?.kind==='decision').map(e=>({decision_id:e.from,required_option_id:e.option})),
+      completion_exceptions:conditions.filter(e=>e.exception).map(e=>e.exception.id),
       need_ids:rows(s,'need_tasks').filter(l=>l.task_id===task.id).map(l=>l.need_id),service_ids:rows(s,'service_tasks').filter(l=>l.task_id===task.id).map(l=>l.service_id)});
     if(task.state==='done'&&missing.length)issue('COMPLETED_TASK_PREREQUISITE_CHANGED',{task_id:task.id,required_task_ids:missing});
     const target=rows(s,'deadlines').find(d=>d.task_id===task.id&&d.kind==='target');

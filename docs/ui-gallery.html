@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="../public/planning.css">
 <link rel="stylesheet" href="../public/ui-tokens.css">
 <link rel="stylesheet" href="../public/ui.css">
+<link rel="stylesheet" href="../public/route-planning.css">
 <style>
   body { background: var(--ui-surface-page); }
   .gallery { max-width: 1040px; margin: auto; padding: 24px; }
@@ -34,6 +35,7 @@
 </style>
 </head>
 <body>
+<p class="gallery"><a href="./planning-gallery.html">Маршрут и подготовка — реальные компоненты и сценарии</a>. Запуск обеих галерей: <code>node scripts/preview-planning-ui.mjs</code>.</p>
 <main class="gallery">
 <header><div><h1>Лёгкая ясность</h1><p class="muted">UI Gallery · компоненты пилота Taiwan Map</p></div><button class="ui-button" id="gallery-theme" data-theme-toggle>Переключить тему</button></header>
 <p>Демонстрационные значения. Все примеры используют общие <code>ui-tokens.css</code> и <code>ui.css</code>. Для проверки фокуса пройдите элементы клавишей Tab.</p>
@@ -84,9 +86,13 @@
 </section>
 </div>
 <section class="ui-panel" id="gallery-panel" aria-labelledby="tags-title"><h2 id="tags-title">Составной редактор из карточки</h2><form id="gallery-tags-form"><div id="gallery-tags"></div></form></section>
+<section class="ui-panel gallery-example"><h2>Мягкая строка: подготовка и точки карты</h2><div id="gallery-soft-rows" class="ui-list ui-soft-list"></div><p class="route-caption">Проверьте первую, среднюю и последнюю строки; значок и отдельную кнопку при hover/press/focus в обеих темах.</p></section>
 <p class="muted">Галерея дополняет проверку реальных карты, плана, входа и диалогов на широком и узком экране.</p>
 </main>
 <script type="module">
+import {softRow} from '../public/soft-row.js';
+import {pilotIcon} from '../public/planning-pilot-view.js';
+document.getElementById('gallery-soft-rows').innerHTML=['Проверить условия посещения','Длинное название связанной задачи, которое должно переноситься на несколько строк без наложения на кнопку настройки','Открыть пункт маршрута'].map((title,n)=>softRow({title,meta:n===2?'Пункт маршрута':'Обязательная задача',icon:pilotIcon(n===2?'visit':'list'),action:n===1?'<button class="ui-button ui-button--soft ui-soft-row-action" aria-label="Настроить связь">'+pilotIcon('pencil')+'</button>':''})).join('');
 import {createThemeUI} from '../public/theme.js';
 import {createPlaceTagControls} from '../public/place-tag-controls.js';
 import {escapeHtml} from '../public/client-runtime.js';

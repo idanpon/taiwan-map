@@ -66,6 +66,9 @@ export function upgradePlanningModel(db, user, now = Date.now()) {
       add('planning_need_services', 'need-service', item.id, { need_id: need, service_id: service });
       counts.stays++;
     }
+    if(one(db,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='planning_preparation_links'"))
+      for(const edge of all(db,'SELECT d.* FROM planning_dependencies d JOIN planning_items i ON i.id=d.item_id WHERE i.trip_id=?',TRIP))
+        insertRow(db,'planning_preparation_links',{id:idFor('preparation-link',edge.item_id+':'+edge.depends_on_id),trip_id:TRIP,previous_item_id:edge.depends_on_id,next_item_id:edge.item_id,relation:'order',origin:'legacy',...audit});
     if (db.sqlite.prepare('PRAGMA foreign_key_check').get()) problem(422, 'MIGRATION_FOREIGN_KEY', 'Нарушена целостность связей.');
     run(db, 'UPDATE trips SET planning_model=3 WHERE id=?', TRIP);
     // One migration event; no changes to prior history or reminder generations.

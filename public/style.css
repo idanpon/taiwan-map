@@ -134,26 +134,6 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .place-group { --ui-sheet-width: 400px; max-height: min(65dvh, 480px); z-index: var(--ui-layer-detail); }
 .place-group .ui-overlay-heading { border-bottom: 1px solid var(--ui-border-panel); }
 .place-group .ui-overlay-title { font-size: var(--ui-text-section); }
-.place-group .ui-list { padding: 0; }
-.place-group .ui-list-item {
- min-height: var(--ui-control);
- align-items: center;
- padding: var(--ui-space-2) var(--ui-space-1);
- border: 0;
- border-radius: 0;
-}
-.place-group .ui-list-item + .ui-list-item { border-top: 1px solid var(--ui-border-panel); }
-.place-group-chevron {
- flex: none;
- display: grid;
- place-items: center;
- color: var(--ui-text-muted);
-}
-.place-group-chevron svg {
- width: var(--ui-icon-inline);
- height: var(--ui-icon-inline);
- rotate: -90deg;
-}
 .place-group .place-name { margin-bottom: 0; }
 .place-group .card-status { margin-top: var(--ui-space-1); }
 @media (max-width: 1000px) {

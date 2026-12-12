@@ -2,7 +2,9 @@
 
 Базовая архитектура после аудита 6 ноября 2026; модель 3 опубликована
 14 ноября через PR #90 и отдельное обновление backend. Приложение рассчитано на одну
-общую поездку и небольшую группу. Мультитенантность, отдельный сервер очередей,
+общую поездку и небольшую группу. Локальная продуктовая контрольная точка v1,
+отличия от production и откат — [PLANNING_V1](PLANNING_V1.md).
+Мультитенантность, отдельный сервер очередей,
 ORM и frontend-фреймворк не требуются.
 
 ## Границы системы
@@ -39,6 +41,8 @@ API на сервер не добавлены. Функция выключена
 | Валидация и нормализация записи | `src/planning-validation.mjs` |
 | Предпросмотр решения, пересечения, безопасный пересмотр | `src/planning-decisions.mjs` |
 | Основа модели 3: чистые команды, размещения и адресные связи | `public/planning-domain.js` |
+| Связи подготовки, нормализация прежнего порядка, разовые исключения | `public/planning-preparation-graph.js`, `public/planning-preparation-recovery.js` |
+| Совместимое продолжение прежних решений через changeset | `src/planning-preparation-recovery.mjs` |
 | Модель 3: snapshot, права, changesets, атомарное применение | `src/planning-domain-store.mjs`, `src/planning-command-service.mjs`, `src/planning-domain-http.mjs` |
 | Явный переход, репетиция SQL и полного восстановления с файлами | `src/planning-upgrade.mjs`, `server/rehearse-planning-upgrade.mjs`, `server/rehearse-planning-release.mjs` |
 | Личные правила, общий план поясов и его предпросмотр | `src/reminders.mjs` |
@@ -49,6 +53,10 @@ API на сервер не добавлены. Функция выключена
 | Камера, подложки, жесты и карточки | `public/map-view.js`, `public/basemap.js`, `public/app.js` и небольшие модули рядом |
 | План поездки: API и формы, два вида, перенос дат и жесты | `public/planning.js`, `public/planning-pilot-view.js`, `public/planning-pilot-model.js`, `public/planning-drag.js`, `public/planning-scroll.js`, `public/planning-viewport.js` |
 | Дата/время, личные напоминания и навигация месяца | `public/planning-time-ui.js`, `public/planning-reminders-ui.js`, `public/planning-navigation.js`, `public/planning-zone-disclosure.js` |
+| Общие элементы model3, цвет/иконки/пилюли/строки | `public/route-ui.js`, `public/soft-row.js`, `public/ui.css`, `public/route-planning.css` |
+| Подробные карточки, формы и сводка изменений | `public/route-planning-{ui,details,editors,forms}.js`, `public/route-change-summary.js`, `public/route-time.js` |
+| Контекстное добавление билета с существующим upload/changeset | `public/route-ticket-form.js` |
+| Демонстрация тех же компонентов, отдельная временная база | `scripts/preview-planning-ui.mjs`, `docs/planning-gallery.{html,js}`; вне Pages |
 
 Frontend-модули чистой логики категорий, ярлыков, календарных дней и поясов
 переиспользуются сервером. Они не должны читать DOM или браузерные глобальные
@@ -103,7 +111,14 @@ Frontend-модули чистой логики категорий, ярлыко
 приватные uploads/assets и leases хранения.
 `0019_deadline_reminders.sql` добавляет личные якоря deadlines с сохранением
 истории доставок. Этапы 1–6 опубликованы; прежние миграции
-не переписывались. Границы визуальной проверки — в продуктовой спецификации.
+не переписывались. Локальная v1 добавляет неизданную SQL
+`0020_preparation_recovery.sql`: направленные `planning_preparation_links`,
+историю `planning_task_completion_exceptions` и колонки версии подготовки/ключа
+завершения задачи. Прежний выбор мест получает аудит через общий механизм событий.
+Capability `preparation_recovery`, policy 7; команды и точные границы —
+в начале [PLANNING](PLANNING.md). Границы визуальной проверки — в spec
+визуального соответствия. `planning_info_links` остаётся проектным предложением
+без отдельной таблицы/API.
 
 Экран model3 разделён на `route-planning-{model,view,details,forms,editors,ui}.js`.
 Общая проекция и командный слой используются сайтом, MCP и импортом;
