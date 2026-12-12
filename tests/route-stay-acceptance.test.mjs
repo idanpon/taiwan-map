@@ -122,8 +122,12 @@ test('an extension can remain common or replace only the selected nights with on
  const plan=opts=>stayPlan(f.model(),source(),{...options,...opts});
  assert(plan({commonEnd:true}).blocking.length);assert(plan({}).blocking.length);
  const accepted=plan({replace:true});assert.deepEqual(accepted.blocking,[]);assert.match(accepted.messages,/Обед у реки/);
- f.write(accepted.commands);
+ const preview=f.preview(accepted.commands);
+ assert(preview.preview.can_apply);
+ f.apply(preview);
  const m=f.model(),river=m.sources.placements.filter(p=>p.item_id===ids.riverHotel.item&&p.participation==='included');
+ const {html}=changeSummary(preview.preview,m.sources);
+ assert.match(html,/<h4>Отель у парка<\/h4>[\s\S]*<h4>Отель у реки<\/h4>/);
  assert.equal(river.length,3);
  assert.deepEqual(plannedNights(river.find(p=>p.scope_id===ids.stayChoiceA.scope)),[date(19),date(20),date(21),date(22)]);
  assert(river.filter(p=>p.scope_id!==ids.stayChoiceA.scope).every(p=>plannedNights(p).includes(date(18))));
@@ -131,6 +135,17 @@ test('an extension can remain common or replace only the selected nights with on
  const follow=m.sources.service_tasks.find(l=>l.service_id===ids.riverService.service&&l.stay_followup_json);assert.deepEqual(JSON.parse(follow.stay_followup_json).nights,[date(18)]);
  f.write([f.change('decisions',ids.stayChoice.decision,'choose_working',{option_id:ids.stayChoiceB.option})]);
  assert.equal(f.row('items',follow.task_id).state,'done');
+});
+test('stay preview sorts by resulting check-in and uses the old check-in for removed stays',async t=>{
+ const f=await routeFixture(t),ids=extendedStayScenario(f);
+ const park=f.row('placements',ids.parkHotel.placement);
+ const river=f.row('placements',ids.riverHotel.placement);
+ const {preview}=f.preview([
+  f.change('placements',park.id,'upsert_placement',{key:'movePark',data:stayDateFields([date(19),date(20)])}),
+  f.change('placements',river.id,'archive_placement',{key:'removeRiver'})
+ ]);
+ const {html}=changeSummary(preview,f.model().sources);
+ assert.match(html,/<h4>Отель у реки<\/h4>[\s\S]*Жильё убрано из варианта[\s\S]*<h4>Отель у парка<\/h4>/);
 });
 test('extending a free night into the main timeline keeps the original choice bounds',async t=>{
  const f=await routeFixture(t),ids=extendedStayScenario(f),source=f.row('placements',ids.parkHotel.placement);

@@ -31,7 +31,12 @@ function stayDateShifts(changes,sources,items){
  }
  if(!stays.size)return {html:'',placementIds};
  const scopes=new Map(sources.scopes.map(scope=>[scope.id,scope.option_id]));
- const cards=[...stays.values()].map(({item,placement,transitions})=>{
+ const ordered=[...stays.values()].map(stay=>{
+  const groups=[...stay.transitions.values()];
+  const firstStart=side=>groups.map(group=>group[side][0]?.start).filter(Boolean).sort()[0];
+  return {...stay,checkIn:firstStart('after')||firstStart('before')};
+ }).sort((a,b)=>a.checkIn.localeCompare(b.checkIn)||a.item.title.localeCompare(b.item.title,'ru')||a.item.id.localeCompare(b.item.id));
+ const cards=ordered.map(({item,placement,transitions})=>{
   const numbers=new Map(routeOptions(sources,item.route_owner_decision_id).map((option,index)=>[option.id,index+1]));
   const groups=[...transitions.values()].map(group=>({
    ...group,variants:[...group.scopeIds].map(id=>numbers.get(scopes.get(id))).filter(Boolean).sort((a,b)=>a-b)
