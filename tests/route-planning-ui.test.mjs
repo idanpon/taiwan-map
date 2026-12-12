@@ -285,11 +285,11 @@ test('visit marks retain the route interval and require confirmation only for a 
   assert.match(html,/<option value="" selected>Все<\/option>/);
   assert.equal(preparationHtml(model,{state:''}),prep);
   const card=placementCard(model,f.row('placements',ids.lunch.placement),{allowed:true});
-  assert.match(card,/<article class="route-card route-visit-row"[^>]*><div class="route-visit-track"><div class="route-visit-frame"><button type="button" class="route-card-open"/);
+  assert.match(card,/<article class="route-card route-visit-row"[^>]*><div class="route-visit-clip"><div class="route-visit-track"><div class="route-visit-frame"><button type="button" class="route-card-open"/);
   assert.match(card,/class="route-readiness[^"]*"[^>]*>.*<\/div><div class="route-visit-actions" inert role="group"/);
   assert.equal((card.match(/data-route-action="visit-result"/g)||[]).length,2);
   assert.ok(!card.includes('data-id="'+ids.lunch.placement+':'+state+'"'));
-  for(const opts of [{allowed:false},{allowed:true,compact:true}])assert.doesNotMatch(placementCard(model,f.row('placements',ids.lunch.placement),opts),/route-visit-(row|track|frame|actions)/);
+  for(const opts of [{allowed:false},{allowed:true,compact:true}])assert.doesNotMatch(placementCard(model,f.row('placements',ids.lunch.placement),opts),/route-visit-(row|clip|track|frame|actions)/);
  }
  const ticket=setState(ids.tower,'cancelled');
  assert.equal(ticket.preview.can_apply,true);

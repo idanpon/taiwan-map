@@ -694,8 +694,23 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-visit-mark { display:inline-flex; align-items:center; gap:var(--ui-space-1); font-size:var(--ui-text-caption); line-height:1.5; white-space:nowrap; color:light-dark(#23654f,#a0d2b7); }
 .route-visit-mark svg { width:14px; height:14px; flex:none; }
 .route-visit-mark[data-result="cancelled"] { color:var(--route-visit-skipped-ink); }
-.route-visit-row { overflow-x:clip; --route-visit-actions-width:calc(2 * (var(--ui-control) + var(--ui-space-4))); }
+.route-visit-row { --route-visit-actions-width:calc(2 * (var(--ui-control) + var(--ui-space-4))); }
+.route-visit-clip { overflow-x:clip; }
+@media(max-width:1000px) {
+ .route-agenda .route-visit-clip {
+  /* Extend the clip into the gutter while keeping the card and drop bounds in place. */
+  --route-visit-gutter:max(0px,calc(var(--route-list-inset-left,0px) - env(safe-area-inset-left,0px)));
+  margin-left:calc(-1 * var(--route-visit-gutter));
+  padding-left:var(--route-visit-gutter);
+ }
+}
 .route-visit-row[data-visit-open] { --route-visit-offset:calc(-1 * var(--route-visit-actions-width)); }
+.route-visit-frame { transition:border-radius 0s var(--ui-duration-selection); }
+.route-visit-row:is([data-visit-swiping],[data-visit-open]) .route-visit-frame {
+ border-start-end-radius:0;
+ border-end-end-radius:0;
+ transition:none;
+}
 .route-visit-frame>.route-card-open { touch-action:pan-y pinch-zoom; }
 .route-visit-track {
  position:relative;
@@ -704,7 +719,8 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 }
 .route-visit-row[data-visit-swiping]>.route-visit-track { transition:none; }
 .route-visit-actions { position:absolute; inset-block:0; inset-inline-start:100%; inline-size:var(--route-visit-actions-width); display:grid; grid-auto-flow:column; grid-auto-columns:1fr; overflow:hidden; border-start-end-radius:var(--ui-radius-panel); border-end-end-radius:var(--ui-radius-panel); }
-.route-visit-actions>.route-button { inline-size:auto; block-size:auto; padding:0; border:0; border-inline-start:1px solid var(--ui-border-panel); border-radius:0; --ui-action-fill:var(--ui-surface-soft); }
+.route-visit-actions>.route-button { inline-size:auto; block-size:auto; padding:0; border:0; border-radius:0; --ui-action-fill:var(--ui-surface-soft); }
+.route-visit-actions>.route-button+.route-button { border-inline-start:1px solid var(--ui-border-panel); }
 .route-visit-actions>.route-button svg { width:var(--ui-icon-control); height:var(--ui-icon-control); }
 .route-visit-actions>.route-button:focus-visible { outline-offset:-3px; }
 .route-visit-actions>[data-visit-result="done"] { --ui-action-fill:var(--ui-success-action); color:var(--ui-success); }

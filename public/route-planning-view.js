@@ -69,7 +69,7 @@ export function placementCard(model,p,{compact=false,shared=false,stayPhase='',d
  const period=start?` data-route-start="${esc(start)}" data-route-end="${esc(end)}"`:'';
  const context=stayPhase?` data-stay-day="${esc(day)}"`:'';
  const face=`<button type="button" class="route-card-open" data-route-action="open" data-id="placement:${esc(p.id)}"${context}>${iconBadge(appearance)}<span class="route-card-copy">${timing}<strong class="route-card-name">${esc(i.title)}</strong>${shared?sharedOptionLabel():''}${places.length&&i.kind!=='stay'?`<span class="route-caption">${places.map(l=>esc(byId(s,'places',l.place_id)?.name||l.label_snapshot||'Место уточняется')).join(' / ')}</span>`:''}${!compact&&i.kind==='visit'&&i.note?`<span class="route-note">${esc(i.note)}</span>`:''}</span></button>${readinessRow(model,p,readiness)}`;
- const content=actions?`<div class="route-visit-track"><div class="route-visit-frame">${face}</div>${actions}</div>`:face;
+ const content=actions?`<div class="route-visit-clip"><div class="route-visit-track"><div class="route-visit-frame">${face}</div>${actions}</div></div>`:face;
  return `<article class="route-card${actions?' route-visit-row':''}" data-kind="${esc(i.kind)}" data-placement="${esc(p.id)}"${context}${period}>${content}</article>`;
 }
 export function taskCard(t,model){
