@@ -27,7 +27,7 @@ export function installPlanningDrag({
   const button=element.closest('button');if(button&&!button.hasAttribute('data-item'))return null;
   return element.closest('[data-drag-item]');
  }
- function updateTarget(){
+ function updateTarget({scrolling=false}={}){
   if(!session?.preview)return;
   const hit=document.elementFromPoint(session.x,session.y);
   const calendar=hit?.closest('.route-month')||hit?.closest('.route-calendar-frame')||hit?.closest('.planning-month-grid');
@@ -36,7 +36,7 @@ export function installPlanningDrag({
   let next=hit?.closest('[data-drop-day]');
   if(!next?.dataset.dropDay||!surface.contains(next)||next.dataset.dropDay===session.anchor)next=null;
   if(next!==target){target?.classList.remove('is-drop-target');target=next;target?.classList.add('is-drop-target')}
-  onTarget?.(target?.dataset.dropDay||'',session.preview,{hit,x:session.x,y:session.y});
+  onTarget?.(target?.dataset.dropDay||'',session.preview,{hit,x:session.x,y:session.y,scrolling});
  }
  function position(){
   const d=session;if(!d?.preview)return;
@@ -53,7 +53,7 @@ export function installPlanningDrag({
    if(speed){
     const before=area?.scrollTop??window.scrollY;
     scrollPlanningBy(area,speed,window);
-    if((area?.scrollTop??window.scrollY)!==before)updateTarget();
+    if((area?.scrollTop??window.scrollY)!==before)updateTarget({scrolling:true});
    }
   }
   frame=window.requestAnimationFrame(scrollFrame);

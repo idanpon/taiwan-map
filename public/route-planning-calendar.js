@@ -7,7 +7,7 @@ export function installRouteCalendarResize({panel,calendar,divider,compact,rowAd
  const heading=panel.querySelector('.route-prep-heading');
  const weeks=Number(calendar.dataset.weeks);
  const boundary=divider.parentElement;
- const closeDistance=48,elasticLimit=32;
+ const closeDistance=72,elasticLimit=32;
  let pullFrame=0,pull=0,closing=false;
  const height=(element)=>element.getBoundingClientRect().height;
  const pixels=(value)=>Number.parseFloat(value)||0;

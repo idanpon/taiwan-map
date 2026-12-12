@@ -128,7 +128,8 @@ const card=id=>({dataset:{placement:id}}),decisionCard=id=>({dataset:{decisionId
 function mobileCalendarFixture(t){
  const fixture=movedFixture(),zone='Asia/Taipei';
  const source=fixture.placement('Lunch','13:00','14:00',{date:'2035-01-04'});
- fixture.add(source,fixture.placement('Museum','10:00','11:00'));
+ const museum=fixture.placement('Museum','10:00','11:00');
+ fixture.add(source,museum);
  const canvas=events(),document=events(),window=events(),navigation=[],drops=[];
  let calendarOpen=false,hit,frame;
  const box=(top,bottom)=>({left:0,right:402,top,bottom,width:402,height:bottom-top});
@@ -141,9 +142,20 @@ function mobileCalendarFixture(t){
  const sidebar={getBoundingClientRect:()=>box(56,116),hasAttribute:()=>calendarOpen};
  const opener={};
  const target=(selector,node)=>({closest:value=>value===selector?node:null});
+ const gaps=[],destination={...card(museum.id),classList:classes(),append(){},removeAttribute(){}};
+ const lane={dataset:{routeDate:fixture.day},classList:classes(),closest:()=>null,querySelectorAll:()=>[destination],
+  insertBefore(node){gaps.push(node);}};
+ const agenda={querySelectorAll:selector=>selector==='.route-list-day,.route-option-date'?[lane]:[]};
  Object.assign(canvas,{contains:()=>true,querySelectorAll:()=>[],getBoundingClientRect:()=>box(0,2000),
-  querySelector:selector=>selector==='.route-sidebar'?sidebar:selector==='.route-agenda-controls'?{getBoundingClientRect:()=>box(0,100)}:null});
- Object.assign(document,{body:{classList:classes(),append(){}},elementFromPoint:()=>hit,createElement:()=>({content:{firstElementChild:preview}})});
+  querySelector:selector=>selector==='.route-sidebar'?sidebar:selector==='.route-agenda-controls'?{getBoundingClientRect:()=>box(0,100)}:selector==='.route-agenda'?agenda:null});
+ Object.assign(document,{body:{classList:classes(),append(){}},elementFromPoint:()=>hit,createElement:()=>({
+  content:{firstElementChild:preview},
+  set innerHTML(html){
+   if(html.includes('route-drop-gap'))this.content.firstElementChild={dataset:{},active:false,
+    append(){},remove(){},getBoundingClientRect:()=>box(340,380),toggleAttribute(_,value){this.active=value;}};
+   else if(html.includes('route-drop-place')||html.includes('route-drop-combine-cue'))this.content.firstElementChild={remove(){}};
+  }
+ })});
  Object.assign(window,{innerHeight:700,scrollY:0,scrollBy(_,delta){this.scrollY+=delta;},setTimeout,clearTimeout,
   requestAnimationFrame:fn=>(frame=fn,1),cancelAnimationFrame(){}});
  Object.assign(globalThis,{document,window,CSS:{escape:String}});
@@ -158,8 +170,9 @@ function mobileCalendarFixture(t){
   const event={target:origin,touches:name==='touchend'?[]:[point],changedTouches:[point],cancelable:true,preventDefault(){}};
   canvas.handlers[name](event);
  };
- return {drag,navigation,drops,window,touch,tickFrame:()=>frame(),get calendarOpen(){return calendarOpen;},
+ return {drag,navigation,drops,gaps,window,touch,tickFrame:()=>frame(),get calendarOpen(){return calendarOpen;},
   onButton(){hit=target('.route-mobile-tools [data-route-action=calendar]',opener);touch('touchmove',86);},
+  onGap(index,y){hit=target('.route-drop-gap,.route-drop-empty',gaps[index]);touch('touchmove',y);},
   onOutside(y){hit=null;touch('touchmove',y);},
   onCalendar(y){hit=target('.route-calendar-frame',{});touch('touchmove',y);},
   onDate(day,y){hit=target('.route-month [data-route-action]',{dataset:{id:day,routeAction:'day'}});touch('touchmove',y);},
@@ -208,6 +221,42 @@ test('holding outside the calendar folds it without dropping or ending the drag'
  f.onButton();t.mock.timers.tick(450);assert.equal(f.calendarOpen,false);
  f.touch('touchend',86);
  assert.deepEqual(f.navigation,['open','close','open','close']);
+ assert.deepEqual(f.drops,[]);
+});
+
+test('insertion expands only after dwelling over one gap and an earlier release still saves',t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const f=mobileCalendarFixture(t);
+ f.touch('touchstart',272);t.mock.timers.tick(400);
+ f.onGap(0,320);t.mock.timers.tick(149);
+ assert.deepEqual(f.gaps.map(g=>g.active),[false,false]);
+ f.onGap(1,360);t.mock.timers.tick(149);
+ assert.deepEqual(f.gaps.map(g=>g.active),[false,false]);
+ t.mock.timers.tick(1);
+ assert.deepEqual(f.gaps.map(g=>g.active),[false,true]);
+ f.onGap(0,320);
+ assert.deepEqual(f.gaps.map(g=>g.active),[false,false]);
+ f.touch('touchend',320);t.mock.timers.tick(150);
+ assert.deepEqual(f.drops,[{id:'Lunch',day:'2035-01-05',time:'09:00–10:00'}]);
+ assert.deepEqual(f.gaps.map(g=>g.active),[false,false]);
+});
+
+test('actual edge scrolling closes the gap and defers expansion even over the same target',t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const f=mobileCalendarFixture(t);
+ f.touch('touchstart',272);t.mock.timers.tick(400);
+ f.onGap(1,360);t.mock.timers.tick(150);
+ assert.equal(f.gaps[1].active,true);
+ f.onGap(1,675);f.tickFrame();
+ assert.equal(f.window.scrollY,10);
+ assert.equal(f.gaps[1].active,false);
+ t.mock.timers.tick(149);f.tickFrame();t.mock.timers.tick(149);
+ assert.equal(f.window.scrollY,20);
+ assert.equal(f.gaps[1].active,false);
+ f.onGap(1,360);f.tickFrame();t.mock.timers.tick(1);
+ assert.equal(f.window.scrollY,20);
+ assert.equal(f.gaps[1].active,true);
+ f.touch('touchcancel',360);
  assert.deepEqual(f.drops,[]);
 });
 

@@ -10,6 +10,7 @@ const elements=(node,selector)=>[...node.querySelectorAll(selector)];
 const element=html=>{const t=document.createElement('template');t.innerHTML=html;return t.content.firstElementChild;};
 const lanes='.route-list-day,.route-option-date';
 const cardSelector=':scope>.route-card,:scope>.route-decision';
+const insertionDelay=150;
 
 export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable,enabled,mobile,calendarOpen,openCalendar,closeCalendar,moveMonth,pickDay,commit,toast,editStay}){
  const records=new Map(),decorated=new Map(),emptyBranches=new Set(),calendarTargets=new Map();
@@ -128,6 +129,10 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
   if(active?.cue)active.node.removeAttribute('data-armed');else if(active)paint(active,false);
   active=null;
  }
+ function showInsertionAfterPause(record){
+  clearTimeout(hoverTimer);
+  hoverTimer=setTimeout(()=>{active=record;paint(record,true);},insertionDelay);
+ }
  function stopNavigation(){clearTimeout(navTimer);navTimer=0;nav='';outsidePoint=null;}
  function clear(){
   stopNavigation();clearHover();calendarTargets.clear();clean();
@@ -206,7 +211,7 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
    clear();released=null;runSource(id);register();
    return element(routeDropGhost({title:selectedName(),appearance:appearance()}));
   },
-  onTarget(_day,_preview,{hit,x,y}){
+  onTarget(_day,_preview,{hit,x,y,scrolling}){
    if(!source)return;
    lastPoint={x,y};
    if(pickedAt){
@@ -242,8 +247,8 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
    if(calendarShowing&&!hit?.closest('.route-calendar-frame'))hoverOutsideCalendar(x,y);
    else stopNavigation();
    let record=hitTarget(hit,x,y);
-   if(record!==(hover||active)){
-    const expandedGap=active&&!active.cue&&!active.empty;
+   const expandedGap=active&&!active.cue&&!active.empty;
+   if(record!==(hover||active)||scrolling&&expandedGap){
     clearHover();
     if(expandedGap)record=hitTarget(document.elementFromPoint(x,y),x,y);
     if(record?.cue){
@@ -255,9 +260,13 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
       record.cue.innerHTML=icon(blocked?'lock':'decision')+(blocked?'Перенос недоступен':'Создать выбор');
       released=record;
      },450);
-    }else if(record&&!record.fit.noChange){active=record;paint(record,true);}
+    }else if(record&&!record.fit.noChange){
+     if(record.empty){active=record;paint(record,true);}
+     else hover=record;
+    }
    }
-   released=active;
+   if(hover&&!hover.cue&&!active&&(scrolling||!hoverTimer))showInsertionAfterPause(hover);
+   released=active||(hover?.cue?null:hover);
   },
   onDragEnd(){if(released)released={...released,placement:source};clear();},
   onDrop(){

@@ -47,10 +47,10 @@ test('the compact calendar resists an upward pull, then closes as soon as it cro
  assert.equal(pull(),0);assert.ok(attributes.has('data-rebounding'));
  assert.equal(closed,0);
  dispose();dispose=bind();
- pointer('pointerdown',300);pointer('pointermove',253);frame();
+ pointer('pointerdown',300);pointer('pointermove',229);frame();
  assert.equal(closed,0);
- pointer('pointermove',252);
+ pointer('pointermove',228);
  assert.equal(closed,1);
- pointer('pointerup',248);
+ pointer('pointerup',224);
  assert.equal(closed,1);
 });
