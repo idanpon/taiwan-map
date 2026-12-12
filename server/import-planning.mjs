@@ -6,6 +6,7 @@ import { openDatabase } from './database.mjs';
 import { applyPlanningChange } from '../src/planning.mjs';
 import { transaction } from '../src/sqlite.mjs';
 import { TRIP } from '../src/auth.mjs';
+import { planningModel, problem } from '../src/planning-domain-store.mjs';
 export async function importPlanning(db, manifest, actorId) {
   if (
     !manifest ||
@@ -21,6 +22,8 @@ export async function importPlanning(db, manifest, actorId) {
     .get(actorId, TRIP);
   if (!actor || !['owner', 'admin', 'editor'].includes(actor.role))
     throw Error('An existing active editor/admin actor is required');
+  if (planningModel(db) === 3)
+    problem(409, 'MODEL3_IMPORT_REQUIRED', 'Старый формат импорта не поддерживает новую модель. Используйте общий сервис changesets.');
   const entries = new Map();
   for (const item of manifest.items) {
     if (!item || !/^[-a-z0-9]{1,100}$/.test(item.key) || entries.has(item.key))

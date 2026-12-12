@@ -188,7 +188,7 @@ function applyZones(db,user,b,now){
  }
  run(db,'UPDATE trips SET departure_date=?,start_date=?,end_date=?,planning_version=planning_version+1,timezone_revision=? WHERE id=?',
   dates.departure_date,dates.start_date,dates.end_date,plan.revision,TRIP);
- run(db,'INSERT INTO planning_events VALUES(?,?,?,?,?,?,?)',crypto.randomUUID(),TRIP,null,user.id,'trip',JSON.stringify({...dates,timezone_changes:plan.changes}),now);
+ run(db,'INSERT INTO planning_events(id,trip_id,item_id,actor_id,action,payload,created_at) VALUES(?,?,?,?,?,?,?)',crypto.randomUUID(),TRIP,null,user.id,'trip',JSON.stringify({...dates,timezone_changes:plan.changes}),now);
  return {ok:true,version:b.version+1,timezone_plan:plan};
 }
 export async function handleReminders(request,db,user){
