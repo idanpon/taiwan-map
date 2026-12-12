@@ -20,6 +20,7 @@
 .route-search-controls { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:8px; }
 .route-search-actions { display:contents; }
 .route-search-controls .planner-search { display:flex; align-items:center; padding-inline:12px; gap:8px; min-height:38px; margin:0; }
+.route-search-controls .planner-search:focus-within { outline-offset:-3px; }
 .route-search-controls .planner-search svg { width:16px; height:16px; flex:none; color:var(--ui-text-muted); }
 .route-search-controls .planner-search input { color:var(--ui-text); width:100%; min-width:0; font-size:var(--ui-text-body); }
 .route-filter-panel:not([hidden]) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) auto; gap:8px; align-items:end; background:var(--ui-surface-panel); border:1px solid var(--ui-border-panel); border-radius:var(--ui-radius-control); padding:var(--ui-space-3); }
