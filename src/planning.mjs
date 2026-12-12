@@ -87,7 +87,7 @@ export async function handlePlanning(request, db, user, { creationId = null } = 
   const url = new URL(request.url),
     path = url.pathname,
     method = request.method;
-  if (!path.startsWith('/api/planning')) return null;
+  if (!path.startsWith('/api/planning') && !path.startsWith('/api/bookings') && path!=='/api/preparation') return null;
   if (path === '/api/planning' && method === 'GET' && url.searchParams.has('model') && !['1','2','3'].includes(url.searchParams.get('model')))
     fail(400, 'Неизвестная версия модели планирования.');
   const domainResponse = await handlePlanningDomain(request, db, user);

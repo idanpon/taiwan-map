@@ -4,6 +4,7 @@ import {TRIP,body,fail,json,Problem} from './auth.mjs';
 import {all,one,run,transaction} from './sqlite.mjs';
 import {validDate} from '../public/planning-model.js';
 import {validClock,namedZone,localInstants,tripLocalInstants,localPoint,localConflict,resolveLocalChoice,minute} from '../public/trip-timezones.js';
+import {applicablePlanningIds} from './planning-applicability.mjs';
 
 const open=item=>item.state==='open'||item.state==='in_progress';
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -27,7 +28,7 @@ function ruleView(row,item,plan){
  return {
   enabled:Boolean(row.enabled),version:row.version,mode:row.mode,local_time:row.local_time,offset_minutes:row.offset_minutes,
   scheduled:row.fires_at!==null?localPoint(row.fires_at,plan):null,review:row.review,
-  sent:row.sent_generation===row.generation,active:open(item),adjusted:row.chosen_at!==null
+  sent:row.sent_generation===row.generation,active:open(item)&&item._applicable!==false,adjusted:row.chosen_at!==null
  };
 }
 function writeRule(db,row,change,now,{rearm=false}={}){
@@ -39,7 +40,11 @@ function writeRule(db,row,change,now,{rearm=false}={}){
  if(reschedule)run(db,"UPDATE push_deliveries SET state='expired' WHERE reminder_id=? AND state IN ('queued','sending')",row.id);
 }
 const getRule=(db,user,id)=>one(db,'SELECT * FROM planning_reminders WHERE user_id=? AND item_id=?',user,id);
-const readItem=(db,id)=>one(db,'SELECT * FROM planning_items WHERE id=? AND trip_id=?',id,TRIP);
+const readItem=(db,id)=>{
+ const item=one(db,'SELECT * FROM planning_items WHERE id=? AND trip_id=?',id,TRIP);
+ if(item){const applicable=applicablePlanningIds(db);item._applicable=applicable?applicable.has(id):true;}
+ return item;
+};
 
 function resolveRule(db,item,user,input,now){
  const current=getRule(db,user.id,item.id),plan=readZonePlan(db);
@@ -84,18 +89,18 @@ function resolveRule(db,item,user,input,now){
 
 // An edit can invalidate pending reminders. Completed deliveries are never re-armed
 // by shared changes; a user can still explicitly choose a new reminder.
-export function refreshItemReminders(db,old,item,now=Date.now()){
+export function refreshItemReminders(db,old,item,now=Date.now(),{beforeApplicable=true,applicable=true}={}){
  const before=reminderAnchor(old),anchor=reminderAnchor(item);
- if(JSON.stringify(before)===JSON.stringify(anchor)&&open(old)===open(item))return;
+ if(JSON.stringify(before)===JSON.stringify(anchor)&&open(old)===open(item)&&beforeApplicable===applicable)return;
  const rows=all(db,'SELECT * FROM planning_reminders WHERE item_id=? AND enabled=1 AND sent_generation IS NOT generation',item.id);
  if(!rows.length)return;
  const plan=readZonePlan(db);
  for(const row of rows){
-  if(!open(item)){
+  if(!open(item)||!applicable){
    run(db,"UPDATE push_deliveries SET state='expired' WHERE reminder_id=? AND state IN ('queued','sending')",row.id);
    continue;
   }
-  if(JSON.stringify(before)===JSON.stringify(anchor))continue;
+  if(JSON.stringify(before)===JSON.stringify(anchor)&&beforeApplicable===applicable)continue;
   const next={fires_at:null,review:'date_changed',chosen_at:null,chosen_revision:null};
   if(anchor?.mode===row.mode){
    if(row.mode==='offset')next.fires_at=anchor.at-row.offset_minutes*minute;

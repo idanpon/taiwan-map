@@ -68,6 +68,11 @@ export async function handleCatalog(request, db, user, stateUser, scope) {
       })),
     };
     const tripRecord = await stmt(db, 'SELECT * FROM trips WHERE id=?', TRIP).first();
+    const model3=tripRecord?.planning_model===3?readModel3(db,user):null;
+    if(model3){
+      const confirmed=new Set(model3.derived.housing_coverage.map(c=>c.place_id));
+      for(const place of data.places)place.has_stay=confirmed.has(place.id);
+    }
     data.trip = {
       ...data.trip,
       departure_date: tripRecord?.departure_date,
@@ -76,7 +81,7 @@ export async function handleCatalog(request, db, user, stateUser, scope) {
     };
     if (path === '/api/export') {
       data.planning = planningData(db);
-      if (tripRecord?.planning_model === 3) data.planning_v3 = readModel3(db, user);
+      if (model3) data.planning_v3 = model3;
     }
     return json(
       data,

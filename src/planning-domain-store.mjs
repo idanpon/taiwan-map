@@ -7,7 +7,10 @@ export const sourceTables = {
   placement_places: 'planning_placement_places', constraints: 'planning_time_constraints',
   bookings: 'bookings', services: 'booking_services', service_places: 'booking_service_places',
   needs: 'planning_needs', need_targets: 'planning_need_targets', need_services: 'planning_need_services',
-  deadlines: 'planning_deadlines',
+  deadlines: 'planning_deadlines', deadline_rules: 'planning_deadline_rules',
+  need_tasks: 'planning_need_tasks', need_task_results: 'planning_need_task_results',
+  service_tasks: 'planning_service_tasks', task_prerequisites: 'planning_task_prerequisites',
+  need_exemptions: 'planning_need_exemptions',
 };
 export function problem(status, code, message) {
   const error = new Problem(status, message); error.details = { code }; throw error;

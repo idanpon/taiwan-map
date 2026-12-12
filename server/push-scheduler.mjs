@@ -4,6 +4,7 @@ import {readZonePlan,reminderAnchor} from '../src/reminders.mjs';
 import {recordPushResult} from '../src/notifications.mjs';
 import {localPoint,minute} from '../public/trip-timezones.js';
 import {dateLabel} from '../public/planning-model.js';
+import {applicablePlanningIds} from '../src/planning-applicability.mjs';
 
 export const pushTiming=Object.freeze({interval:15000,window:15*minute,ttl:60*minute,attempts:3,batch:24});
 const eligibility=`d.enabled=1 AND d.expired=0 AND d.enabled_from<=r.fires_at
@@ -13,12 +14,14 @@ const eligibility=`d.enabled=1 AND d.expired=0 AND d.enabled_from<=r.fires_at
 const joins=`JOIN users u ON u.id=r.user_id JOIN memberships m ON m.user_id=r.user_id AND m.trip_id=i.trip_id
  JOIN sessions s ON s.token_hash=d.session_hash LEFT JOIN notification_preferences p ON p.user_id=r.user_id`;
 function enqueue(db,now){
- const rows=all(db,`SELECT r.id reminder_id,r.generation,r.fires_at,i.starts_at,d.id device_id
+ const applicable=applicablePlanningIds(db);
+ const rows=all(db,`SELECT r.id reminder_id,r.generation,r.fires_at,i.id item_id,i.starts_at,d.id device_id
   FROM planning_reminders r JOIN planning_items i ON i.id=r.item_id JOIN push_devices d ON d.user_id=r.user_id ${joins}
   WHERE ${eligibility} AND r.fires_at>? AND r.fires_at<=?
    AND NOT EXISTS (SELECT 1 FROM push_deliveries q WHERE q.reminder_id=r.id AND q.generation=r.generation AND q.device_id=d.id)
   ORDER BY r.fires_at LIMIT 200`,now,TRIP,now-pushTiming.window,now);
  for(const row of rows){
+  if(applicable&&!applicable.has(row.item_id))continue;
   const start=row.starts_at?Date.parse(row.starts_at):Infinity;
   const expires=Math.min(row.fires_at+pushTiming.ttl,start>row.fires_at?start:Infinity);
   if(expires<=now)continue;
@@ -34,7 +37,8 @@ function claim(db,id,now){
    JOIN planning_items i ON i.id=r.item_id JOIN push_devices d ON d.id=q.device_id ${joins}
    WHERE q.id=? AND q.state='queued' AND q.generation=r.generation AND q.expires_at>?
     AND r.fires_at<=? AND ${eligibility}`,id,now,now,now,TRIP);
-  if(!row){run(db,"UPDATE push_deliveries SET state='expired' WHERE id=? AND state='queued'",id);return null}
+  const applicable=applicablePlanningIds(db);
+  if(!row||applicable&&!applicable.has(row.item_id)){run(db,"UPDATE push_deliveries SET state='expired' WHERE id=? AND state='queued'",id);return null}
   run(db,"UPDATE push_deliveries SET state='sending',attempts=attempts+1 WHERE id=?",id);
   return row;
  });

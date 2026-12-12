@@ -4,6 +4,11 @@ import { refreshItemReminders, reminderAnchor } from './reminders.mjs';
 import { normalizeCommands, evaluateFoundation, foundationCapabilities, PlanningDomainError, validId } from '../public/planning-domain.js';
 import { authorizePlanning, requireModel3, readSources, sourceTables, insertRow, updateRow, fingerprint, problem } from './planning-domain-store.mjs';
 
+import { preparationAllocations } from '../public/planning-preparation.js';
+import { derivePreparation, taskApplicable, activePlacement } from '../public/planning-readiness.js';
+import { deadlineProjection } from '../public/planning-targets.js';
+import { affectedReferences } from '../public/planning-impact.js';
+
 const TTL = 15 * 60 * 1000;
 function domain(fn) {
   try { return fn(); } catch (e) {
@@ -23,6 +28,12 @@ function allocate(commands, previous={}) {
   const ids=structuredClone(previous);
   for(const c of commands){
     ids[c.key] ??= {};
+    for(const entity of domain(()=>preparationAllocations(c))){
+      const explicit=c.id!==undefined&&['create_need','record_booking','add_service'].includes(c.type)||c.expected_version===0?c.id:undefined;
+      if(explicit!==undefined&&!validId(explicit))problem(400,'INVALID_ID','Некорректный ID.');
+      if(explicit&&ids[c.key][entity]&&ids[c.key][entity]!==explicit)problem(409,'STABLE_ID_CHANGED','ID уже выделен.');
+      ids[c.key][entity] ??= explicit||crypto.randomUUID();
+    }
     if(c.type==='create_item'){
       if(c.id!==undefined&&!validId(c.id))problem(400,'INVALID_ID','Некорректный ID новой записи.');
       if(c.id && ids[c.key].item && c.id!==ids[c.key].item)problem(409,'STABLE_ID_CHANGED','ID уже выделен этому ключу команды.');
@@ -53,23 +64,28 @@ function mutable(row,version){
 function evaluate(db,user,commands,ids,now,expectedHash=null){
   const snapshot=readSources(db);
   const reminders=all(db,'SELECT r.* FROM planning_reminders r JOIN planning_items i ON i.id=r.item_id WHERE i.trip_id=? ORDER BY r.id',TRIP);
-  const hash=fingerprint({snapshot,reminders,commands,ids,policy_version:1});
+  const hash=fingerprint({snapshot,reminders,commands,ids,policy_version:2});
   if(expectedHash!==null&&hash!==expectedHash)problem(409,'PREVIEW_STALE','Данные поездки изменились. Пересмотрите последствия.');
   const result=domain(()=>evaluateFoundation(snapshot,commands,ids,{actorId:user.id,now}));
+  result.affected_references=affectedReferences(snapshot.sources,result.sources,result.changes);
+  const beforeDerived=derivePreparation(snapshot.sources,now);
+  beforeDerived.deadlines=deadlineProjection(snapshot.sources);
+  const applicabilityChanged=new Set(result.sources.items.filter(i=>i.kind==='task'&&taskApplicable(snapshot.sources,snapshot.sources.items.find(t=>t.id===i.id))!==taskApplicable(result.sources,i)).map(i=>i.id));
   const moved=new Set(result.changes.filter(c=>c.collection==='items'&&c.before&&JSON.stringify(reminderAnchor(c.before))!==JSON.stringify(reminderAnchor(c.after))).map(c=>c.id));
-  const affected=reminders.filter(r=>moved.has(r.item_id)&&r.enabled&&r.sent_generation!==r.generation);
-  const reminderImpact={mine:affected.filter(r=>r.user_id===user.id).map(r=>({id:r.id,item_id:r.item_id,version:r.version,action:'recalculate_date'})),others_count:affected.filter(r=>r.user_id!==user.id).length};
-  return {snapshot,result,reminderImpact,hash};
+  const affected=reminders.filter(r=>(moved.has(r.item_id)||applicabilityChanged.has(r.item_id))&&r.enabled&&r.sent_generation!==r.generation);
+  const reminderImpact={mine:affected.filter(r=>r.user_id===user.id).map(r=>({id:r.id,item_id:r.item_id,version:r.version,action:applicabilityChanged.has(r.item_id)?'recheck_applicability':'recalculate_date'})),others_count:affected.filter(r=>r.user_id!==user.id).length};
+  return {snapshot,result,reminderImpact,hash,beforeDerived,commands};
 }
 export function readModel3(db,user,now=Date.now()){
   return transaction(db,()=>{
     authorizePlanning(db,user);requireModel3(db);
-    const snapshot=readSources(db), s=snapshot.sources;
+    const snapshot=readSources(db), s=snapshot.sources, derived=derivePreparation(s,now);
+    derived.deadlines=deadlineProjection(s);
     return {schema_version:3,revision:snapshot.trip.planning_revision,timezone_revision:snapshot.trip.timezone_revision,
-      policy_version:1,evaluated_at:now,next_evaluation_at:null,capabilities:foundationCapabilities,...snapshot,
+      policy_version:2,evaluated_at:now,next_evaluation_at:derived.next_evaluation_at,capabilities:foundationCapabilities,...snapshot,
       working:{scope_ids:s.scopes.filter(x=>!x.parent_scope_id&&x.archived_at==null).map(x=>x.id),
-        placement_ids:s.placements.filter(x=>x.archived_at==null&&x.participation==='included'&&s.scopes.some(scope=>scope.id===x.scope_id&&!scope.parent_scope_id&&scope.archived_at==null)).map(x=>x.id)},
-      derived:{completeness:{readiness:'unsupported',schedule:'unsupported',route_options:'unsupported'},issues:[]}};
+        placement_ids:s.placements.filter(x=>activePlacement(s,x)).map(x=>x.id)},
+      derived};
   });
 }
 export function evaluatePlanning(db,user,body,now=Date.now()){
@@ -77,7 +93,7 @@ export function evaluatePlanning(db,user,body,now=Date.now()){
   return transaction(db,()=>{
     authorizePlanning(db,user);requireModel3(db);
     const commands=commandBody(body),ids=allocate(commands),e=evaluate(db,user,commands,ids,now);
-    return {schema_version:3,context:'preview',revision:e.snapshot.trip.planning_revision,stable_ids:ids,changes:e.result.changes,issues:e.result.issues,reminder_impact:e.reminderImpact,capabilities:foundationCapabilities};
+    return {schema_version:3,context:'preview',revision:e.snapshot.trip.planning_revision,stable_ids:ids,resolved_ids:e.result.resolved_ids,derived:e.result.derived,affected_references:e.result.affected_references,changes:e.result.changes,issues:e.result.issues,reminder_impact:e.reminderImpact,capabilities:foundationCapabilities};
   });
 }
 export function createChangeset(db,user,body,now=Date.now()){
@@ -108,8 +124,8 @@ export function previewChangeset(db,user,id,body,now=Date.now()){
     authorizePlanning(db,user,true);requireModel3(db);
     const row=draft(db,user,id);mutable(row,body.version);
     const e=evaluate(db,user,JSON.parse(row.commands_json),JSON.parse(row.stable_ids_json),now);
-    const preview={context:'working',revision:e.snapshot.trip.planning_revision,fingerprint:e.hash,changes:e.result.changes,issues:e.result.issues,reminder_impact:e.reminderImpact,capabilities:foundationCapabilities,allowed_acknowledgements:[]};
-    run(db,"UPDATE planning_changesets SET version=version+1,status='ready',preview_json=?,base_revision=?,fingerprint=?,expires_at=?,updated_at=? WHERE id=?",JSON.stringify(preview),preview.revision,e.hash,now+TTL,now,id);
+    const preview={context:'working',revision:e.snapshot.trip.planning_revision,fingerprint:e.hash,resolved_ids:e.result.resolved_ids,derived:e.result.derived,before_derived:e.beforeDerived,affected_references:e.result.affected_references,changes:e.result.changes,issues:e.result.issues,reminder_impact:e.reminderImpact,capabilities:foundationCapabilities,allowed_acknowledgements:[]};
+    run(db,"UPDATE planning_changesets SET version=version+1,status='ready',preview_json=?,base_revision=?,fingerprint=?,expires_at=?,updated_at=? WHERE id=?",JSON.stringify(preview),preview.revision,e.hash,Math.min(now+TTL,e.result.derived.next_evaluation_at??Infinity,e.beforeDerived.next_evaluation_at??Infinity),now,id);
     return draftResponse(draft(db,user,id));
   });
 }
@@ -121,22 +137,33 @@ function receipt(db,user,key,hash){
 }
 function persist(db,user,e,{key,hash,changesetId=null,now}){
   // Targets before their FK children; no DELETE/INSERT rewrite or disabled FKs.
-  const rank={items:0,placements:1,placement_places:2};
+  const rank={items:0,placements:1,bookings:1,needs:1,services:2,placement_places:3,service_places:3,need_targets:3,need_tasks:3,need_services:3,need_task_results:3,service_tasks:3,task_prerequisites:3,need_exemptions:3,deadlines:3,deadline_rules:4};
   const changes=[...e.result.changes].sort((a,b)=>rank[a.collection]-rank[b.collection]);
+  // Close old links before replacements hit partial unique indexes. FK checks remain enabled.
+  for(const change of changes.filter(c=>c.before&&c.after.archived_at!=null))updateRow(db,sourceTables[change.collection],change.after);
+  // Supplier replacement links may point forward within this atomic package.
+  run(db,'PRAGMA defer_foreign_keys=ON');
   for(const change of changes){
     const table=sourceTables[change.collection];
+    if(change.before&&change.after.archived_at!=null)continue;
     if(change.before)updateRow(db,table,change.after);else insertRow(db,table,change.after);
   }
-  for(const change of changes.filter(c=>c.collection==='items'&&c.before))refreshItemReminders(db,change.before,change.after,now);
+  for(const item of e.result.sources.items){
+    const old=e.snapshot.sources.items.find(i=>i.id===item.id);if(!old)continue;
+    refreshItemReminders(db,old,item,now,{beforeApplicable:old.kind==='task'?taskApplicable(e.snapshot.sources,old):old.archived_at==null,applicable:item.kind==='task'?taskApplicable(e.result.sources,item):item.archived_at==null});
+  }
   const operationId=crypto.randomUUID(),result={schema_version:3,operation_id:operationId,revision:one(db,'SELECT planning_revision FROM trips WHERE id=?',TRIP).planning_revision,
     changed:changes.map(c=>({type:c.collection,id:c.id,version:c.after.version}))};
   insertRow(db,'planning_operations',{id:operationId,trip_id:TRIP,actor_id:user.id,idempotency_key:key,request_hash:hash,changeset_id:changesetId,result_json:JSON.stringify(result),applied_at:now});
   const eventId=crypto.randomUUID();
-  insertRow(db,'planning_events',{id:eventId,trip_id:TRIP,item_id:null,actor_id:user.id,action:'model3_apply',payload:JSON.stringify({changes,issues:e.result.issues}),created_at:now,operation_id:operationId});
-  for(const id of new Set(changes.filter(c=>c.collection==='items').map(c=>c.id)))
+  insertRow(db,'planning_events',{id:eventId,trip_id:TRIP,item_id:null,actor_id:user.id,action:'model3_apply',payload:JSON.stringify({commands:e.commands,changes,issues:e.result.issues}),created_at:now,operation_id:operationId});
+  for(const id of e.result.affected_references.items)
     run(db,'INSERT INTO planning_event_refs(event_id,item_id) VALUES(?,?)',eventId,id);
-  for(const id of new Set(changes.filter(c=>c.collection==='placements').map(c=>c.id)))
+  for(const id of e.result.affected_references.placements)
     run(db,'INSERT INTO planning_event_refs(event_id,placement_id) VALUES(?,?)',eventId,id);
+  for(const [collection,column] of [['needs','need_id'],['bookings','booking_id'],['services','service_id']])
+    for(const id of e.result.affected_references[collection])
+      run(db,'INSERT INTO planning_result_event_refs(event_id,'+column+') VALUES(?,?)',eventId,id);
   return result;
 }
 export function applyChangeset(db,user,id,body,now=null){

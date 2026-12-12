@@ -1,19 +1,15 @@
 import { validDate, dayInZone } from './planning-model.js';
+import { PlanningDomainError, invalid, object, closed, validId, reference, checkVersion, textField, validateIdentity, zoneValid } from './planning-domain-common.js';
+import { derivePreparation } from './planning-readiness.js';
+import { deadlineProjection } from './planning-targets.js';
+import { preparationFields, validatePreparationCommand, preparationContext } from './planning-preparation.js';
+export { PlanningDomainError, validId } from './planning-domain-common.js';
 
 export const foundationCapabilities = Object.freeze({
   placements: true, stable_links: true, changesets: true,
-  requirements: false, bookings: false, route_options: false, documents: false,
+  requirements: true, bookings: true, preparation: true, route_options: false, documents: false,
   time_constraints: false, group_shift: false, approved_slots: false,
 });
-export class PlanningDomainError extends Error {
-  constructor(code, message, status = 422) { super(message); this.code = code; this.status = status; }
-}
-const invalid = (code, message, status) => { throw new PlanningDomainError(code, message, status); };
-const object = value => value && typeof value === 'object' && !Array.isArray(value);
-function closed(value, keys) {
-  if (!object(value) || Object.keys(value).some(k => !keys.includes(k)))
-    invalid('INVALID_COMMAND', 'Неизвестное поле или неверная структура команды.', 400);
-}
 const identityFields = ['title', 'description', 'note', 'priority', 'assignee_id'];
 const placementFields = ['date_start', 'date_end', 'starts_at', 'ends_at', 'start_timezone', 'end_timezone', 'precision', 'part_of_day', 'intended_duration_minutes', 'order_key'];
 const commandFields = {
@@ -21,6 +17,7 @@ const commandFields = {
   upsert_placement: ['id', 'expected_version', 'data'],
   link_place: ['id', 'placement_id', 'expected_version', 'data'],
   unlink_place: ['id', 'expected_version'],
+  ...preparationFields,
 };
 export function normalizeCommands(input) {
   if (!Array.isArray(input) || !input.length || input.length > 100)
@@ -33,6 +30,7 @@ export function normalizeCommands(input) {
     if (typeof command.key !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(command.key) || ['__proto__','constructor','prototype'].includes(command.key) || keys.has(command.key))
       invalid('INVALID_COMMAND_KEY', 'Нужны уникальные ключи команд.', 400);
     keys.add(command.key);
+    if (Object.hasOwn(preparationFields,command.type)) { validatePreparationCommand(command); continue; }
     if (command.type === 'create_item') closed(command.data, ['kind', ...identityFields]);
     if (command.type === 'edit_item') closed(command.data, identityFields);
     if (command.type === 'upsert_placement') closed(command.data, placementFields);
@@ -44,35 +42,6 @@ export function normalizeCommands(input) {
   }
   return structuredClone(input);
 }
-export function validId(id) { return typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id); }
-function reference(value, ids, entity) {
-  if (object(value)) {
-    closed(value, ['command', 'entity']);
-    if (value.entity !== entity || !Object.hasOwn(ids,value.command) || !ids[value.command]?.[entity])
-      invalid('INVALID_REFERENCE', 'Ссылка на команду не найдена или имеет другой тип.');
-    return ids[value.command][entity];
-  }
-  if (!validId(value)) invalid('INVALID_REFERENCE', 'Укажите ID записи или типизированную ссылку.');
-  return value;
-}
-function checkVersion(row, command) {
-  if (!row || row.archived_at != null) invalid('TARGET_UNAVAILABLE', 'Связанная запись недоступна.', 404);
-  if (row.version !== command.expected_version) invalid('VERSION_CONFLICT', 'Запись изменена. Обновите предварительный просмотр.', 409);
-}
-function textField(value, name, max, required = false) {
-  if (typeof value !== 'string' || value.length > max || (required && !value.trim()))
-    invalid('INVALID_TEXT', 'Проверьте поле «' + name + '».');
-}
-function validateIdentity(item, sources) {
-  textField(item.title, 'Название', 300, true);
-  textField(item.description, 'Описание', 10000); textField(item.note, 'Заметка', 5000);
-  if (!['low', 'normal', 'high', 'critical'].includes(item.priority)) invalid('INVALID_PRIORITY', 'Неизвестный приоритет.');
-  if (item.assignee_id !== null && !sources.users.some(u => u.id === item.assignee_id && !u.disabled))
-    invalid('INVALID_ASSIGNEE', 'Ответственный недоступен.');
-}
-const zoneValid = value => {
-  try { return typeof value === 'string' && Boolean(new Intl.DateTimeFormat('en', { timeZone: value }).format()); } catch { return false; }
-};
 function validatePlacement(p, item) {
   if (!['unscheduled', 'day', 'part_of_day', 'approximate', 'exact'].includes(p.precision)) invalid('INVALID_PRECISION', 'Укажите точность времени.');
   for (const key of ['date_start', 'date_end']) if (p[key] !== null && !validDate(p[key])) invalid('INVALID_DATE', 'Некорректная дата.');
@@ -106,11 +75,12 @@ function validatePlacement(p, item) {
   if (item.kind === 'stay' && p.precision !== 'unscheduled' && (!p.date_start || !p.date_end || p.date_start >= p.date_end))
     invalid('INVALID_STAY_RANGE', 'Для жилья нужны даты заселения и выезда.');
 }
-function assertEditablePlacement(original, item, sources) {
+function assertEditablePlacement(original, item, sources, now) {
+  if(!item||item.archived_at!=null)invalid('TARGET_UNAVAILABLE','Пункт недоступен.',404);
   if (!original) return;
   if (item.state === 'done' || item.state === 'cancelled' || item.fixed_external || item.route_owner_decision_id || original.commitment === 'approved' ||
       sources.constraints.some(c => c.placement_id === original.id && c.archived_at == null) ||
-      sources.need_targets.some(t => t.placement_id === original.id && t.archived_at == null))
+      derivePreparation(sources,now).time_reasons.some(t=>t.placement_id===original.id))
     invalid('ADVANCED_CHANGE_REQUIRED', 'У пункта есть факт выполнения, подтверждение или ограничение. Этот перенос будет доступен на следующем этапе.');
 }
 
@@ -130,29 +100,31 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now }) {
     if (seen.has(key)) invalid('DUPLICATE_TARGET', 'Объедините изменения одной записи в одну команду.');
     seen.add(key);
   }
-  // Allocate all new items first, allowing typed references independent of command order.
-  for (const c of commands.filter(c => c.type === 'create_item')) {
+  function createItem(id,placementId,data) {
     if (sources.items.length >= 1000) invalid('ITEM_LIMIT', 'Достигнут лимит 1000 записей.');
-    const id = ids[c.key]?.item;
     if (!validId(id) || sources.items.some(i => i.id === id)) invalid('ID_CONFLICT', 'ID новой записи уже занят.',409);
-    if (!['task','visit','stay','transport'].includes(c.data.kind)) invalid('UNSUPPORTED_KIND', 'Создание решений будет доступно вместе с вариантами.');
-    const item = { id, trip_id: snapshot.trip.id, kind: c.data.kind, title: '', description: '', note: '', priority: 'normal', assignee_id: null,
+    if (!['task','visit','stay','transport'].includes(data.kind)) invalid('UNSUPPORTED_KIND', 'Создание решений будет доступно вместе с вариантами.');
+    const item = { id, trip_id: snapshot.trip.id, kind: data.kind, title: '', description: '', note: '', priority: 'normal', assignee_id: null,
       state: 'open', completed_at: null, date_start: null, date_end: null, starts_at: null, ends_at: null,
       event_timezone: snapshot.trip.timezone, sort_order: 0, fixed_external: 0, source_urls: '[]', selected_option_id: null,
-      transport_json: c.data.kind === 'transport' ? JSON.stringify({mode:'other',arrival_timezone:snapshot.trip.timezone,service_number:'',departure_details:'',arrival_details:'',stops:[]}) : null,
+      transport_json: data.kind === 'transport' ? JSON.stringify({mode:'other',arrival_timezone:snapshot.trip.timezone,service_number:'',departure_details:'',arrival_details:'',stops:[]}) : null,
       activation_scope_id: root.id, route_owner_decision_id: null, decision_mode: null,
-      task_activation: c.data.kind === 'task' ? 'independent' : null, completion_placement_id: null, completion_snapshot_json: null, ...audit, ...c.data };
+      task_activation: data.kind === 'task' ? 'independent' : null, completion_placement_id: null, completion_snapshot_json: null, ...audit, ...data };
     validateIdentity(item,sources); sources.items.push(item); mark('items',item); touched.add(id);
     if (item.kind !== 'task') {
-      const p = { id: ids[c.key].placement, trip_id:snapshot.trip.id, item_id:id, scope_id:root.id,
+      const p = { id: placementId, trip_id:snapshot.trip.id, item_id:id, scope_id:root.id,
         participation:'included',commitment:'tentative',precision:'unscheduled',date_start:null,date_end:null,starts_at:null,ends_at:null,
         start_timezone:null,end_timezone:null,part_of_day:null,intended_duration_minutes:null,order_key:0,location_state:'unspecified',...audit };
       sources.placements.push(p);mark('placements',p);
     }
+    return item;
   }
-  for (const c of commands.filter(c => c.type !== 'create_item')) {
+  for (const c of commands.filter(c=>c.type==='create_item')) createItem(ids[c.key]?.item,ids[c.key]?.placement,c.data);
+  const prep=preparationContext({sources,before,ids,root,audit,mark,now,actorId,trip:snapshot.trip,createItem});
+  prep.bootstrap(commands);
+  for (const c of commands.filter(c => c.type !== 'create_item'&&!Object.hasOwn(preparationFields,c.type))) {
     if (c.type === 'edit_item') {
-      const id=reference(c.id,ids,'item'), item=sources.items.find(i=>i.id===id);
+      const id=reference(c.id,prep.resolved,'item'), item=sources.items.find(i=>i.id===id);
       checkVersion(before.items.find(i=>i.id===id),c); uniqueTarget('items',id);
       Object.assign(item,c.data);validateIdentity(item,sources);mark('items',item);touched.add(id);
     } else if (c.type === 'upsert_placement') {
@@ -161,7 +133,7 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now }) {
       else if (!p || c.expected_version !== 1) invalid('TARGET_UNAVAILABLE','Размещение недоступно.',404);
       uniqueTarget('placements',id);
       const item=sources.items.find(i=>i.id===p.item_id);
-      assertEditablePlacement(original,item,before);
+      assertEditablePlacement(original,item,before,now);
       Object.assign(p,c.data);
       // Derive dates only when an instant/timezone changes and caller omitted the date.
       for (const [at,date,tz] of [['starts_at','date_start','start_timezone'],['ends_at','date_end','end_timezone']])
@@ -179,7 +151,7 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now }) {
       uniqueTarget('placement_places',id);
       const p=sources.placements.find(p=>p.id===link.placement_id && p.archived_at==null), item=p&&sources.items.find(i=>i.id===p.item_id);
       if (!p||!item||item.archived_at!=null) invalid('TARGET_UNAVAILABLE','Пункт связи недоступен.',404);
-      assertEditablePlacement(before.placements.find(v=>v.id===p.id),item,before);
+      assertEditablePlacement(before.placements.find(v=>v.id===p.id),item,before,now);
       if (c.type === 'unlink_place') {link.archived_at=now;link.archived_by=actorId;}
       else {
         if (c.expected_version>0 && reference(c.placement_id,ids,'placement')!==link.placement_id) invalid('LINK_OWNER_CHANGED','Нельзя переназначить существующую связь другому пункту.');
@@ -213,11 +185,15 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now }) {
     }
     mark('items',item);
   }
+  for(const c of commands.filter(c=>Object.hasOwn(preparationFields,c.type)))prep.apply(c);
+  const preparation=prep.finish(commands);
   const changes=[];
   for (const {collection,row} of dirty.values()) {
     const old=before[collection].find(v=>v.id===row.id)||null;
     row.version=old?old.version+1:1;row.updated_at=now;row.updated_by=actorId;
     changes.push({collection,id:row.id,before:old,after:row});
   }
-  return { sources, changes, issues: changes.some(c=>c.collection==='placements')?[{code:'SCHEDULE_NOT_VERIFIED',severity:'info',message:'Предварительное размещение. Проверка слотов, дороги и готовности будет доступна на следующих этапах.'}]:[] };
+  preparation.derived=derivePreparation(sources,now);
+  preparation.derived.deadlines=deadlineProjection(sources);
+  return { sources, changes, ...preparation, issues: [...preparation.derived.issues,...( changes.some(c=>c.collection==='placements')?[{code:'SCHEDULE_NOT_VERIFIED',severity:'info',message:'Предварительное размещение. Проверка слотов и дороги будет доступна на следующих этапах.'}]:[])] };
 }
