@@ -1,8 +1,10 @@
 import {live,matchPlace} from './planning-readiness.js';
-import {plannedNights,nights,nightRanges,nightLabel,stayDateFields,bookedNights} from './planning-stay-nights.js';
-import {choiceRanges,addRouteOptionCommands,moveRouteCommands} from './route-choice-actions.js';
+import {plannedNights,nights,nightRanges,nightLabel,stayDateFields,setStayDates,bookedNights} from './planning-stay-nights.js';
+import {choiceRanges,draftRouteOption,moveRouteCommands,routeInterval} from './route-choice-actions.js';
+import {choiceWindows} from './planning-choice-windows.js';
 import {byId,ref} from './route-planning-model.js';
 import {civilDayStart} from './trip-timezones.js';
+import {compactWhen} from './route-time.js';
 import {input,form,values,formPreview,check} from './route-planning-forms.js';
 import {variantTargetList} from './route-variant-targets.js';
 import {routeIssueList} from './route-ui.js';
@@ -14,6 +16,44 @@ const label=days=>nightRanges(days).map(nightLabel).join(', ');
 const rangeRows=(days,title,note)=>nightRanges(days).map(range=>({when:nightLabel(range),title,note}));
 const covered=(days,subset)=>subset.length&&subset.every(day=>days.includes(day));
 const same=(a,b)=>a.length===b.length&&a.every((value,index)=>value===b[index]);
+
+// Recompute just this choice using the same placements the editor will save.
+function newlySharedRows(s,choice,updates,draft,common){
+ const {decision,range:before}=choice;
+ const copies=[...updates.values()].flat();
+ let {options,scopes}=s;
+ if(draft){
+  const optionId=Symbol();
+  options=[...options,{id:optionId,item_id:decision.id}];
+  scopes=[...scopes,{id:draft.scope,parent_scope_id:decision.scope_id,option_id:optionId}];
+  copies.push(...draft.inherited.map(copy=>({...copy,scope:draft.scope})));
+ }
+ const placements=choice.members.filter(p=>!updates.has(p.item_id));
+ const places=Map.groupBy(s.placement_places.filter(live),link=>link.placement_id);
+ const placement_places=placements.flatMap(p=>places.get(p.id)||[]);
+ for(const {source,scope,dates} of copies){
+  const id=Symbol();
+  const row={...source,...dates,id,scope_id:scope,participation:'included'};
+  if(dates)setStayDates(row,dates);
+  placements.push(row);
+  for(const link of places.get(source.id)||[])placement_places.push({...link,placement_id:id});
+ }
+ const [after]=choiceWindows({...s,decisions:[decision],options,scopes,placements,placement_places});
+ if(!after||includes(before,after))return [];
+ const inWindow=(window,at)=>window&&window.start<=at&&at<window.end;
+ return common.flatMap(q=>{
+  const item=byId(s,'items',q.item_id);
+  if(item.kind==='stay'){
+   const entering=plannedNights(q).filter(day=>{
+    const morning=civilDayStart(day,q.start_timezone||'Asia/Taipei');
+    return inWindow(after,morning)&&!inWindow(before,morning);
+   });
+   return rangeRows(entering,item.title);
+  }
+  const interval=routeInterval(q,item.kind);
+  return includes(after,interval)&&!includes(before,interval)?[{title:item.title,when:compactWhen(q)}]:[];
+ });
+}
 
 // Plan nights in each option; the commands only change itinerary placements.
 export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=false,commonEnd=false,detach=false,replace=false,add=false,viewed}){
@@ -117,41 +157,26 @@ export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=fal
  }
  const internal=takeCommon?affected.filter(day=>!external.includes(day)):affected;
  if(owner&&internal.length&&!detach)warn(allMode?'Во всех вариантах':'Новые ночи в варианте '+(options.find(o=>o.id===opened?.id)?.number||1),rangeRows(internal,item.title));
- if(target?.range&&owner&&affected.length&&!takeCommon&&!detach){
-  const grown=nowRange(next);
-  const commonItems=placements.filter(q=>q.scope_id===root.id&&q.item_id!==item.id&&!otherRoot.includes(q)).flatMap(q=>{
-   const i=byId(s,'items',q.item_id);
-   if(i.kind==='stay')return rangeRows(plannedNights(q).filter(day=>overlap(single(day),grown)&&!overlap(single(day),target.range)),i.title);
-   const interval={start:Date.parse(q.starts_at),end:Date.parse(q.ends_at)};
-   return includes(grown,interval)&&!includes(target.range,interval)?[{title:i.title,when:q.date_start}]:[];
-  });
-  warn('Войдут во все варианты',commonItems);
- }
- const needIds=new Set(s.need_targets.filter(l=>live(l)&&s.placements.some(q=>q.id===l.placement_id&&q.item_id===item.id)).map(l=>l.need_id));
- const links=s.need_services.filter(l=>live(l)&&needIds.has(l.need_id));
- const pending=new Set();
- const booked=new Set(links.flatMap(link=>{
-  const v=byId(s,'services',link.service_id);
-  if(!live(v)||v.kind!=='stay'||!['confirmed','pending','held'].includes(v.state))return [];
-  const place=matchPlace(s,p,v,link);
-  if(place==='mismatch')return [];
-  const ds=bookedNights(v);
-  if(v.state!=='confirmed'||place==='unknown'&&!v.purchased_for_task_id){for(const day of ds)pending.add(day);return [];}
-  for(const follow of s.service_tasks.filter(l=>live(l)&&l.service_id===v.id&&l.stay_followup_json&&byId(s,'items',l.task_id)?.state==='in_progress'))
-   for(const day of JSON.parse(follow.stay_followup_json).sent||[])pending.add(day);
-  return ds;
- }));
- const relevant=mode==='copy'?slice:next;
- if(mode==='copy'||affected.length)warn('Бронь есть на эти ночи',rangeRows((mode==='copy'?slice:affected).filter(day=>booked.has(day)&&!pending.has(day)),item.title));
- warn('Нужна проверка',rangeRows(relevant.filter(day=>pending.has(day)),item.title),'Сверьте эти ночи с поставщиком');
- warn('Нужна бронь на новые ночи',rangeRows(relevant.filter(day=>!booked.has(day)&&!pending.has(day)),item.title));
- warn('Бронь на эти ночи больше не нужна',rangeRows(removed.filter(day=>booked.has(day)),item.title),'Бронь пока действует. Для рабочего маршрута появится задача на отмену этих ночей.');
  const commands=[];
- const update=(id,v,ds)=>commands.push({key:'dates'+commands.length,type:'upsert_placement',id,expected_version:v,data:{...stayDateFields(ds),start_timezone:zone,end_timezone:zone},manual_route:true});
+ const updatedStays=new Map(),addedNights=new Set();
+ const optionScopes=new Map(options.map(o=>[o.id,o.scope]));
+ const commonSource=p.scope_id===target?.decision.scope_id?p:null;
+ let draft;
+ const recordAdded=(days,before)=>{
+  const existing=new Set(before);
+  for(const day of days)if(!existing.has(day))addedNights.add(day);
+ };
+ const update=(id,v,ds)=>{
+  const data={...stayDateFields(ds),start_timezone:zone,end_timezone:zone};
+  commands.push({key:'dates'+commands.length,type:'upsert_placement',id,expected_version:v,data,manual_route:true});
+  return data;
+ };
  const assign=(q,allocations)=>{
   const event=byId(s,'items',q.item_id);
   const occupied=s.placements.filter(r=>live(r)&&r.item_id===q.item_id);
   const activeOptions=[...allocations].filter(([,ds])=>ds.length);
+  const forecast=[];
+  updatedStays.set(q.item_id,forecast);
   if(!activeOptions.length){
    for(const r of occupied.filter(r=>r.participation==='included'))commands.push({key:'exclude'+commands.length,type:'set_participation',id:r.id,expected_version:r.version,participation:'excluded',manual_route:true});
    return;
@@ -163,15 +188,24 @@ export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=fal
    commands.push({key:'owner'+commands.length,type:'reassign_route_owner',id:event.id,decision_id:target.decision.id,expected_version:event.version,manual_route:true,mappings:[{placement_id:q.id,option_id:movedTo==='new'?ref('newoption','option'):movedTo}]});
   }
   for(const [id,ds] of allocations){
+   const scope=optionScopes.get(id);
    const existing=movedTo?(id===movedTo?q:null):occupied.find(r=>byId(s,'scopes',r.scope_id)?.option_id===id);
+   let dates;
    if(existing){
     if((!ds.length)===(existing.participation==='included'))commands.push({key:'participation'+commands.length,type:'set_participation',id:existing.id,expected_version:existing.version,participation:ds.length?'included':'excluded',manual_route:true});
-    if(ds.length&&!same(plannedNights(existing),ds))update(existing.id,existing.version,ds);
+    if(ds.length&&!same(plannedNights(existing),ds))dates=update(existing.id,existing.version,ds);
    }else if(ds.length){
     const key='copy'+commands.length;
     commands.push({key,type:'add_variant_placement',item_id:event.id,expected_version:event.version,option_id:id==='new'?ref('newoption','option'):id,source_placement_id:q.id});
     if(q.participation==='excluded')commands.push({key:'restore'+commands.length,type:'set_participation',id:ref(key,'placement'),expected_version:1,participation:'included',manual_route:true});
-    update(ref(key,'placement'),1,ds);
+    dates=update(ref(key,'placement'),1,ds);
+   }
+   if(ds.length){
+    forecast.push({source:existing||q,scope,dates});
+    if(q===p){
+     const before=existing?.scope_id===scope?existing:commonSource;
+     recordAdded(ds,before?.participation==='included'?plannedNights(before):[]);
+    }
    }
   }
  };
@@ -179,8 +213,13 @@ export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=fal
   if(canDetach&&detach||!target||passive){
    if(mode==='restore'||canDetach&&detach)commands.push(...moveRouteCommands(model,p,stayDateFields(next),{detach:Boolean(owner),restore:mode==='restore'}));
    else update(p.id,p.version,next);
+   recordAdded(next,p.participation==='included'?original:[]);
   }else{
-   if(add&&makeNew)commands.push(...addRouteOptionCommands(s,target.decision.id,item.id));
+   if(add&&makeNew){
+    draft={...draftRouteOption(s,target.decision,target,item.id),scope:Symbol()};
+    optionScopes.set('new',draft.scope);
+    commands.push(...draft.commands);
+   }
    const allocation=new Map();
    for(const id of [...options.map(o=>o.id),...(add&&makeNew?['new']:[])]){
     const existing=target.members.find(q=>q.item_id===item.id&&q.scope_id===options.find(o=>o.id===id)?.scope);
@@ -195,6 +234,31 @@ export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=fal
     const ds=plannedNights(q);assign(q,new Map([...allocation.keys()].map(id=>[id,ids.has(id)?ds.filter(day=>!slice.includes(day)):ds])));
    }
   }
+ }
+ if(updatedStays.size&&commands.length){
+  const common=placements.filter(q=>q.scope_id===target.decision.scope_id&&!updatedStays.has(q.item_id));
+  warn('Войдут во все варианты',newlySharedRows(s,target,updatedStays,draft,common));
+ }
+ if(addedNights.size||removed.length){
+  const needIds=new Set(s.need_targets.filter(l=>live(l)&&s.placements.some(q=>q.id===l.placement_id&&q.item_id===item.id)).map(l=>l.need_id));
+  const links=s.need_services.filter(l=>live(l)&&needIds.has(l.need_id));
+  const pending=new Set();
+  const booked=new Set(links.flatMap(link=>{
+   const v=byId(s,'services',link.service_id);
+   if(!live(v)||v.kind!=='stay'||!['confirmed','pending','held'].includes(v.state))return [];
+   const place=matchPlace(s,p,v,link);
+   if(place==='mismatch')return [];
+   const ds=bookedNights(v);
+   if(v.state!=='confirmed'||place==='unknown'&&!v.purchased_for_task_id){for(const day of ds)pending.add(day);return [];}
+   for(const follow of s.service_tasks.filter(l=>live(l)&&l.service_id===v.id&&l.stay_followup_json&&byId(s,'items',l.task_id)?.state==='in_progress'))
+    for(const day of JSON.parse(follow.stay_followup_json).sent||[])pending.add(day);
+   return ds;
+  }));
+  const relevant=[...addedNights];
+  warn('Бронь есть на эти ночи',rangeRows(relevant.filter(day=>booked.has(day)&&!pending.has(day)),item.title));
+  warn('Нужна проверка',rangeRows(relevant.filter(day=>pending.has(day)),item.title),'Сверьте эти ночи с поставщиком');
+  warn('Нужна бронь на новые ночи',rangeRows(relevant.filter(day=>!booked.has(day)&&!pending.has(day)),item.title));
+  warn('Бронь на эти ночи больше не нужна',rangeRows(removed.filter(day=>booked.has(day)),item.title),'Бронь пока действует. Для рабочего маршрута появится задача на отмену этих ночей.');
  }
  return {controls:controls.join(''),messages:messages.join(''),blocking,commands,commonAcross,canDetach,originalConflict,marked,available:available.map(o=>o.id),optionKey:target?.decision.id||'',replaceKey,opened};
 }

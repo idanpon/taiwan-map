@@ -100,18 +100,17 @@ export function routeChoiceContext(model,p,data,mode='move'){
   canDetach:owner&&range&&!intersects(range,owner.range)&&!outside.length&&!hit.length};
 }
 
-export function addRouteOptionCommands(s,decisionId,exceptItemId=null){
- const decision=byId(s,'decisions',decisionId),options=routeOptions(s,decisionId);
- const scope=choiceRanges(s).find(row=>row.decision.id===decisionId);
- const commands=[{key:'newoption',type:'add_option',decision_id:decisionId,expected_version:decision.version,
+export function draftRouteOption(s,decision,choice,exceptItemId=null){
+ const options=routeOptions(s,decision.id);
+ const commands=[{key:'newoption',type:'add_option',decision_id:decision.id,expected_version:decision.version,
   data:{label:routeOptionName(options.length+1),description:'',sort_order:Math.max(-1,...options.map(o=>o.sort_order))+1}}];
- if(!scope)return commands;
- for(const [item_id,rows] of Map.groupBy(scope.members,p=>p.item_id)){
+ const inherited=[];
+ for(const [item_id,rows] of Map.groupBy(choice?.members||[],p=>p.item_id)){
   if(item_id===exceptItemId)continue;
   const source=rows[0],item=byId(s,'items',item_id);
   let subset;
-  if(!scope.sharedIds.has(item_id)){
-   if(item.kind!=='stay'||scope.options.some(o=>!rows.some(p=>p.scope_id===o.scope))||rows.some(p=>!sameRoutePlaces(s,source,p)))continue;
+  if(!choice.sharedIds.has(item_id)){
+   if(item.kind!=='stay'||choice.options.some(o=>!rows.some(p=>p.scope_id===o.scope))||rows.some(p=>!sameRoutePlaces(s,source,p)))continue;
    const covered=rows.map(p=>new Set(plannedNights(p)));
    subset=plannedNights(source).filter(day=>covered.every(days=>days.has(day)));
    if(!subset.length)continue;
@@ -119,10 +118,17 @@ export function addRouteOptionCommands(s,decisionId,exceptItemId=null){
   const key='inherit'+commands.length;
   commands.push({key,type:'add_variant_placement',item_id,source_placement_id:source.id,
    option_id:ref('newoption','option'),expected_version:item.version});
-  if(subset)commands.push({key:'dates'+key,type:'upsert_placement',id:ref(key,'placement'),expected_version:1,
-   data:{...stayDateFields(subset),start_timezone:source.start_timezone,end_timezone:source.end_timezone},manual_route:true});
+  const dates=subset?{...stayDateFields(subset),start_timezone:source.start_timezone,end_timezone:source.end_timezone}:null;
+  if(dates)commands.push({key:'dates'+key,type:'upsert_placement',id:ref(key,'placement'),expected_version:1,data:dates,manual_route:true});
+  inherited.push({source,dates});
  }
- return commands;
+ return {commands,inherited};
+}
+
+export function addRouteOptionCommands(s,decisionId,exceptItemId=null){
+ const decision=byId(s,'decisions',decisionId);
+ const choice=choiceRanges(s).find(row=>row.decision.id===decisionId);
+ return draftRouteOption(s,decision,choice,exceptItemId).commands;
 }
 
 export function newChoiceCommands(model,p){

@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routeFixture,ref} from './route-ui-fixture.mjs';
 import {routeUIScenario,extendedStayScenario} from './route-ui-scenario.mjs';
-import {addRouteOptionCommands,routeChoiceContext} from '../public/route-choice-actions.js';
+import {addRouteOptionCommands,choiceRanges,routeChoiceContext} from '../public/route-choice-actions.js';
 import {stayPlan} from '../public/route-stay-editor.js';
-import {plannedNights,stayDays,bookedNights} from '../public/planning-stay-nights.js';
+import {plannedNights,stayDays,bookedNights,stayDateFields} from '../public/planning-stay-nights.js';
+import {routeDayGroups} from '../public/route-planning-model.js';
 import {placementCard,routeHtml} from '../public/route-planning-view.js';
 const date=n=>'2035-01-'+String(n).padStart(2,'0');
 const segment={start:date(4),end:date(7)};
@@ -20,12 +21,47 @@ test('shortening a planned stay preserves supplier dates and restores coverage a
  assert.equal(f.model().derived.housing_coverage.filter(n=>n.placement_id===ids.hotel.placement).length,3);
  assert.equal(f.model().sources.service_tasks.filter(l=>l.stay_followup_json).length,1);
 });
+test('restoring a shared checkout previews only the returned night in a stay with a later break',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),decision=ids.decision.decision;
+ const shorten=stayPlan(f.model(),f.row('placements',ids.hotel.placement),{...segment,end:date(6),segment});
+ f.write(shorten.commands);
+ const follow=f.model().sources.service_tasks.find(l=>l.stay_followup_json);
+ assert.equal(f.row('items',follow.task_id).state,'open');
+ const added=f.write([
+  f.change('decisions',decision,'add_option',{key:'late',decision_id:decision,data:{label:'Уехать 8 января',sort_order:2}}),
+  {key:'lateHotel',type:'add_variant_placement',item_id:ids.hotel.item,expected_version:f.row('items',ids.hotel.item).version,
+   option_id:ref('late','option'),source_placement_id:ids.hotel.placement},
+  {key:'lateDates',type:'upsert_placement',id:ref('lateHotel','placement'),expected_version:1,data:stayDateFields([date(4),date(5),date(7)])}
+ ]).lateHotel.placement;
+ const window=()=>choiceRanges(f.model().sources).find(c=>c.decision.id===decision).range;
+ const before=window();
+ const returned=stayPlan(f.model(),f.row('placements',added),{...segment,segment:{...segment,end:date(6)},all:true});
+ assert.deepEqual(returned.blocking,[]);
+ assert.match(returned.messages,/Во всех вариантах/);
+ assert.match(returned.messages,/Бронь есть на эти ночи/);
+ assert.match(returned.messages,/6–7 января/);
+ assert.doesNotMatch(returned.messages,/Войдут во все варианты|Нужна бронь на новые ночи|7–8 января/);
+ f.write(returned.commands);
+ assert.deepEqual(window(),before);
+ const model=f.model(),root=model.sources.scopes.find(scope=>!scope.parent_scope_id);
+ const rows=new Map(routeDayGroups(model,root.id,{focusDay:date(4),state:''})).get(date(4));
+ for(const visit of [ids.lunch,ids.walk,ids.tower])assert(rows.some(entry=>entry.row.id===visit.placement));
+ assert.deepEqual(plannedNights(f.row('placements',added)),[date(4),date(5),date(6),date(7)]);
+ assert.deepEqual(model.derived.housing_coverage.filter(n=>n.placement_id===ids.hotel.placement).map(n=>n.night),[date(4),date(5),date(6)]);
+ assert.equal(f.row('items',follow.task_id).state,'done');
+ const extra=stayPlan(model,f.row('placements',ids.hotel.placement),{...segment,end:date(8),segment});
+ assert.deepEqual(extra.blocking,[]);
+ assert.match(extra.messages,/Нужна бронь на новые ночи[\s\S]*7–8 января/);
+});
 test('a confirmed partial cancellation stays cancelled when the plan comes back',async t=>{
  const f=await routeFixture(t),ids=routeUIScenario(f),p=()=>f.row('placements',ids.hotel.placement);
  f.write(stayPlan(f.model(),p(),{...segment,end:date(6),segment}).commands);
  const task=f.model().sources.service_tasks.find(l=>l.stay_followup_json).task_id;
  f.write([f.change('items',task,'set_task_state',{state:'in_progress'})]);
- f.write(stayPlan(f.model(),p(),{...segment,segment:{...segment,end:date(6)}}).commands);
+ const returned=stayPlan(f.model(),p(),{...segment,segment:{...segment,end:date(6)}});
+ assert.match(returned.messages,/Нужна проверка[\s\S]*6–7 января/);
+ assert.doesNotMatch(returned.messages,/Бронь есть на эти ночи|Нужна бронь на новые ночи/);
+ f.write(returned.commands);
  assert.equal(f.row('items',task).state,'in_progress');
  assert(!f.model().derived.housing_coverage.some(c=>c.night===date(6)));
  const wait=f.model().derived.needs.find(n=>n.id===ids.hotelNeed.need).targets[0];
