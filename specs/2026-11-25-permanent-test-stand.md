@@ -5,6 +5,10 @@
 - Исходная сборка — снимок `c0955e3` дерева `codex/route-first-planning`.
 - Связанные документы — [размещение](../docs/DEPLOYMENT.md) и [план приёмки](../docs/PLANNING_V1_TODO.md#подготовка-общей-демосборки).
 
+30 ноября стенд доступен на [taiwan-test.proektiki.rest](https://taiwan-test.proektiki.rest/).
+Ниже зафиксирован первый выпуск. Текущее размещение и ход обновления
+описаны в [инструкции стенда](../docs/TEST_STAND.md).
+
 ## Поведение
 
 - Карта, план и API открываются с одного origin `https://taiwan-test.svobodadlaseti.beer`. Пометка «Тестовый стенд» видна на входе и в шапке обеих страниц.
