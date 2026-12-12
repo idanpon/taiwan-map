@@ -123,6 +123,10 @@
 .planning-itinerary { margin-inline: auto; padding-block-end: var(--planning-list-tail,0px); }
 .planning-itinerary-content { display: flow-root; }
 .planning-top { z-index: 12; }
+.planning-model-3 .planning-top { inline-size: 100px; white-space: nowrap; }
+@media (max-width: 1000px) {
+ .planning-model-3 .planning-top { inline-size: 128px; }
+}
 @media (width > 1000px) {
  .planning-top { right: max(var(--ui-space-4),env(safe-area-inset-right)); }
  .planning-page:has(.ui-notice:not([hidden])) .planning-top { bottom: calc(var(--ui-bottom-control-inset) + 72px); }
@@ -132,7 +136,7 @@
  #planning-top:not([hidden]) { animation: planning-top-reveal var(--ui-duration-feedback) var(--ui-ease); }
 }
 .planning-dragging #planning-top { visibility: hidden; }
-.planning-drop-cancel.ui-button { width: max-content; border-style: dashed; white-space: normal; }
+.planning-drop-cancel.ui-button { border-style: dashed; }
 .planning-drop-cancel[data-drop-active] { --ui-action-fill: var(--ui-surface-selected); border-color: var(--ui-accent); }
 .planning-day-group { display: grid; grid-template-columns: var(--planning-date-width) minmax(0,1fr); gap: var(--planning-list-gap); margin-bottom: var(--ui-space-4); min-width: 0; }
 .planning-day-stamp { padding-top: var(--ui-space-3); position: sticky; top: 88px; align-self: start; font-size: var(--ui-text-caption); color: var(--ui-text-muted); }
