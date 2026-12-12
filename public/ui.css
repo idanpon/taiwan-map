@@ -36,6 +36,26 @@
 .ui-button-group { display: inline-flex; align-items: center; gap: var(--ui-space-1); --ui-group-control: var(--ui-control-compact); }
 .ui-button-group>.ui-button { height: var(--ui-group-control); min-height: var(--ui-group-control); padding-block: 0; }
 .ui-button-group>.ui-button--icon { width: var(--ui-group-control); }
+.ui-button-group--actions {
+  max-inline-size: 100%;
+  align-items: stretch;
+  flex-wrap: wrap;
+}
+.ui-button-group--actions>.ui-button {
+  flex: 1 0 auto;
+  inline-size: auto;
+  min-inline-size: 0;
+  height: auto;
+  padding-block: var(--ui-space-1);
+}
+@media (max-width: 720px) {
+  .ui-button-group--actions {
+    display: grid;
+    inline-size: 100%;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: 1fr;
+  }
+}
 .ui-button svg { width: var(--ui-icon-control); height: var(--ui-icon-control); flex: none; }
 .ui-button:disabled, .ui-chip:disabled { opacity: .55; cursor: not-allowed; }
 .ui-button[aria-busy=true]:disabled { cursor: progress; }

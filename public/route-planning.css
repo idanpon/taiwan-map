@@ -627,7 +627,6 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 
 .planning-model-3 :is(.planner-toolbar,.planner-filter-row,.planner-navigation) { display:none; }
 @media(max-width:720px) {
- .ui-button-group.route-booking-outcomes { display:grid; width:100%; }
  .route-task-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch; }
  .route-task-actions.route-purchase-actions { grid-template-columns:minmax(0,1fr); }
  .route-task-actions>.route-button { min-height:52px; padding:8px; }

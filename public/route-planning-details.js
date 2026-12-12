@@ -200,7 +200,7 @@ function detailBody(model,type,id,allowed){
    return entityRow('service',l.service_id,nightRanges(data.sent||data.nights).map(nightLabel).join(', '));
   }).join('')+sentAction):'';
   const cancelOutcomes=cancellation.length&&taskOpen?`<div class="route-actions">
-   <div class="ui-button-group route-booking-outcomes" role="group" aria-label="Результат отмены брони">
+   <div class="ui-button-group ui-button-group--actions" role="group" aria-label="Результат отмены брони">
     ${btn('stay-result',id+':cancelled','Отмена подтверждена','primary')}
     ${btn('stay-result',id+':impossible','Отменить не удалось','soft')}
    </div>
