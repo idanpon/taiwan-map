@@ -363,6 +363,20 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
  .route-month :is(.route-month-heading .route-nav-button,.route-month-actions>.route-button),.route-more>summary { min-height:44px; }
 }
 @media(max-width:720px) {
+ .planning-model-3 .planner {
+  --route-list-inset-left: max(var(--ui-space-2), env(safe-area-inset-left, 0px));
+  --route-list-inset-right: max(var(--ui-space-2), env(safe-area-inset-right, 0px));
+  --route-controls-offset-left: max(0px, calc(var(--ui-space-4) - var(--route-list-inset-left)));
+  --route-controls-offset-right: max(0px, calc(var(--ui-space-4) - var(--route-list-inset-right)));
+  padding-left:var(--route-list-inset-left);
+  padding-right:var(--route-list-inset-right);
+ }
+ .planning-model-3 :is(.planner-heading,#planning-push-invite,#planning-error),
+ .route-canvas :is(.route-sidebar,.route-agenda-controls,.route-list-day>.route-date,.route-main>.route-button) {
+  margin-left:var(--route-controls-offset-left);
+  margin-right:var(--route-controls-offset-right);
+ }
+ .route-sidebar.sidebar { width:auto; }
  .route-button { min-height:44px; }
  .route-card-open { padding:14px; gap:10px; }
  .route-card-name { font-size:14px; }
