@@ -58,7 +58,13 @@
 .route-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:16px 0; }
 .route-actions:empty { display:none; }
 .route-card { min-width:0; }
-.route-card:not(.route-visit-row),.route-visit-frame { border:1px solid var(--ui-border-panel); border-radius:var(--ui-radius-panel); background:var(--ui-depth-panel); overflow:hidden; box-shadow:var(--ui-shadow-control); }
+.route-card:not(.route-visit-row),.route-visit-frame {
+ border:1px solid var(--route-card-border,var(--ui-border-panel));
+ border-radius:var(--ui-radius-panel);
+ background:var(--route-card-background,var(--ui-depth-panel));
+ overflow:hidden;
+ box-shadow:var(--ui-shadow-control);
+}
 .route-card[data-kind=stay] { --planning-travel-tint:var(--ui-lodging); --planning-tint-a:var(--ui-lodging-tint-a); --planning-tint-b:var(--ui-lodging-tint-b); }
 .route-card[data-kind=transport] { --planning-travel-tint:var(--ui-accent); --planning-tint-a:var(--ui-transport-tint-a); --planning-tint-b:var(--ui-transport-tint-b); }
 .route-card:is([data-kind=stay],[data-kind=transport]) { --ui-depth-panel:linear-gradient(90deg,color-mix(in srgb,var(--planning-travel-tint) 6%,var(--ui-depth-start)),color-mix(in srgb,var(--planning-travel-tint) 6%,var(--ui-depth-middle)) 38%,color-mix(in srgb,var(--planning-travel-tint) 6%,var(--ui-depth-end))); }
@@ -705,7 +711,7 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
  inset-inline-end:0;
  box-sizing:border-box;
  inline-size:var(--ui-radius-panel);
- border:1px solid var(--ui-border-panel);
+ border:1px solid var(--route-card-border,var(--ui-border-panel));
  border-inline-start:0;
  border-radius:inherit;
  pointer-events:none;

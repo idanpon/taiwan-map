@@ -516,23 +516,31 @@ test('a timed decision follows earlier appointments and stays available when its
  assert.deepEqual(rows(viewedModel(m,choices))[1].branch,[]);
 });
 
-test('compact calendar caps visual dots and marks only confirmed nights for the glow',async t=>{
+test('calendar counts visits and transport while showing confirmed nights separately',async t=>{
  const f=await routeFixture(t);
  routeUIScenario(f);
  f.write([
   {key:'pendingStay',type:'create_item',data:{kind:'stay',title:'Жильё пока не выбрано'}},
   {key:'pendingStayDate',type:'upsert_placement',id:ref('pendingStay','placement'),expected_version:1,data:{precision:'day',date_start:'2035-01-08',date_end:'2035-01-09',start_timezone:'Asia/Taipei'}},
+  {key:'train',type:'create_item',data:{kind:'transport',title:'Утренний поезд'}},
+  {key:'trainDate',type:'upsert_placement',id:ref('train','placement'),expected_version:1,data:{precision:'exact',starts_at:'2035-01-09T02:00:00Z',ends_at:'2035-01-09T03:00:00Z',start_timezone:'Asia/Taipei',end_timezone:'Asia/Taipei'}},
  ]);
  const today='2035-01-04',html=routeHtml(f.model(),{today,focusDay:today});
  const dateMarkup=day=>html.match(new RegExp('<button[^>]*data-route-action="day" data-id="'+day+'"[^>]*>[\\s\\S]*?</button>'))[0];
  const dots=markup=>[...markup.matchAll(/<span><\/span>/g)].length;
  assert.deepEqual([0,1,2,3,4].map(n=>dots(calendarDots(n))),[0,1,2,3,3]);
- const confirmed=dateMarkup(today),pending=dateMarkup('2035-01-08');
+ const confirmed=dateMarkup(today),stayOnly=dateMarkup('2035-01-05'),pending=dateMarkup('2035-01-08'),train=dateMarkup('2035-01-09');
  assert.match(confirmed,/aria-pressed="true" aria-current="date"/);
- assert.match(confirmed,/пунктов: 4, сегодня, подтверждённое проживание/);
- assert.match(confirmed,/data-route-day-count="4" data-night\b/);
+ assert.match(confirmed,/посещений и переездов — 3, сегодня, подтверждённое проживание/);
+ assert.match(confirmed,/data-route-day-count="3" data-night\b/);
  assert.equal(dots(confirmed),3);
- assert.equal(dots(pending),1);
+ assert.match(stayOnly,/data-night\b/);
+ assert.doesNotMatch(stayOnly,/data-route-day-count\b/);
+ assert.equal(dots(stayOnly),0);
+ assert.equal(dots(pending),0);
  assert.doesNotMatch(pending,/data-night\b/);
+ assert.match(train,/data-route-day-count="1"/);
+ assert.doesNotMatch(train,/data-night\b/);
+ assert.equal(dots(train),1);
  assert.match(html,/id="route-calendar-divider"[^>]*aria-orientation="horizontal" aria-controls="route-calendar"/);
 });

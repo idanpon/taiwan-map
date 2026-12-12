@@ -83,7 +83,8 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
   const cue=element('<span class="route-drop-combine-cue"></span>');
   decorated.set(card,{node:card,cue,get fit(){return calculated??=targetFit(query);}});
   card.classList.add('route-drop-combine-target');
-  card.append(cue);
+  const frame=card.querySelector('.route-visit-frame')||card;
+  frame.append(cue);
  }
  function register(lane){
   registeredLane=lane;

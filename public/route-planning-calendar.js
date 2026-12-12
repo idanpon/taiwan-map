@@ -105,10 +105,13 @@ export function installRouteCalendarTooltip(calendar){
   anchor=null;
  }
  function show(){
-  const count=anchor.dataset.routeDayCount||0;
-  const summary=document.createElement('span');
-  summary.textContent='Пунктов в маршруте: '+count;
-  panel.replaceChildren(summary);
+  const count=anchor.dataset.routeDayCount;
+  panel.replaceChildren();
+  if(count){
+   const summary=document.createElement('span');
+   summary.textContent='Посещений и переездов — '+count;
+   panel.append(summary);
+  }
   if(anchor.hasAttribute('data-night')){
    const stay=document.createElement('span');
    stay.textContent='Подтверждённая ночёвка';

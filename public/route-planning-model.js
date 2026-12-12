@@ -92,8 +92,7 @@ function searchRecord(s,item,search,placement){
   (s.legacy_places||[]).filter(l=>l.item_id===item.id);
  return searchable([item.title,item.description,item.note,...names.map(l=>byId(s,'places',l.place_id)?.name||l.label_snapshot||l.place_name)].join(' ')).includes(search);
 }
-function matchesPlacement(s,p,{kind='',state='',search=''}){
- const item=byId(s,'items',p.item_id);
+function matchesPlacement(s,p,{kind='',state='',search=''},item=byId(s,'items',p.item_id)){
  return live(item)&&(!kind||item.kind===kind)&&matchesState(item,state)&&searchRecord(s,item,searchable(search),p);
 }
 function matchesState(item,state){
@@ -112,8 +111,16 @@ export function preparationRows(model,{mode='trip',day,search='',state='active'}
 
 export function calendarFacts(model,day,filters={}){
  const s=model.sources;
- const ids=new Set(s.placements.filter(p=>live(p)&&p.participation==='included'&&scopeActive(s,p.scope_id)&&matchesPlacement(s,p,filters)&&occursOnDay(p,byId(s,'items',p.item_id),day)).map(p=>p.id));
- return {count:ids.size,housing:model.derived.housing_coverage.some(c=>c.night===day&&ids.has(c.placement_id))};
+ const stays=new Set();
+ let count=0;
+ for(const p of s.placements){
+  if(!live(p)||p.participation!=='included'||!scopeActive(s,p.scope_id))continue;
+  const item=byId(s,'items',p.item_id);
+  if(!matchesPlacement(s,p,filters,item)||!occursOnDay(p,item,day))continue;
+  if(item.kind==='stay')stays.add(p.id);
+  else if(item.kind==='visit'||item.kind==='transport')count++;
+ }
+ return {count,housing:model.derived.housing_coverage.some(c=>c.night===day&&stays.has(c.placement_id))};
 }
 const placementDate=p=>p.date_start||p.date_end;
 const includedPlacement=p=>live(p)&&p.participation==='included';

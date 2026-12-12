@@ -145,7 +145,7 @@ function mobileCalendarFixture(t){
  const cancelHit={closest:()=>null};
  const cancelZone={hidden:true,active:false,contains:node=>node===cancelHit,
   toggleAttribute(_,value){this.active=value;},removeAttribute(){this.active=false;}};
- const gaps=[],destination={...card(museum.id),classList:classes(),append(){},removeAttribute(){}};
+ const gaps=[],destination={...card(museum.id),classList:classes(),querySelector:()=>null,append(){},removeAttribute(){}};
  const lane={dataset:{routeDate:fixture.day},classList:classes(),closest:()=>null,matches:()=>false,querySelectorAll:()=>[destination],
   insertBefore(node){gaps.push(node);}};
  const agenda={querySelectorAll:selector=>selector==='.route-list-day,.route-option-date'?[lane]:[]};
