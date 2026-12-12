@@ -40,7 +40,7 @@ API на сервер не добавлены. Функция выключена
 | Предпросмотр решения, пересечения, безопасный пересмотр | `src/planning-decisions.mjs` |
 | Основа модели 3: чистые команды, размещения и адресные связи | `public/planning-domain.js` |
 | Модель 3: snapshot, права, changesets, атомарное применение | `src/planning-domain-store.mjs`, `src/planning-command-service.mjs`, `src/planning-domain-http.mjs` |
-| Явный переход и репетиция на SQLite-копии | `src/planning-upgrade.mjs`, `server/rehearse-planning-upgrade.mjs` |
+| Явный переход, репетиция SQL и полного восстановления с файлами | `src/planning-upgrade.mjs`, `server/rehearse-planning-upgrade.mjs`, `server/rehearse-planning-release.mjs` |
 | Личные правила, общий план поясов и его предпросмотр | `src/reminders.mjs` |
 | Устройства и предпочтения | `src/notifications.mjs` |
 | Очередь и передача push-сервисам | `server/push-scheduler.mjs`, `server/push-transport.mjs` |
