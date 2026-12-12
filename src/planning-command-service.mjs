@@ -5,8 +5,9 @@ import { normalizeCommands, evaluateFoundation, foundationCapabilities, Planning
 import { authorizePlanning, requireModel3, readSources, sourceTables, insertRow, updateRow, fingerprint, problem } from './planning-domain-store.mjs';
 
 import { preparationAllocations } from '../public/planning-preparation.js';
-import { derivePreparation, taskApplicable, activePlacement } from '../public/planning-readiness.js';
-import { deadlineProjection } from '../public/planning-targets.js';
+import { taskApplicable, activePlacement } from '../public/planning-readiness.js';
+import { derivePlanning } from '../public/planning-projection.js';
+import { scheduleAllocations } from '../public/planning-schedule-commands.js';
 import { affectedReferences } from '../public/planning-impact.js';
 
 const TTL = 15 * 60 * 1000;
@@ -28,7 +29,7 @@ function allocate(commands, previous={}) {
   const ids=structuredClone(previous);
   for(const c of commands){
     ids[c.key] ??= {};
-    for(const entity of domain(()=>preparationAllocations(c))){
+    for(const entity of domain(()=>[...preparationAllocations(c),...scheduleAllocations(c)])){
       const explicit=c.id!==undefined&&['create_need','record_booking','add_service'].includes(c.type)||c.expected_version===0?c.id:undefined;
       if(explicit!==undefined&&!validId(explicit))problem(400,'INVALID_ID','Некорректный ID.');
       if(explicit&&ids[c.key][entity]&&ids[c.key][entity]!==explicit)problem(409,'STABLE_ID_CHANGED','ID уже выделен.');
@@ -64,12 +65,11 @@ function mutable(row,version){
 function evaluate(db,user,commands,ids,now,expectedHash=null){
   const snapshot=readSources(db);
   const reminders=all(db,'SELECT r.* FROM planning_reminders r JOIN planning_items i ON i.id=r.item_id WHERE i.trip_id=? ORDER BY r.id',TRIP);
-  const hash=fingerprint({snapshot,reminders,commands,ids,policy_version:2});
+  const hash=fingerprint({snapshot,reminders,commands,ids,policy_version:3});
   if(expectedHash!==null&&hash!==expectedHash)problem(409,'PREVIEW_STALE','Данные поездки изменились. Пересмотрите последствия.');
   const result=domain(()=>evaluateFoundation(snapshot,commands,ids,{actorId:user.id,now}));
   result.affected_references=affectedReferences(snapshot.sources,result.sources,result.changes);
-  const beforeDerived=derivePreparation(snapshot.sources,now);
-  beforeDerived.deadlines=deadlineProjection(snapshot.sources);
+  const beforeDerived=derivePlanning(snapshot.sources,now);
   const applicabilityChanged=new Set(result.sources.items.filter(i=>i.kind==='task'&&taskApplicable(snapshot.sources,snapshot.sources.items.find(t=>t.id===i.id))!==taskApplicable(result.sources,i)).map(i=>i.id));
   const moved=new Set(result.changes.filter(c=>c.collection==='items'&&c.before&&JSON.stringify(reminderAnchor(c.before))!==JSON.stringify(reminderAnchor(c.after))).map(c=>c.id));
   const affected=reminders.filter(r=>(moved.has(r.item_id)||applicabilityChanged.has(r.item_id))&&r.enabled&&r.sent_generation!==r.generation);
@@ -79,10 +79,9 @@ function evaluate(db,user,commands,ids,now,expectedHash=null){
 export function readModel3(db,user,now=Date.now()){
   return transaction(db,()=>{
     authorizePlanning(db,user);requireModel3(db);
-    const snapshot=readSources(db), s=snapshot.sources, derived=derivePreparation(s,now);
-    derived.deadlines=deadlineProjection(s);
+    const snapshot=readSources(db), s=snapshot.sources, derived=derivePlanning(s,now);
     return {schema_version:3,revision:snapshot.trip.planning_revision,timezone_revision:snapshot.trip.timezone_revision,
-      policy_version:2,evaluated_at:now,next_evaluation_at:derived.next_evaluation_at,capabilities:foundationCapabilities,...snapshot,
+      policy_version:3,evaluated_at:now,next_evaluation_at:derived.next_evaluation_at,capabilities:foundationCapabilities,...snapshot,
       working:{scope_ids:s.scopes.filter(x=>!x.parent_scope_id&&x.archived_at==null).map(x=>x.id),
         placement_ids:s.placements.filter(x=>activePlacement(s,x)).map(x=>x.id)},
       derived};
@@ -93,7 +92,7 @@ export function evaluatePlanning(db,user,body,now=Date.now()){
   return transaction(db,()=>{
     authorizePlanning(db,user);requireModel3(db);
     const commands=commandBody(body),ids=allocate(commands),e=evaluate(db,user,commands,ids,now);
-    return {schema_version:3,context:'preview',revision:e.snapshot.trip.planning_revision,stable_ids:ids,resolved_ids:e.result.resolved_ids,derived:e.result.derived,affected_references:e.result.affected_references,changes:e.result.changes,issues:e.result.issues,reminder_impact:e.reminderImpact,capabilities:foundationCapabilities};
+    return {schema_version:3,context:'preview',revision:e.snapshot.trip.planning_revision,stable_ids:ids,resolved_ids:e.result.resolved_ids,derived:e.result.derived,affected_references:e.result.affected_references,changes:e.result.changes,issues:e.result.issues,can_apply:e.result.can_apply,groups:e.result.groups,allowed_acknowledgements:e.result.allowed_acknowledgements,reminder_impact:e.reminderImpact,capabilities:foundationCapabilities};
   });
 }
 export function createChangeset(db,user,body,now=Date.now()){
@@ -124,7 +123,7 @@ export function previewChangeset(db,user,id,body,now=Date.now()){
     authorizePlanning(db,user,true);requireModel3(db);
     const row=draft(db,user,id);mutable(row,body.version);
     const e=evaluate(db,user,JSON.parse(row.commands_json),JSON.parse(row.stable_ids_json),now);
-    const preview={context:'working',revision:e.snapshot.trip.planning_revision,fingerprint:e.hash,resolved_ids:e.result.resolved_ids,derived:e.result.derived,before_derived:e.beforeDerived,affected_references:e.result.affected_references,changes:e.result.changes,issues:e.result.issues,reminder_impact:e.reminderImpact,capabilities:foundationCapabilities,allowed_acknowledgements:[]};
+    const preview={context:'working',revision:e.snapshot.trip.planning_revision,fingerprint:e.hash,resolved_ids:e.result.resolved_ids,derived:e.result.derived,before_derived:e.beforeDerived,affected_references:e.result.affected_references,changes:e.result.changes,issues:e.result.issues,can_apply:e.result.can_apply,groups:e.result.groups,allowed_acknowledgements:e.result.allowed_acknowledgements,reminder_impact:e.reminderImpact,capabilities:foundationCapabilities};
     run(db,"UPDATE planning_changesets SET version=version+1,status='ready',preview_json=?,base_revision=?,fingerprint=?,expires_at=?,updated_at=? WHERE id=?",JSON.stringify(preview),preview.revision,e.hash,Math.min(now+TTL,e.result.derived.next_evaluation_at??Infinity,e.beforeDerived.next_evaluation_at??Infinity),now,id);
     return draftResponse(draft(db,user,id));
   });
@@ -137,7 +136,7 @@ function receipt(db,user,key,hash){
 }
 function persist(db,user,e,{key,hash,changesetId=null,now}){
   // Targets before their FK children; no DELETE/INSERT rewrite or disabled FKs.
-  const rank={items:0,placements:1,bookings:1,needs:1,services:2,placement_places:3,service_places:3,need_targets:3,need_tasks:3,need_services:3,need_task_results:3,service_tasks:3,task_prerequisites:3,need_exemptions:3,deadlines:3,deadline_rules:4};
+  const rank={items:0,placements:1,bookings:1,needs:1,services:2,placement_places:3,service_places:3,need_targets:3,need_tasks:3,need_services:3,need_task_results:3,service_tasks:3,task_prerequisites:3,need_exemptions:3,deadlines:3,deadline_rules:4,constraints:3,time_links:3,transition_overrides:3,reschedule_requests:3};
   const changes=[...e.result.changes].sort((a,b)=>rank[a.collection]-rank[b.collection]);
   // Close old links before replacements hit partial unique indexes. FK checks remain enabled.
   for(const change of changes.filter(c=>c.before&&c.after.archived_at!=null))updateRow(db,sourceTables[change.collection],change.after);
@@ -156,7 +155,7 @@ function persist(db,user,e,{key,hash,changesetId=null,now}){
     changed:changes.map(c=>({type:c.collection,id:c.id,version:c.after.version}))};
   insertRow(db,'planning_operations',{id:operationId,trip_id:TRIP,actor_id:user.id,idempotency_key:key,request_hash:hash,changeset_id:changesetId,result_json:JSON.stringify(result),applied_at:now});
   const eventId=crypto.randomUUID();
-  insertRow(db,'planning_events',{id:eventId,trip_id:TRIP,item_id:null,actor_id:user.id,action:'model3_apply',payload:JSON.stringify({commands:e.commands,changes,issues:e.result.issues}),created_at:now,operation_id:operationId});
+  insertRow(db,'planning_events',{id:eventId,trip_id:TRIP,item_id:null,actor_id:user.id,action:'model3_apply',payload:JSON.stringify({commands:e.commands,changes,issues:e.result.issues,acknowledgements:e.acknowledgements||[]}),created_at:now,operation_id:operationId});
   for(const id of e.result.affected_references.items)
     run(db,'INSERT INTO planning_event_refs(event_id,item_id) VALUES(?,?)',eventId,id);
   for(const id of e.result.affected_references.placements)
@@ -168,7 +167,7 @@ function persist(db,user,e,{key,hash,changesetId=null,now}){
 }
 export function applyChangeset(db,user,id,body,now=null){
   closed(body,['version','fingerprint','idempotency_key','acknowledgements']);
-  if(body.acknowledgements!==undefined&&(!Array.isArray(body.acknowledgements)||body.acknowledgements.length))problem(400,'UNSUPPORTED_ACKNOWLEDGEMENT','Этот этап не допускает обход ограничений.');
+  if(body.acknowledgements!==undefined&&(!Array.isArray(body.acknowledgements)||body.acknowledgements.some(k=>typeof k!=='string')||new Set(body.acknowledgements).size!==body.acknowledgements.length))problem(400,'INVALID_ACKNOWLEDGEMENT','Подтверждения должны содержать уникальные ключи последствий.');
   return transaction(db,()=>{
     // The lock may have waited: expiry is checked against the time after acquisition.
     now ??= Date.now();
@@ -179,6 +178,10 @@ export function applyChangeset(db,user,id,body,now=null){
     if(row.status!=='ready'||row.fingerprint!==body.fingerprint||row.expires_at<=now)
       problem(409,'PREVIEW_STALE','Предпросмотр устарел. Обновите его; черновик сохранён.');
     const e=evaluate(db,user,JSON.parse(row.commands_json),JSON.parse(row.stable_ids_json),now,row.fingerprint);
+    if(!e.result.can_apply)problem(422,'SCHEDULE_BLOCKED','В предлагаемом пакете есть блокирующие конфликты расписания.');
+    const acknowledgements=[...(body.acknowledgements||[])].sort();
+    if(JSON.stringify(acknowledgements)!==JSON.stringify(e.result.allowed_acknowledgements))problem(422,'ACKNOWLEDGEMENTS_REQUIRED','Подтвердите ровно те последствия, которые перечислены в этом предпросмотре.');
+    e.acknowledgements=acknowledgements;
     const result=persist(db,user,e,{key:body.idempotency_key,hash,changesetId:id,now});
     run(db,"UPDATE planning_changesets SET version=version+1,status='applied',applied_result_json=?,updated_at=? WHERE id=?",JSON.stringify(result),now,id);
     return result;

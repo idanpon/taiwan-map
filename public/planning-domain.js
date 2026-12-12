@@ -1,14 +1,16 @@
 import { validDate, dayInZone } from './planning-model.js';
 import { PlanningDomainError, invalid, object, closed, validId, reference, checkVersion, textField, validateIdentity, zoneValid } from './planning-domain-common.js';
-import { derivePreparation } from './planning-readiness.js';
-import { deadlineProjection } from './planning-targets.js';
+import { derivePlanning } from './planning-projection.js';
+import { approvalContext, placementConstraints } from './planning-schedule.js';
+import { transitionContext } from './planning-transitions.js';
+import { scheduleFields, validateScheduleCommand, scheduleContext, scheduleOutcome } from './planning-schedule-commands.js';
 import { preparationFields, validatePreparationCommand, preparationContext } from './planning-preparation.js';
 export { PlanningDomainError, validId } from './planning-domain-common.js';
 
 export const foundationCapabilities = Object.freeze({
   placements: true, stable_links: true, changesets: true,
   requirements: true, bookings: true, preparation: true, route_options: false, documents: false,
-  time_constraints: false, group_shift: false, approved_slots: false,
+  time_constraints: true, distance_buffer: true, group_shift: true, approved_slots: true,
 });
 const identityFields = ['title', 'description', 'note', 'priority', 'assignee_id'];
 const placementFields = ['date_start', 'date_end', 'starts_at', 'ends_at', 'start_timezone', 'end_timezone', 'precision', 'part_of_day', 'intended_duration_minutes', 'order_key'];
@@ -17,7 +19,7 @@ const commandFields = {
   upsert_placement: ['id', 'expected_version', 'data'],
   link_place: ['id', 'placement_id', 'expected_version', 'data'],
   unlink_place: ['id', 'expected_version'],
-  ...preparationFields,
+  ...preparationFields, ...scheduleFields,
 };
 export function normalizeCommands(input) {
   if (!Array.isArray(input) || !input.length || input.length > 100)
@@ -30,6 +32,7 @@ export function normalizeCommands(input) {
     if (typeof command.key !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(command.key) || ['__proto__','constructor','prototype'].includes(command.key) || keys.has(command.key))
       invalid('INVALID_COMMAND_KEY', 'Нужны уникальные ключи команд.', 400);
     keys.add(command.key);
+    if (Object.hasOwn(scheduleFields,command.type)) { validateScheduleCommand(command); continue; }
     if (Object.hasOwn(preparationFields,command.type)) { validatePreparationCommand(command); continue; }
     if (command.type === 'create_item') closed(command.data, ['kind', ...identityFields]);
     if (command.type === 'edit_item') closed(command.data, identityFields);
@@ -78,10 +81,8 @@ function validatePlacement(p, item) {
 function assertEditablePlacement(original, item, sources, now) {
   if(!item||item.archived_at!=null)invalid('TARGET_UNAVAILABLE','Пункт недоступен.',404);
   if (!original) return;
-  if (item.state === 'done' || item.state === 'cancelled' || item.fixed_external || item.route_owner_decision_id || original.commitment === 'approved' ||
-      sources.constraints.some(c => c.placement_id === original.id && c.archived_at == null) ||
-      derivePreparation(sources,now).time_reasons.some(t=>t.placement_id===original.id))
-    invalid('ADVANCED_CHANGE_REQUIRED', 'У пункта есть факт выполнения, подтверждение или ограничение. Этот перенос будет доступен на следующем этапе.');
+  if (item.state === 'done' || item.state === 'cancelled' || item.route_owner_decision_id)
+    invalid('ADVANCED_CHANGE_REQUIRED', 'Выполненный или вариантный пункт требует отдельного изменения.');
 }
 
 // Pure final-graph evaluation shared by preview and apply. No persistence/clock/AI.
@@ -114,7 +115,7 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now }) {
     if (item.kind !== 'task') {
       const p = { id: placementId, trip_id:snapshot.trip.id, item_id:id, scope_id:root.id,
         participation:'included',commitment:'tentative',precision:'unscheduled',date_start:null,date_end:null,starts_at:null,ends_at:null,
-        start_timezone:null,end_timezone:null,part_of_day:null,intended_duration_minutes:null,order_key:0,location_state:'unspecified',...audit };
+        start_timezone:null,end_timezone:null,part_of_day:null,intended_duration_minutes:null,order_key:0,location_state:'unspecified',approved_context_json:null,...audit };
       sources.placements.push(p);mark('placements',p);
     }
     return item;
@@ -122,7 +123,8 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now }) {
   for (const c of commands.filter(c=>c.type==='create_item')) createItem(ids[c.key]?.item,ids[c.key]?.placement,c.data);
   const prep=preparationContext({sources,before,ids,root,audit,mark,now,actorId,trip:snapshot.trip,createItem});
   prep.bootstrap(commands);
-  for (const c of commands.filter(c => c.type !== 'create_item'&&!Object.hasOwn(preparationFields,c.type))) {
+  const scheduling=scheduleContext({sources,before,ids:prep.resolved,root,audit,mark,now,actorId,trip:snapshot.trip,createItem,validatePlacement});
+  for (const c of commands.filter(c => c.type !== 'create_item'&&!Object.hasOwn(preparationFields,c.type)&&!Object.hasOwn(scheduleFields,c.type))) {
     if (c.type === 'edit_item') {
       const id=reference(c.id,prep.resolved,'item'), item=sources.items.find(i=>i.id===id);
       checkVersion(before.items.find(i=>i.id===id),c); uniqueTarget('items',id);
@@ -168,6 +170,10 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now }) {
       mark('placement_places',link);mark('placements',p);touched.add(item.id);
     }
   }
+  for(const c of commands.filter(c=>Object.hasOwn(preparationFields,c.type)))prep.apply(c);
+  for(const c of commands.filter(c=>Object.hasOwn(scheduleFields,c.type)))scheduling.apply(c);
+  const scheduleState=scheduling.finish(commands);
+  for(const {collection,row} of dirty.values())if(collection==='placements')touched.add(row.item_id);
   for (const id of touched) {
     const item=sources.items.find(i=>i.id===id), p=sources.placements.find(p=>p.item_id===id&&p.archived_at==null);
     if (p) {
@@ -185,7 +191,6 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now }) {
     }
     mark('items',item);
   }
-  for(const c of commands.filter(c=>Object.hasOwn(preparationFields,c.type)))prep.apply(c);
   const preparation=prep.finish(commands);
   const changes=[];
   for (const {collection,row} of dirty.values()) {
@@ -193,7 +198,15 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now }) {
     row.version=old?old.version+1:1;row.updated_at=now;row.updated_by=actorId;
     changes.push({collection,id:row.id,before:old,after:row});
   }
-  preparation.derived=derivePreparation(sources,now);
-  preparation.derived.deadlines=deadlineProjection(sources);
-  return { sources, changes, ...preparation, issues: [...preparation.derived.issues,...( changes.some(c=>c.collection==='placements')?[{code:'SCHEDULE_NOT_VERIFIED',severity:'info',message:'Предварительное размещение. Проверка слотов и дороги будет доступна на следующих этапах.'}]:[])] };
+  for(const c of commands.filter(c=>c.type==='set_transition_override')){
+    const id=c.expected_version===0?prep.resolved[c.key].link:reference(c.id,prep.resolved,'link'),o=sources.transition_overrides.find(o=>o.id===id);
+    if(o.archived_at!==null)continue;
+    o.context_hash=transitionContext(sources,sources.placements.find(p=>p.id===o.from_placement_id),sources.placements.find(p=>p.id===o.to_placement_id),o.service_id);
+    o.source_service_version=o.service_id?sources.services.find(v=>v.id===o.service_id).version:null;
+  }
+  for(const r of sources.reschedule_requests.filter(r=>r.state==='open'&&scheduleState.requests.has(r.placement_id)))r.sources_json=JSON.stringify(placementConstraints(sources,sources.placements.find(p=>p.id===r.placement_id),now));
+  for(const id of scheduling.approved){const p=sources.placements.find(p=>p.id===id);p.approved_context_json=approvalContext(sources,p,now);}
+  preparation.derived=derivePlanning(sources,now);
+  const outcome=scheduleOutcome(before,sources,scheduleState,now);
+  return {sources,changes,...preparation,...outcome,issues:[...preparation.derived.issues.filter(i=>!i.key),...outcome.issues]};
 }

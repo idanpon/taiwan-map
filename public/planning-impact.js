@@ -3,7 +3,7 @@ export function affectedReferences(before,after,changes){
   const result={items:new Set(),placements:new Set(),needs:new Set(),services:new Set(),bookings:new Set()};
   for(const c of changes){
     if(result[c.collection])result[c.collection].add(c.id);
-    for(const row of [c.before,c.after].filter(Boolean))for(const [field,collection] of Object.entries({item_id:'items',task_id:'items',required_task_id:'items',placement_id:'placements',anchor_placement_id:'placements',need_id:'needs',service_id:'services',booking_id:'bookings'}))if(row[field])result[collection].add(row[field]);
+    for(const row of [c.before,c.after].filter(Boolean))for(const [field,collection] of Object.entries({item_id:'items',task_id:'items',required_task_id:'items',placement_id:'placements',anchor_placement_id:'placements',from_placement_id:'placements',to_placement_id:'placements',need_id:'needs',service_id:'services',booking_id:'bookings'}))if(row[field])result[collection].add(row[field]);
   }
   for(const s of [before,after]){
     // Booking/service changes can affect capacity in every linked need, even if one allocation changed.

@@ -30,7 +30,7 @@ async function fixture(t,{upgrade=true}={}){
   if(upgrade)upgradePlanningModel(db,user,NOW);
   const sources=()=>readSources(db).sources,row=(collection,id)=>sources()[collection].find(x=>x.id===id);
   function preview(commands,now=NOW,actor=user){const draft=createChangeset(db,actor,{version:3,commands},now);return previewChangeset(db,actor,draft.id,{version:draft.version},now);}
-  const apply=(p,now=NOW)=>applyChangeset(db,user,p.id,{version:p.version,fingerprint:p.preview.fingerprint,idempotency_key:'apply-'+p.id},now);
+  const apply=(p,now=NOW)=>applyChangeset(db,user,p.id,{version:p.version,fingerprint:p.preview.fingerprint,idempotency_key:'apply-'+p.id,acknowledgements:p.preview.allowed_acknowledgements},now);
   const write=(commands,now=NOW)=>{const p=preview(commands,now);apply(p,now);return p.preview.resolved_ids;};
   const change=(collection,id,type,extra)=>({key:'change',type,id,expected_version:row(collection,id).version,...extra});
   const model=(now=NOW)=>readModel3(db,user,now);
@@ -304,7 +304,8 @@ test('moving an unbooked item recalculates preparation targets; supplier deadlin
   f.write([f.change('placements',ids.visit.placement,'upsert_placement',{data:{starts_at:'2035-01-07T08:00:00.000Z',ends_at:'2035-01-07T09:00:00.000Z'}})]);
   assert.equal(f.row('deadlines',booked.sales.link).local_date,'2035-01-04');
   f.write([f.change('services',booked.ticket.service,'set_service_state',{state:'confirmed',reason:'Paid'})]);
-  assert.throws(()=>f.preview([f.change('placements',ids.visit.placement,'upsert_placement',{data:{starts_at:'2035-01-08T08:00:00.000Z',ends_at:'2035-01-08T09:00:00.000Z'}})]),code('ADVANCED_CHANGE_REQUIRED'));
+  const blocked=f.preview([f.change('placements',ids.visit.placement,'upsert_placement',{data:{starts_at:'2035-01-08T08:00:00.000Z',ends_at:'2035-01-08T09:00:00.000Z'}})]);
+  assert.equal(blocked.preview.can_apply,false);assert.throws(()=>f.apply(blocked),code('SCHEDULE_BLOCKED'));
 });
 
 test('strict validation rejects unsupported criteria, wrong task links, reused one-shot tickets and cross-trip owners',async t=>{
@@ -329,7 +330,8 @@ test('0015 upgrades a copy of populated stage-1 storage without changing existin
   await applyPlanningChange(original,user,{path:'/api/planning/items',method:'POST',creationId:'legacy-stay',body:{kind:'stay',title:'Booked hotel',note:'Keep original',date_start:'2035-01-04',date_end:'2035-01-07',places:[{place_id:'taipei-101',role:'lodging'}]}});
   upgradePlanningModel(original,user,NOW);
   const tableNames=all(original,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name<>'_app_migrations' ORDER BY name").map(t=>t.name);
-  const snapshot=db=>Object.fromEntries(tableNames.map(name=>[name,all(db,'SELECT * FROM '+name+' ORDER BY rowid')]));
+  const columns=Object.fromEntries(tableNames.map(name=>[name,all(original,'PRAGMA table_info('+name+')').map(c=>c.name)]));
+  const snapshot=db=>Object.fromEntries(tableNames.map(name=>[name,all(db,'SELECT '+columns[name].join(',')+' FROM '+name+' ORDER BY rowid')]));
   const before=snapshot(original),hash=fingerprint(before);
   await backup(original.sqlite,join(directory,'copy.sqlite'));
   const copy=openDatabase(join(directory,'copy.sqlite'));t.after(()=>copy.close());migrate(copy,'drizzle');

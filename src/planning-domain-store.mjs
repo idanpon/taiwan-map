@@ -11,6 +11,7 @@ export const sourceTables = {
   need_tasks: 'planning_need_tasks', need_task_results: 'planning_need_task_results',
   service_tasks: 'planning_service_tasks', task_prerequisites: 'planning_task_prerequisites',
   need_exemptions: 'planning_need_exemptions',
+  time_links: 'planning_time_links', transition_overrides: 'planning_transition_overrides', reschedule_requests: 'planning_reschedule_requests',
 };
 export function problem(status, code, message) {
   const error = new Problem(status, message); error.details = { code }; throw error;

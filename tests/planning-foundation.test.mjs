@@ -154,8 +154,8 @@ test('unordered typed commands create one item/placement; preview is read-only a
   assert.equal(s.sources.items[0].note,'Keep note');
   assert.equal(s.sources.items[0].date_start,'2035-01-04');
   assert.equal(s.sources.placements[0].commitment,'tentative');
-  assert.equal(s.capabilities.approved_slots,false);
-  assert.equal(s.derived.completeness.schedule,'unsupported');
+  assert.equal(s.capabilities.approved_slots,true);
+  assert.equal(s.derived.completeness.schedule,'supported');
   assert.equal(one(f.db,'SELECT count(*) n FROM planning_operations').n,1);
   assert.equal(all(f.db,"SELECT * FROM planning_events WHERE action='model3_apply'").length,1);
   assert.throws(()=>applyChangeset(f.db,f.users.editor,p.id,{version:p.version,fingerprint:'other',idempotency_key:'once'},now),code('IDEMPOTENCY_CONFLICT'));
@@ -245,7 +245,9 @@ test('old HTTP, MCP and CLI writers cannot bypass model3; safe notes use common 
   assert.equal(one(f.db,'SELECT date_start FROM planning_items WHERE id=?','pinned').date_start,'2035-01-04');
   const placement=readSources(f.db).sources.placements[0];
   const draft=createChangeset(f.db,f.users.editor,{version:3,commands:[{key:'move',type:'upsert_placement',id:placement.id,expected_version:placement.version,data:{date_start:'2035-01-05'}}]},now);
-  assert.throws(()=>previewChangeset(f.db,f.users.editor,draft.id,{version:draft.version},now),code('ADVANCED_CHANGE_REQUIRED'));
+  const blocked=previewChangeset(f.db,f.users.editor,draft.id,{version:draft.version},now);
+  assert.equal(blocked.preview.can_apply,false);
+  assert.throws(()=>f.apply(blocked),code('SCHEDULE_BLOCKED'));
 });
 
 test('closed schemas reject unsafe/unsupported commands, prototype keys, invalid time and cross-trip places',async t=>{
