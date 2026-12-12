@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
 import { all, one, run } from './sqlite.mjs';
 import { TRIP, Problem } from './auth.mjs';
+import { sharedAssetMetadata } from './document-assets.mjs';
 
 export const sourceTables = {
+  documents:'documents', booking_documents:'booking_documents',
   items: 'planning_items', scopes: 'planning_scopes', placements: 'planning_placements',
   placement_places: 'planning_placement_places', constraints: 'planning_time_constraints',
   bookings: 'bookings', services: 'booking_services', service_places: 'booking_service_places',
@@ -36,6 +38,7 @@ export const fingerprint = value => createHash('sha256').update(canonical(value)
 export function readSources(db) {
   const sources = Object.fromEntries(Object.entries(sourceTables).filter(([key])=>key!=='options').map(([key, table]) => [key, all(db, 'SELECT * FROM ' + table + ' WHERE trip_id=? ORDER BY id', TRIP)]));
   sources.options = all(db, 'SELECT o.* FROM planning_options o JOIN planning_items i ON i.id=o.item_id WHERE i.trip_id=? ORDER BY o.id', TRIP);
+  sources.document_assets=sharedAssetMetadata(db);
   sources.legacy_places = all(db, 'SELECT p.* FROM planning_item_places p JOIN planning_items i ON i.id=p.item_id WHERE i.trip_id=? ORDER BY p.id', TRIP);
   sources.legacy_dependencies = all(db, 'SELECT d.* FROM planning_dependencies d JOIN planning_items i ON i.id=d.item_id WHERE i.trip_id=? ORDER BY d.item_id,d.depends_on_id', TRIP);
   sources.places = all(db, 'SELECT id,trip_id,name,lat,lon,coordinate_accuracy,coordinate_source_url,catalog_version,hidden,visibility_version FROM places WHERE trip_id=? ORDER BY id', TRIP);

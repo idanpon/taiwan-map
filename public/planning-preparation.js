@@ -213,8 +213,8 @@ export function preparationContext(ctx){
     if(c.mode==='capacity'&&service.capacity_units==null)invalid('INVALID_SPLIT','Для разделения билетов нужно известное количество.');
     if(c.mode==='segments'&&(service.kind!=='transport'||service.validity!=='exact_interval'))invalid('INVALID_SPLIT','Для разделения сегментов нужен известный интервал транспорта.');
     const parts=c.parts.map((data,i)=>{
-      closed(data,[...(c.mode==='nights'?['date_start','date_end']:c.mode==='capacity'?['capacity_units']:['starts_at','ends_at','start_timezone','end_timezone','places']),'allocations']);
-      const {allocations,places,...fields}=data;
+      closed(data,[...(c.mode==='nights'?['date_start','date_end']:c.mode==='capacity'?['capacity_units']:['starts_at','ends_at','start_timezone','end_timezone','places']),'allocations','document_ids']);
+      const {allocations,places,document_ids,...fields}=data;
       if(allocations!==undefined&&(!Array.isArray(allocations)||allocations.length>100))invalid('INVALID_SPLIT_MAPPING','Нужен список распределений для каждой части.');
       if(c.mode==='segments'&&(!Array.isArray(places)||places.length!==2))invalid('INVALID_SPLIT_PLACES','Укажите два конца каждого сегмента.');
       const child={...service,...fields,id:resolved[c.key]['service_'+i],replaces_service_id:service.id,...audit};

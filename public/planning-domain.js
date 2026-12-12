@@ -9,11 +9,12 @@ import { routeFields, validateRouteCommand, routeContext } from './planning-rout
 import { validateRouteGraph } from './planning-route-validation.js';
 import { activePlacement } from './planning-readiness.js';
 import { routeOutcome } from './planning-route-effects.js';
+import { documentFields, validateDocumentCommand, documentContext } from './planning-documents.js';
 export { PlanningDomainError, validId } from './planning-domain-common.js';
 
 export const foundationCapabilities = Object.freeze({
   placements: true, stable_links: true, changesets: true,
-  requirements: true, bookings: true, preparation: true, route_options: true, documents: false,
+  requirements: true, bookings: true, preparation: true, route_options: true, documents: true,
   time_constraints: true, distance_buffer: true, group_shift: true, approved_slots: true,
 });
 const identityFields = ['title', 'description', 'note', 'priority', 'assignee_id'];
@@ -23,7 +24,7 @@ const commandFields = {
   upsert_placement: ['id', 'expected_version', 'data'],
   link_place: ['id', 'placement_id', 'expected_version', 'data'],
   unlink_place: ['id', 'expected_version'],
-  ...preparationFields, ...scheduleFields, ...routeFields,
+  ...preparationFields, ...scheduleFields, ...routeFields, ...documentFields,
 };
 export function normalizeCommands(input) {
   if (!Array.isArray(input) || !input.length || input.length > 100)
@@ -36,6 +37,7 @@ export function normalizeCommands(input) {
     if (typeof command.key !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(command.key) || ['__proto__','constructor','prototype'].includes(command.key) || keys.has(command.key))
       invalid('INVALID_COMMAND_KEY', 'Нужны уникальные ключи команд.', 400);
     keys.add(command.key);
+    if (Object.hasOwn(documentFields,command.type)) { validateDocumentCommand(command); continue; }
     if (Object.hasOwn(routeFields,command.type)) { validateRouteCommand(command); continue; }
     if (Object.hasOwn(scheduleFields,command.type)) { validateScheduleCommand(command); continue; }
     if (Object.hasOwn(preparationFields,command.type)) { validatePreparationCommand(command); continue; }
@@ -91,7 +93,7 @@ function assertEditablePlacement(original, item, sources, now) {
 }
 
 // Pure final-graph evaluation shared by preview and apply. No persistence/clock/AI.
-export function evaluateFoundation(snapshot, input, ids, { actorId, now }) {
+export function evaluateFoundation(snapshot, input, ids, { actorId, now, assets=[] }) {
   const commands = normalizeCommands(input), sources = structuredClone(snapshot.sources);
   const root = sources.scopes.find(s => !s.parent_scope_id && s.archived_at == null);
   if (!root) invalid('ROOT_SCOPE_MISSING', 'Корневая область поездки не найдена.');
@@ -136,7 +138,7 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now }) {
   for(const c of commands.filter(c=>Object.hasOwn(routeFields,c.type)))routes.applyStructural(c);
   routes.finishStructural();
   const scheduling=scheduleContext({sources,before,ids:prep.resolved,root,audit,mark,now,actorId,trip:snapshot.trip,createItem,validatePlacement});
-  for (const c of commands.filter(c => c.type !== 'create_item'&&!Object.hasOwn(preparationFields,c.type)&&!Object.hasOwn(scheduleFields,c.type)&&!Object.hasOwn(routeFields,c.type))) {
+  for (const c of commands.filter(c => c.type !== 'create_item'&&!Object.hasOwn(preparationFields,c.type)&&!Object.hasOwn(scheduleFields,c.type)&&!Object.hasOwn(routeFields,c.type)&&!Object.hasOwn(documentFields,c.type))) {
     if (c.type === 'edit_item') {
       const id=reference(c.id,prep.resolved,'item'), item=sources.items.find(i=>i.id===id);
       checkVersion(before.items.find(i=>i.id===id),c); uniqueTarget('items',id);
@@ -183,6 +185,9 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now }) {
     }
   }
   for(const c of commands.filter(c=>Object.hasOwn(preparationFields,c.type)))prep.apply(c);
+  const documents=documentContext({sources,before,ids:prep.resolved,assets,actorId,trip:snapshot.trip,audit,mark,now});
+  for(const c of commands.filter(c=>Object.hasOwn(documentFields,c.type)))documents.apply(c);
+  documents.finish(commands);
   for(const c of commands.filter(c=>Object.hasOwn(routeFields,c.type)))routes.apply(c);
   for(const c of commands.filter(c=>Object.hasOwn(routeFields,c.type)))prep.resolved[c.key]={...ids[c.key]};
   validateRouteGraph(sources);
