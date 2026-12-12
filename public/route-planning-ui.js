@@ -214,6 +214,8 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  function render(options={}){
   if(!model)return;
   const scroller=canvas.querySelector('[data-planning-scroller]'),preparation=canvas.querySelector('.route-prep-scroll');
+  // On mobile WebKit can scroll back to the focused date during a redraw.
+  const pageTop=scroller&&compact.matches?window.scrollY:undefined;
   const top=scroller?.scrollTop||0,sideTop=preparation?.scrollTop||0,active=document.activeElement;
   const focus=canvas.contains(active)?active.dataset:null;
   const selection=focus?.routeFilter==='search'?[active.selectionStart,active.selectionEnd]:null;
@@ -261,7 +263,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   if(active?.id===heightDivider.id)control=heightDivider;
   control?.focus({preventScroll:true});
   if(control&&selection)control.setSelectionRange(...selection);
-  layout?.refresh();
+  layout?.refresh({pageTop});
   queueVisibleDay();
  }
  function bindCalendar(panel){
