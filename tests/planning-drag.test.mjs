@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {installPlanningDrag} from '../public/planning-drag.js';
 import {planRouteDrop,routeDropClock} from '../public/route-drop-plan.js';
-import {routeDropTimeOffset} from '../public/route-drop-target.js';
 import {moveRouteCommands} from '../public/route-choice-actions.js';
 import {routeFixture,ref} from './route-ui-fixture.mjs';
 
@@ -124,16 +123,6 @@ function movedFixture(){
  return {day,model,placement,add,addChoice};
 }
 const card=id=>({dataset:{placement:id}}),decisionCard=id=>({dataset:{decisionId:id}});
-test('the whole drop time moves clear of the drag copy',()=>{
- const box=(left,top,width,height)=>({left,top,width,height,right:left+width,bottom:top+height});
- const slot=box(40,200,100,28),copy=box(100,200,160,38);
- const wide={left:16,right:394},narrow={left:16,right:300},viewport={top:100,bottom:650};
- assert.deepEqual(routeDropTimeOffset(slot,box(160,200,160,38),wide,viewport),{dx:0,dy:0});
- assert.deepEqual(routeDropTimeOffset(slot,copy,wide,viewport),{dx:228,dy:0});
- assert.deepEqual(routeDropTimeOffset(box(280,200,100,28),box(184,192,160,38),wide,viewport),{dx:-204,dy:0});
- assert.deepEqual(routeDropTimeOffset(slot,copy,narrow,viewport),{dx:0,dy:-36});
- assert.deepEqual(routeDropTimeOffset(slot,copy,narrow,{...viewport,top:180}),{dx:0,dy:46});
-});
 test('housing leaves the clock free and timed transport is a drop boundary',()=>{
  const {model,day,placement,add}=movedFixture();
  const source=placement('Lunch','13:00','14:00',{date:'2035-01-04'});

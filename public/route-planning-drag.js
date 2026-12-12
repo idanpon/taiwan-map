@@ -1,7 +1,6 @@
 import {installPlanningDrag} from './planning-drag.js';
-import {planningScrollArea,planningScrollBounds} from './planning-scroll.js';
 import {byId} from './route-planning-model.js';
-import {routeDropGhost,routeDropMarker,routeDropTimeOffset} from './route-drop-target.js';
+import {routeDropGhost,routeDropMarker} from './route-drop-target.js';
 import {planRouteDrop,routeDropClock} from './route-drop-plan.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {itemAppearance,routeIcon as icon} from './route-ui.js';
@@ -56,8 +55,6 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
    layout:empty?'day':'line',title:selectedName(),status:fit.status,
    label:fit.status==='blocked'?fit.reason:'',value:fit.status==='blocked'?'Перенос недоступен':fit.status==='short'?'Доступно '+fit.available+' мин':routeDropClock(fit.preview)
   });
-  record.timeSlot=marker.querySelector('.route-drop-time-slot');
-  record.scrollArea=planningScrollArea(node,window);
  }
  function runSource(id){
   source=byId(sources(),'placements',id);
@@ -165,7 +162,7 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
    clear();released=null;runSource(id);register();
    return element(routeDropGhost({title:selectedName(),appearance:appearance()}));
   },
-  onTarget(day,ghost,{hit,x,y}){
+  onTarget(_day,_preview,{hit,x,y}){
    if(!source)return;
    const button=hit?.closest('.route-month [data-route-action]');
    if(button&&canvas.contains(button)){
@@ -201,13 +198,6 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
     }else if(record&&!record.fit.noChange){active=record;paint(record,true);}
    }
    released=active;
-   const slot=active?.timeSlot;
-   if(!slot)return;
-   const lane=active.empty?slot.parentElement:active.node;
-   const {dx,dy}=routeDropTimeOffset(slot.getBoundingClientRect(),ghost.getBoundingClientRect(),
-    lane.getBoundingClientRect(),planningScrollBounds(active.scrollArea,window));
-   const time=slot.firstElementChild,translate=dx||dy?`${dx}px ${dy}px`:'';
-   if(time.style.translate!==translate)time.style.translate=translate;
   },
   onDragEnd(){if(released)released={...released,placement:source};clear();},
   onDrop(){

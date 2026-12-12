@@ -47,22 +47,8 @@ const day6='2035-01-06';
 const calendarHoldMs=450;
 const calendarRepeatMs=650;
 const overlaps = (a,b) => a.start<b.end&&b.start<a.end;
-const intersect = (a,b) => a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom;
 const labelDay = new Intl.DateTimeFormat('ru',{day:'numeric',month:'short',timeZone:'UTC'});
 const dateText = day=>labelDay.format(new Date(day+'T12:00:00Z'));
-
-function keepTimeVisible(ghost,time){
-  const preview=ghost.getBoundingClientRect();
-  const label=time?.getBoundingClientRect();
-  const covered=Boolean(label&&intersect(label,preview));
-  ghost.classList.toggle('over-insertion-time',covered);
-  if(!covered)return;
-  const x=ghost.offsetWidth/preview.width,y=ghost.offsetHeight/preview.height;
-  const left=Math.max(0,label.left-preview.left-2),top=Math.max(0,label.top-preview.top-2);
-  const right=Math.min(preview.width,label.right-preview.left+2),bottom=Math.min(preview.height,label.bottom-preview.top+2);
-  ghost.style.setProperty('--drop-cutout-position',`${left*x}px ${top*y}px`);
-  ghost.style.setProperty('--drop-cutout-size',`${(right-left)*x}px ${(bottom-top)*y}px`);
-}
 
 installDatePicker(document,{today:()=>day5});
 for(const id of ['route-choice-drag-calendar','route-choice-drag-target','route-choice-short-slot','route-choice-calendar-repeat',
@@ -151,10 +137,7 @@ function mountDrag(host){
       template.innerHTML=routeDropGhost({title:sourceTitle(),appearance:sourceAppearance()});
       return template.content.firstElementChild;
     },
-    onTarget:(id,ghost)=>{
-      track(id);
-      keepTimeVisible(ghost,targets.get(id)?.button?.querySelector('.route-drop-time'));
-    },
+    onTarget:track,
     onDragEnd:()=>{
       lastReady=armed;
       setActive('');
