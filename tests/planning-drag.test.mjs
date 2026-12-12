@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {installPlanningDrag} from '../public/planning-drag.js';
+import {createRoutePlanningDrag} from '../public/route-planning-drag.js';
 import {planRouteDrop,routeDropClock} from '../public/route-drop-plan.js';
 import {moveRouteCommands} from '../public/route-choice-actions.js';
 import {routeFixture,ref} from './route-ui-fixture.mjs';
@@ -123,6 +124,75 @@ function movedFixture(){
  return {day,model,placement,add,addChoice};
 }
 const card=id=>({dataset:{placement:id}}),decisionCard=id=>({dataset:{decisionId:id}});
+
+function mobileCalendarFixture(t){
+ const fixture=movedFixture(),zone='Asia/Taipei';
+ const source=fixture.placement('Lunch','13:00','14:00',{date:'2035-01-04'});
+ fixture.add(source,fixture.placement('Museum','10:00','11:00'));
+ const canvas=events(),document=events(),window=events(),navigation=[],drops=[];
+ let calendarOpen=false,hit,frame;
+ const box=(top,bottom)=>({left:0,right:402,top,bottom,width:402,height:bottom-top});
+ const origin={
+  dataset:{dragItem:source.id},classList:classes(),isConnected:true,
+  getBoundingClientRect:()=>box(250-window.scrollY,310-window.scrollY),
+  closest:selector=>selector==='[data-drag-item]'?origin:null
+ };
+ const preview={classList:classes(),style:{},removeAttribute(){},setAttribute(){},remove(){},getBoundingClientRect:()=>box(0,40)};
+ const sidebar={getBoundingClientRect:()=>box(56,116),hasAttribute:()=>calendarOpen};
+ const opener={getAttribute:()=>String(calendarOpen)};
+ const target=(selector,node)=>({closest:value=>value===selector?node:null});
+ Object.assign(canvas,{contains:()=>true,querySelectorAll:()=>[],getBoundingClientRect:()=>box(0,2000),
+  querySelector:selector=>selector==='.route-sidebar'?sidebar:selector==='.route-agenda-controls'?{getBoundingClientRect:()=>box(0,100)}:null});
+ Object.assign(document,{body:{classList:classes(),append(){}},elementFromPoint:()=>hit,createElement:()=>({content:{firstElementChild:preview}})});
+ Object.assign(window,{innerHeight:700,scrollY:0,scrollBy(_,delta){this.scrollY+=delta;},setTimeout,clearTimeout,
+  requestAnimationFrame:fn=>(frame=fn,1),cancelAnimationFrame(){}});
+ Object.assign(globalThis,{document,window,CSS:{escape:String}});
+ t.after(()=>{delete globalThis.document;delete globalThis.window;delete globalThis.CSS;});
+ const drag=createRoutePlanningDrag({canvas,getModel:()=>fixture.model,getDay:()=>fixture.day,getZone:()=>zone,editable:()=>true,enabled:()=>true,mobile:()=>true,
+  openCalendar(){calendarOpen=true;navigation.push('open');},closeCalendar(){calendarOpen=false;},
+  moveMonth:direction=>navigation.push(direction),pickDay:day=>{navigation.push(day);calendarOpen=false;hit=null;},
+  commit:(placement,fit)=>drops.push({id:placement.id,day:fit.preview.date_start,time:routeDropClock(fit.preview)}),
+  toast:message=>assert.fail(message)});
+ const touch=(name,y)=>{
+  const point={identifier:1,clientX:180,clientY:y};
+  const event={target:origin,touches:name==='touchend'?[]:[point],changedTouches:[point],cancelable:true,preventDefault(){}};
+  canvas.handlers[name](event);
+ };
+ return {drag,navigation,drops,window,touch,tickFrame:()=>frame(),
+  onButton(){hit=target('.route-mobile-tools [data-route-action=calendar]',opener);touch('touchmove',86);},
+  onDate(day,y){hit=target('.route-month [data-route-action]',{dataset:{id:day,routeAction:'day'}});touch('touchmove',y);},
+  onNext(){hit=target('.route-month [data-route-action]',{dataset:{id:'1',routeAction:'month'}});touch('touchmove',150);}
+ };
+}
+
+test('touch drag opens the calendar on dwell, repeats month paging and waits for finger movement after a busy date',t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const f=mobileCalendarFixture(t);
+ f.touch('touchstart',272);t.mock.timers.tick(400);
+ f.touch('touchmove',350);f.tickFrame();assert.equal(f.window.scrollY,0);
+ f.touch('touchmove',675);f.tickFrame();assert.equal(f.window.scrollY,10);
+ f.onButton();t.mock.timers.tick(449);assert.deepEqual(f.navigation,[]);
+ t.mock.timers.tick(1);assert.deepEqual(f.navigation,['open']);
+ f.onNext();t.mock.timers.tick(450);t.mock.timers.tick(650);
+ assert.deepEqual(f.navigation,['open',1,1]);
+ f.onDate('2035-01-05',680);t.mock.timers.tick(450);
+ f.tickFrame();assert.equal(f.window.scrollY,10);
+ f.touch('touchend',680);t.mock.timers.tick(1200);
+ assert.deepEqual(f.navigation,['open',1,1,'2035-01-05']);assert.deepEqual(f.drops,[]);
+ assert.equal(f.drag.moving,false);
+});
+
+test('lifting over an empty date after dwell saves the original hours',t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const f=mobileCalendarFixture(t);
+ f.touch('touchstart',272);t.mock.timers.tick(400);
+ f.onButton();t.mock.timers.tick(450);
+ f.onDate('2035-01-12',240);t.mock.timers.tick(450);
+ assert.deepEqual(f.drops,[]);
+ f.touch('touchend',240);
+ assert.deepEqual(f.drops,[{id:'Lunch',day:'2035-01-12',time:'13:00–14:00'}]);
+});
+
 test('housing leaves the clock free and timed transport is a drop boundary',()=>{
  const {model,day,placement,add}=movedFixture();
  const source=placement('Lunch','13:00','14:00',{date:'2035-01-04'});

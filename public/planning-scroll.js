@@ -4,6 +4,7 @@ export function planningScrollArea(element,window){
  return area&&/auto|scroll/.test(window.getComputedStyle(area).overflowY)?area:null;
 }
 export function scrollPlanningBy(area,delta,window){
+ if(!delta)return;
  if(area)area.scrollTop+=delta;else window.scrollBy(0,delta);
 }
 export function planningScrollBounds(area,window){

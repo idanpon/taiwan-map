@@ -11,7 +11,7 @@ import {installRouteCalendarNavigation,installRouteOptionNavigation} from './pla
 import {installSheetSwipe} from './sheet-swipe.js';
 import {installSidebarWidthResize} from './sidebar-resize.js';
 import {installRouteCalendarResize,installRouteCalendarTooltip} from './route-planning-calendar.js';
-import {calendar as routeCalendar,routeDayLabel,routeHtml,preparationHtml,btn,link,section,issuesHtml} from './route-planning-view.js';
+import {calendar as routeCalendar,routeDayLabel,routeHtml,preparationCount,preparationHtml,btn,link,section,issuesHtml} from './route-planning-view.js';
 import {byId,activeRows,viewedModel,commandVersionTarget,excludedRoutePlacements} from './route-planning-model.js';
 import {detail,registry} from './route-planning-details.js';
 import {createRouteChoiceEditor} from './route-choice-editor.js';
@@ -167,12 +167,21 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
   strip.toggleAttribute('data-scroll-before',strip.scrollLeft>1);
   strip.toggleAttribute('data-scroll-after',strip.scrollLeft+strip.clientWidth<strip.scrollWidth-1);
  }
- function syncVisibleDay(){
-  visibleDayFrame=0;
-  if(!model||!compact.matches||display.calendarOpen)return;
-  const sidebar=canvas.querySelector('.route-sidebar'),button=sidebar?.querySelector('[data-route-action=calendar]');
+ function setVisibleDay(day){
+  display.visibleDay=day;
+  const button=canvas.querySelector('[data-route-action=calendar]');
   if(!button)return;
-  const cutoff=sidebar.getBoundingClientRect().bottom+16;
+  const label=routeDayLabel(day);
+  button.querySelector('span').textContent=label;
+  button.setAttribute('aria-label','Календарь, день в ленте '+label);
+ }
+ function syncMobileTools(){
+  if(!model||!compact.matches||display.calendarOpen)return;
+  const sidebar=canvas.querySelector('.route-sidebar'),controls=canvas.querySelector('.route-agenda-controls');
+  if(!sidebar||!controls)return;
+  const sidebarBottom=sidebar.getBoundingClientRect().bottom;
+  sidebar.toggleAttribute('data-search-scrolled',controls.getBoundingClientRect().bottom<=sidebarBottom+1);
+  const cutoff=sidebarBottom+16;
   let day;
   for(const heading of canvas.querySelectorAll('.route-agenda .route-date')){
    const date=heading.parentElement.dataset.routeBranchDate||heading.parentElement.dataset.routeDate;
@@ -181,14 +190,11 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
    if(heading.getBoundingClientRect().top>cutoff)break;
    day=date;
   }
-  if(!day||display.visibleDay===day)return;
-  display.visibleDay=day;
-  const label=routeDayLabel(day);
-  button.querySelector('span').textContent=label;
-  button.setAttribute('aria-label','Календарь, день в ленте '+label);
+  if(day&&display.visibleDay!==day)setVisibleDay(day);
  }
  function queueVisibleDay(){
-  if(!visibleDayFrame&&model&&compact.matches&&!display.calendarOpen)visibleDayFrame=window.requestAnimationFrame(syncVisibleDay);
+  if(visibleDayFrame||!model||!compact.matches||display.calendarOpen)return;
+  visibleDayFrame=window.requestAnimationFrame(()=>{visibleDayFrame=0;syncMobileTools();});
  }
  window.addEventListener('scroll',queueVisibleDay,{passive:true});
  window.addEventListener('resize',queueVisibleDay);
@@ -243,22 +249,59 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
  function bindCalendar(panel){
   const calendar=panel.querySelector('#route-calendar'),divider=panel.querySelector('#route-calendar-divider');
   const stopResize=installRouteCalendarResize({panel,calendar,divider,compact,rowAdjustment:calendarRowAdjustment,
-   onResize:value=>{calendarRowAdjustment=value;},onClose:()=>render({calendarOpen:false})});
+   onResize:value=>{calendarRowAdjustment=value;},onClose:()=>setMobileCalendar(false)});
   const stopTooltip=installRouteCalendarTooltip(calendar);
   stopCalendar=()=>{stopResize();stopTooltip();};
  }
  function redrawMoveCalendar(){
   const node=canvas.querySelector('#route-calendar');
   if(!node)return;
-  const panel=node.parentElement;
+  const panel=node.closest('.route-sidebar');
   stopCalendar?.();
   node.outerHTML=routeCalendar(model,display);
   bindCalendar(panel);
-  manualMove.sync();
+ }
+ function highlightDay(day){
+  for(const section of canvas.querySelectorAll('.route-agenda :is([data-route-date],[data-route-branch-date])')){
+   if((section.dataset.routeDate||section.dataset.routeBranchDate)===day)section.dataset.selected='true';
+   else section.removeAttribute('data-selected');
+  }
+ }
+ function selectDay(day){
+  display.focusDay=day;
+  display.calendarMonth=day.slice(0,7);
+  setVisibleDay(day);
+  const caption=canvas.querySelector('.route-mobile-tools [data-route-action=preparation]>span');
+  if(caption&&compact.matches){
+   const count=preparationCount(model,{mode:prepMode,day,search:display.search,state:display.state});
+   caption.textContent='Подготовка · '+count;
+  }
+ }
+ function setMobileCalendar(open,{drag=false}={}){
+  if(display.calendarOpen===open)return;
+  const panel=canvas.querySelector('.route-sidebar');
+  if(!panel)return;
+  if(open){
+   syncMobileTools();
+   selectDay(display.visibleDay);
+   highlightDay(display.focusDay);
+  }
+  display.calendarOpen=open;
+  panel.dataset.calendarOpen=String(open);
+  panel.toggleAttribute('data-drag-calendar',open&&drag);
+  const trigger=panel.querySelector('[data-route-action=calendar]');
+  trigger.setAttribute('aria-expanded',String(open));
+  if(open)redrawMoveCalendar();
+  else{
+   stopCalendar?.();
+   stopCalendar=undefined;
+   if(panel.querySelector('.route-calendar-frame').contains(document.activeElement))trigger.focus({preventScroll:true});
+   queueVisibleDay();
+  }
  }
  function moveCalendarDay(day){
-  if(display.focusDay===day)return;
-  display={...display,focusDay:day,calendarMonth:day.slice(0,7)};
+  if(display.focusDay===day&&!compact.matches)return;
+  selectDay(day);
   const date=CSS.escape(day),agenda=canvas.querySelector('.route-agenda');
   if(!agenda.querySelector(`[data-route-date="${date}"],[data-route-branch-date="${date}"]`)){
    const template=document.createElement('template');
@@ -266,11 +309,10 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
    const entry=template.content.querySelector(`[data-route-date="${date}"]`);
    if(entry)agenda.insertBefore(entry,[...agenda.children].find(s=>s.dataset.routeDate>day)||null);
   }
-  for(const section of agenda.querySelectorAll('[data-route-date],[data-route-branch-date]')){
-   if((section.dataset.routeDate||section.dataset.routeBranchDate)===day)section.dataset.selected='true';
-   else section.removeAttribute('data-selected');
-  }
-  redrawMoveCalendar();
+  highlightDay(day);
+  if(compact.matches)setMobileCalendar(false);
+  else redrawMoveCalendar();
+  manualMove.sync();
   scrollToDay();
  }
  function scrollToAgenda(target){
@@ -482,6 +524,7 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
  }
  const manualMove=createRoutePlanningDrag({canvas,getModel:()=>model,getDay:()=>display.focusDay,getZone,editable:()=>allowed,
   enabled:()=>Boolean(model)&&allowed&&!busy&&!document.querySelector('dialog[open]'),
+  mobile:()=>compact.matches,openCalendar:()=>setMobileCalendar(true,{drag:true}),closeCalendar:()=>setMobileCalendar(false),
   pickDay,moveMonth,commit:commitManualMove,toast,editStay:(id,day)=>{selectedStayDay=day;return action('edit-slot',id);}});
  async function action(name,id,trigger){
   if(busy||!model)return;
@@ -489,10 +532,7 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
   if(name==='back')return back();
   if(name==='day')return pickDay(id);
   if(name==='month')return moveMonth(Number(id));
-  if(name==='calendar'){
-   if(display.calendarOpen)return render({calendarOpen:false});
-   return render({calendarOpen:true,calendarMonth:display.visibleDay.slice(0,7)});
-  }
+  if(name==='calendar')return setMobileCalendar(!display.calendarOpen);
   if(name==='filters')return render({filtersOpen:!display.filtersOpen});
   if(name==='clear-kind')return render({kind:''});
   if(name==='clear-state')return render({state:'active'});

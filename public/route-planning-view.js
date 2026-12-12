@@ -79,9 +79,14 @@ export function ticketRequirementRow(requirement){
  return softRow({title:purchaseTitle(need)+' · '+context,metaHtml:pill(state,status==='satisfied'?'success':'warning'),icon:icon('ticket'),iconTone:status==='satisfied'?'success':'warning',
   attributes:`data-route-action="open" data-id="purchase:${esc(need.id)}"`});
 }
-export function preparationHtml(model,filters){
+function preparationEntries(model,filters){
  const tasks=preparationRows(model,filters),active=tasks.filter(t=>t.derived.applicable),inactive=tasks.filter(t=>!t.derived.applicable);
- const requirements=ticketRequirements(model,filters).filter(r=>!purchaseTask(model.sources,r.need)),count=active.length+requirements.length;
+ const requirements=ticketRequirements(model,filters).filter(r=>!purchaseTask(model.sources,r.need));
+ return {active,inactive,requirements,count:active.length+requirements.length};
+}
+export const preparationCount=(model,filters)=>preparationEntries(model,filters).count;
+export function preparationHtml(model,filters){
+ const {active,inactive,requirements,count}=preparationEntries(model,filters);
  const rows=requirements.map(r=>ticketRequirementRow(r)).join('')+active.map(t=>taskCard(t,model)).join('');
  const scope=`<select class="ui-field" data-route-prep-filter aria-label="Область подготовки"><option value="trip" ${filters.mode==='trip'?'selected':''}>Вся поездка</option><option value="linked_day" ${filters.mode==='linked_day'?'selected':''}>Для выбранного дня</option><option value="scheduled_day" ${filters.mode==='scheduled_day'?'selected':''}>Со сроком в этот день</option></select>`;
  const list=`<div class="ui-list ui-soft-list route-task-list">${rows||'<p class="muted">Нет записей с выбранными условиями.</p>'}</div>${inactive.length?`<details class="preparation-section preparation-next"><summary>Вне рабочего маршрута · ${inactive.length}</summary><div class="ui-list ui-soft-list">${inactive.map(t=>taskCard(t,model)).join('')}</div></details>`:''}`;
@@ -105,7 +110,7 @@ export function calendar(model,{focusDay,today,calendarMonth,kind,state,search})
  const days=grid.slice(0,weeks*7).map(day=>{
   const {count,housing}=calendarFacts(model,day,{kind,state,search});
   const inTrip=start_date&&end_date&&day>=start_date&&day<=end_date;
-  return `<button type="button" class="route-month-day ui-button-feedback" data-route-action="day" data-id="${day}" ${count?`data-route-day-count="${count}"`:''} ${housing?'data-night':''} aria-pressed="${day===focusDay}" ${day===today?'aria-current="date"':''} aria-label="${esc(dateLabel(day))}${count?', пунктов: '+count:''}${day===today?', сегодня':''}${housing?', подтверждённое проживание':''}" ${day.slice(0,7)!==calendarMonth?'data-outside="true"':''} ${inTrip?'data-trip="true"':''}><span class="planning-day-number">${Number(day.slice(-2))}</span>${calendarDots(count)}</button>`;
+  return `<button type="button" class="route-month-day ui-button-feedback" data-route-action="day" data-id="${day}" data-drop-day="${day}" ${count?`data-route-day-count="${count}"`:''} ${housing?'data-night':''} aria-pressed="${day===focusDay}" ${day===today?'aria-current="date"':''} aria-label="${esc(dateLabel(day))}${count?', пунктов: '+count:''}${day===today?', сегодня':''}${housing?', подтверждённое проживание':''}" ${day.slice(0,7)!==calendarMonth?'data-outside="true"':''} ${inTrip?'data-trip="true"':''}><span class="planning-day-number">${Number(day.slice(-2))}</span>${calendarDots(count)}</button>`;
  }).join('');
  return `<section id="route-calendar" class="route-month ui-panel" aria-label="Календарь поездки" data-weeks="${weeks}">${header}<div class="route-month-grid">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d=>`<span class="route-caption">${d}</span>`).join('')}${days}</div><div class="route-month-actions">${btn('day',today,'Сегодня','quiet')}${model.trip.start_date&&model.trip.start_date!==today?btn('day',model.trip.start_date,'К началу поездки','quiet'):''}</div></section>`;
 }
@@ -163,7 +168,7 @@ export function routeHtml(model,{focusDay,visibleDay=focusDay,today,calendarMont
  const card=(entry,compact=false)=>entry.type==='placement'?placementCard(viewed,entry.row,{compact,shared:entry.shared,stayPhase:entry.stayPhase,day:entry.date,allowed}):
   routeDecisionCard(model.sources,entry,{focusDay,filtered:hasFilters,allowed,renderCard:card});
  const prep={mode:prepMode,day:focusDay,search,state,allowed};
- const taskCount=preparationRows(model,prep).filter(t=>t.derived.applicable).length+ticketRequirements(model,prep).filter(r=>!purchaseTask(model.sources,r.need)).length;
+ const taskCount=preparationCount(model,prep);
  const groups=root?routeDayGroups(viewed,root.id,{focusDay,...filters}):[];
  const days=groups.map(([date,entries])=>{
   const filtered=!entries.length&&hasFilters;
@@ -174,8 +179,8 @@ export function routeHtml(model,{focusDay,visibleDay=focusDay,today,calendarMont
  const toolbar=`<div class="route-agenda-controls">${filtersHtml({kind,state,search,filtersOpen,comparing:Object.keys(choices).length>0})}</div>`;
  const visibleLabel=esc(routeDayLabel(visibleDay));
  return `<div class="route-workspace workspace"><aside id="route-sidebar" class="sidebar route-sidebar" aria-label="Календарь и подготовка" data-calendar-open="${calendarOpen}"><div class="route-mobile-tools"><button type="button" class="ui-button ui-button--soft route-button" data-route-action="calendar" aria-label="Календарь, день в ленте ${visibleLabel}" aria-expanded="${calendarOpen}" aria-controls="route-calendar">${icon('calendar')}<span>${visibleLabel}</span>${icon('chevron')}</button>
- ${btn('preparation','','Подготовка · '+taskCount,'soft')}</div>${calendar(model,{focusDay,today,calendarMonth,...filters})}
- <div class="route-calendar-boundary">${sidebarHeightDivider({id:'route-calendar-divider',panelId:'route-calendar',label:'Высота календаря'})}</div>${preparationHtml(model,prep)}
+ ${btn('preparation','','Подготовка · '+taskCount,'soft')}</div><div class="route-calendar-frame">${calendar(model,{focusDay,today,calendarMonth,...filters})}
+ <div class="route-calendar-boundary">${sidebarHeightDivider({id:'route-calendar-divider',panelId:'route-calendar',label:'Высота календаря'})}</div></div>${preparationHtml(model,prep)}
  ${sidebarWidthDivider({id:'route-sidebar-divider',panelId:'route-sidebar',label:'Ширина панели календаря и подготовки'})}</aside>
  <section class="route-main-scroll" tabindex="0" aria-label="Лента маршрута" data-planning-scroller="unified"><div class="route-main">${toolbar}
  <div class="route-agenda">${days}</div>${allowed?btn('new','','＋ Добавить пункт или задачу','soft'):''}</div></section></div>`;

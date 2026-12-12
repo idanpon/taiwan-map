@@ -7,6 +7,8 @@ export function installRouteCalendarResize({panel,calendar,divider,compact,rowAd
  const heading=panel.querySelector('.route-prep-heading');
  const weeks=Number(calendar.dataset.weeks);
  const boundary=divider.parentElement;
+ const closeDistance=48,elasticLimit=32;
+ let pullFrame=0,pull=0;
  const height=(element)=>element.getBoundingClientRect().height;
  const pixels=(value)=>Number.parseFloat(value)||0;
  const measure=()=>{
@@ -23,33 +25,49 @@ export function installRouteCalendarResize({panel,calendar,divider,compact,rowAd
   const preparationLimit=panel.clientHeight-heading.offsetHeight-boundary.offsetHeight-pixels(getComputedStyle(list).minHeight)-margin;
   const limit=compact.matches?Math.min(pixels(style.maxHeight),Math.round(defaultHeight*1.3)):
    Math.max(0,Math.floor(Math.min(midpointLimit,preparationLimit)));
-  return {size:calendar.offsetHeight,unit:1,min,limit,rowMin,dotsMin,defaultHeight};
+  const size=calendar.offsetHeight;
+  return {size:Math.max(size,Math.min(min,limit)),unit:1,min,limit,naturalMin:min,rowMin,dotsMin,defaultHeight};
  };
  const setHeight=(adjustment,bounds,persist)=>{
-  if(!calendar.offsetWidth)return;
-  const {min,limit,rowMin,dotsMin,defaultHeight}=bounds;
+  const {naturalMin:min,limit,rowMin,dotsMin,defaultHeight}=bounds;
   rowAdjustment=adjustment;
   const fittedHeight=Math.max(min,Math.min(defaultHeight+adjustment*weeks,limit));
   const rowSize=rowMin+(fittedHeight-min)/weeks;
   calendar.style.setProperty('--route-calendar-height-limit',limit+'px');
+  if(compact.matches)calendar.style.setProperty('--route-calendar-fitted-height',Math.min(fittedHeight,limit)+'px');
   calendar.style.setProperty('--route-calendar-row-size',rowSize+'px');
   calendar.toggleAttribute('data-hide-dots',rowSize<dotsMin);
   if(persist)onResize(adjustment);
  };
- const fit=()=>setHeight(rowAdjustment,measure(),false);
+ const fit=()=>{if(calendar.offsetWidth)setHeight(rowAdjustment,measure(),false);};
+ const paintPull=distance=>{
+  const offset=elasticLimit*distance/(elasticLimit+distance);
+  calendar.style.setProperty('--route-calendar-pull',offset+'px');
+ };
  const stop=installSidebarHeightResize({
   divider,measure,
-  apply:size=>{
-   const bounds=measure();
-   setHeight((size-bounds.defaultHeight)/weeks,bounds,true);
-  },
+  apply:(size,bounds)=>setHeight((size-bounds.defaultHeight)/weeks,bounds,true),
   reset:()=>setHeight(0,measure(),true),
-  onBelowMinimum:distance=>{if(compact.matches&&distance>=24)onClose();},
+  onPull:distance=>{
+   if(!compact.matches)return;
+   pull=distance;
+   calendar.removeAttribute('data-rebounding');
+   if(!pullFrame)pullFrame=window.requestAnimationFrame(()=>{pullFrame=0;paintPull(pull);});
+  },
+  onRelease:distance=>{
+   if(!compact.matches)return;
+   window.cancelAnimationFrame(pullFrame);
+   pullFrame=0;
+   if(distance>=closeDistance){onClose();return;}
+   calendar.toggleAttribute('data-rebounding',pull>0);
+   pull=0;
+   paintPull(0);
+  },
   observe:[calendar,heading,list,boundary],
  });
  fit();
  window.addEventListener('resize',fit);
- return ()=>{stop();window.removeEventListener('resize',fit);};
+ return ()=>{stop();window.cancelAnimationFrame(pullFrame);window.removeEventListener('resize',fit);};
 }
 
 const tooltipDay='.route-month-day:is([data-route-day-count],[data-night])';

@@ -6,51 +6,76 @@ export function sidebarHeightDivider({ id, panelId, label, min = 0, max = 100, v
   return `<div id="${id}" class="sidebar-divider sidebar-divider--height" role="separator" tabindex="0" aria-label="${label}" aria-orientation="horizontal" aria-controls="${panelId}" aria-valuemin="${min}" aria-valuemax="${max}" aria-valuenow="${value}"></div>`;
 }
 
-function bindDivider(divider, { measure, apply, reset, coordinate, decrease, increase, onBelowMinimum }) {
+function bindDivider(divider, { measure, apply, reset, coordinate, decrease, increase, onPull, onRelease }) {
   const minimum = Number(divider.getAttribute('aria-valuemin'));
   const maximum = Number(divider.getAttribute('aria-valuemax'));
+  const controller = new AbortController();
+  const listen = (type, handler) => divider.addEventListener(type, handler, { signal: controller.signal });
   let drag;
 
   function layout() {
-    const { size, unit, min = minimum, limit = maximum } = measure(maximum);
+    const measured = measure(maximum);
+    const { size, unit, min = minimum, limit = maximum } = measured;
     const max = Math.max(0, limit);
-    return { unit, value: size / unit, min: Math.min(min, max), max };
+    return { ...measured, unit, value: size / unit, min: Math.min(min, max), max };
   }
 
   function clamp(value, { min, max }) {
     return Math.max(min, Math.min(max, value));
   }
 
-  divider.addEventListener('pointerdown', event => {
+  listen('pointerdown', event => {
     if (!event.isPrimary || event.button !== 0 || drag) return;
     // Let native pointer focus replace an existing keyboard focus ring.
     if (divider.matches(':focus-visible')) divider.blur();
     divider.setPointerCapture(event.pointerId);
-    drag = { id: event.pointerId, start: event[coordinate], ...layout() };
+    const bounds = layout();
+    const initial = clamp(bounds.value, bounds);
+    drag = { id: event.pointerId, start: event[coordinate], initial, applied: initial, bounds };
     divider.dataset.dragging = '';
+    onPull?.(0);
   });
 
-  divider.addEventListener('pointermove', event => {
+  function applyPosition(position) {
+    const { start, initial, bounds } = drag;
+    const value = initial + (position - start) / bounds.unit;
+    const next = clamp(value, bounds);
+    if (next !== drag.applied) {
+      apply(next, bounds);
+      drag.applied = next;
+    }
+    return Math.max(0, (bounds.min - value) * bounds.unit);
+  }
+
+  listen('pointermove', event => {
     if (drag?.id !== event.pointerId) return;
-    const value = drag.value + (event[coordinate] - drag.start) / drag.unit;
-    apply(clamp(value, drag));
+    const distance = applyPosition(event[coordinate]);
+    onPull?.(distance);
   });
 
-  if (onBelowMinimum) divider.addEventListener('pointerup', event => {
-    if (drag?.id !== event.pointerId) return;
-    const distance = (drag.min - drag.value) * drag.unit - (event[coordinate] - drag.start);
-    if (distance > 0) onBelowMinimum(distance);
-  });
-
-  divider.addEventListener('lostpointercapture', event => {
-    if (drag?.id !== event.pointerId) return;
+  function endDrag() {
     drag = undefined;
     delete divider.dataset.dragging;
+  }
+
+  listen('pointerup', event => {
+    if (drag?.id !== event.pointerId) return;
+    const distance = applyPosition(event[coordinate]);
+    endDrag();
+    onRelease?.(distance);
   });
 
-  divider.addEventListener('dblclick', reset);
+  const cancel = event => {
+    if (drag?.id !== event.pointerId) return;
+    endDrag();
+    onRelease?.(0);
+  };
+  listen('pointercancel', cancel);
+  listen('lostpointercapture', cancel);
 
-  divider.addEventListener('keydown', event => {
+  listen('dblclick', reset);
+
+  listen('keydown', event => {
     if (event.key === 'Enter') {
       event.preventDefault();
       reset();
@@ -62,21 +87,29 @@ function bindDivider(divider, { measure, apply, reset, coordinate, decrease, inc
     const targets = { [decrease]: value - step, [increase]: value + step, Home: min, End: max };
     if (!Object.hasOwn(targets, event.key)) return;
     event.preventDefault();
-    apply(clamp(targets[event.key], bounds));
+    apply(clamp(targets[event.key], bounds), bounds);
   });
 
-  return () => {
+  const update = () => {
     if (!divider.offsetWidth) return;
     const bounds = layout();
     divider.setAttribute('aria-valuemin', bounds.min);
     divider.setAttribute('aria-valuemax', Math.round(bounds.max));
     divider.setAttribute('aria-valuenow', Math.round(clamp(bounds.value, bounds)));
   };
+  function dispose() {
+    controller.abort();
+    if (!drag) return;
+    if (divider.hasPointerCapture(drag.id)) divider.releasePointerCapture(drag.id);
+    endDrag();
+  }
+
+  return { update, dispose };
 }
 
 export function installSidebarWidthResize({ panel, divider, widthOwner = panel }) {
   const workspace = panel.parentElement;
-  const update = bindDivider(divider, {
+  const { update, dispose } = bindDivider(divider, {
     measure: () => {
       const style = getComputedStyle(panel);
       const base = parseFloat(style.getPropertyValue('--sidebar-base-width'));
@@ -96,19 +129,19 @@ export function installSidebarWidthResize({ panel, divider, widthOwner = panel }
   const observer = new ResizeObserver(update);
   observer.observe(panel);
   observer.observe(workspace);
-  return () => observer.disconnect();
+  return () => { observer.disconnect(); dispose(); };
 }
 
-export function installSidebarHeightResize({ divider, measure, apply, reset, observe, onBelowMinimum }) {
-  const update = bindDivider(divider, {
-    measure, apply, reset, onBelowMinimum,
+export function installSidebarHeightResize({ divider, measure, apply, reset, observe, onPull, onRelease }) {
+  const { update, dispose } = bindDivider(divider, {
+    measure, apply, reset, onPull, onRelease,
     coordinate: 'clientY',
     decrease: 'ArrowUp',
     increase: 'ArrowDown',
   });
   const observer = new ResizeObserver(update);
   for (const element of observe) observer.observe(element);
-  return () => observer.disconnect();
+  return () => { observer.disconnect(); dispose(); };
 }
 
 export function installSidebarResize({ panel, filters, list, heading, footer, widthDivider, heightDivider }) {

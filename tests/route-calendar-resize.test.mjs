@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {installRouteCalendarResize} from '../public/route-planning-calendar.js';
+
+test('the compact calendar resists an upward pull and closes only on release beyond the threshold',t=>{
+ const properties=new Map(),attributes=new Set(),aria=new Map();
+ const pixels=name=>parseFloat(properties.get(name))||0;
+ const rowHeight=()=>pixels('--route-calendar-row-size')||36;
+ let frame,captured=false,closed=0;
+ const row={getBoundingClientRect:()=>({height:rowHeight()})};
+ const grid={querySelector:()=>row};
+ const calendar={
+  dataset:{weeks:'5'},offsetWidth:370,style:{setProperty:(name,value)=>properties.set(name,value)},
+  get offsetHeight(){return (pixels('--route-calendar-fitted-height')||300)-pixels('--route-calendar-pull');},
+  get clientHeight(){return this.offsetHeight-2;},get scrollHeight(){return 118+5*rowHeight();},
+  querySelector:()=>grid,toggleAttribute:(name,value)=>value?attributes.add(name):attributes.delete(name),
+  removeAttribute:name=>attributes.delete(name)
+ };
+ const panel={clientHeight:650,querySelector:()=>({offsetHeight:0})};
+ const divider=Object.assign(new EventTarget(),{
+  parentElement:{offsetHeight:1},dataset:{},offsetWidth:402,matches:()=>false,
+  getAttribute:name=>aria.get(name)||'0',setAttribute:(name,value)=>aria.set(name,value),
+  setPointerCapture(){captured=true;},hasPointerCapture:()=>captured,releasePointerCapture(){captured=false;}
+ });
+ Object.assign(globalThis,{
+  window:{addEventListener(){},removeEventListener(){},requestAnimationFrame(fn){frame=fn;return 1;},cancelAnimationFrame(){frame=null;}},
+  getComputedStyle:()=>({marginBottom:'8px',minHeight:'0px',maxHeight:'615px',
+   getPropertyValue:name=>name==='--route-calendar-dots-min-row'?'34px':'36px'}),
+  ResizeObserver:class { observe(){} disconnect(){} }
+ });
+ const bind=()=>installRouteCalendarResize({panel,calendar,divider,compact:{matches:true},
+  rowAdjustment:0,onResize(){},onClose(){closed++;}});
+ let dispose=bind();
+ t.after(()=>{dispose();delete globalThis.window;delete globalThis.getComputedStyle;delete globalThis.ResizeObserver;});
+ const pointer=(type,y)=>divider.dispatchEvent(Object.assign(new Event(type),{pointerId:1,isPrimary:true,button:0,clientY:y}));
+ const pull=()=>pixels('--route-calendar-pull');
+
+ pointer('pointerdown',300);pointer('pointermove',284);frame();
+ const first=pull();
+ assert.ok(first>0&&first<16);
+ pointer('pointermove',248);frame();
+ assert.ok(pull()-first<first);
+ assert.equal(closed,0);
+ pointer('pointercancel',248);
+ assert.equal(pull(),0);assert.equal(closed,0);
+ pointer('pointerdown',300);pointer('pointermove',284);frame();pointer('pointerup',284);
+ assert.equal(pull(),0);assert.ok(attributes.has('data-rebounding'));
+ assert.equal(closed,0);
+ dispose();dispose=bind();
+ pointer('pointerdown',300);pointer('pointermove',248);frame();
+ assert.equal(closed,0);
+ pointer('pointerup',248);
+ assert.equal(closed,1);
+});

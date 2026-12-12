@@ -4,15 +4,17 @@ import {routeDropGhost,routeDropMarker} from './route-drop-target.js';
 import {planRouteDrop,routeDropClock} from './route-drop-plan.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {itemAppearance,routeIcon as icon} from './route-ui.js';
+import {planningScrollBounds} from './planning-scroll.js';
 
 const elements=(node,selector)=>[...node.querySelectorAll(selector)];
 const element=html=>{const t=document.createElement('template');t.innerHTML=html;return t.content.firstElementChild;};
 const lanes='.route-list-day,.route-option-date';
 const cardSelector=':scope>.route-card,:scope>.route-decision';
 
-export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable,enabled,moveMonth,pickDay,commit,toast,editStay}){
+export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable,enabled,mobile,openCalendar,closeCalendar,moveMonth,pickDay,commit,toast,editStay}){
  const records=new Map(),decorated=new Map(),emptyBranches=new Set(),calendarTargets=new Map();
  let source=null,sourceContext=null,active=null,released=null,hover=null,hoverTimer=0,nav='',navTimer=0;
+ let calendarOpenedForDrag=false,lastPoint=null,pickedAt=null;
  const sources=()=>getModel().sources;
  const selectedName=()=>byId(sources(),'items',source.item_id)?.title||'Пункт маршрута';
  const appearance=()=>itemAppearance(sources(),byId(sources(),'items',source.item_id),source);
@@ -30,7 +32,6 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
     card.dataset.dragBlocked='';
    }
   }
-  for(const day of elements(canvas,'.route-month-day'))day.dataset.dropDay=day.dataset.id;
   if(source){
    source=byId(sources(),'placements',source.id);
    if(source)register();else clear();
@@ -130,6 +131,8 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
  function stopNavigation(){clearTimeout(navTimer);navTimer=0;nav='';}
  function clear(){
   stopNavigation();clearHover();calendarTargets.clear();clean();
+  if(calendarOpenedForDrag)closeCalendar();
+  calendarOpenedForDrag=false;lastPoint=null;pickedAt=null;
   source=null;sourceContext=null;
  }
  const hitTarget=(hit,x,y)=>{
@@ -156,7 +159,37 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
   };
   navTimer=setTimeout(update,450);
  }
+ function calendarDrop(date){
+  if(!calendarTargets.has(date)){
+   const isEmpty=!sources().placements.some(p=>p.id!==source.id&&p.archived_at==null&&p.participation==='included'&&p.date_start<=date&&(p.date_end||p.date_start)>=date);
+   const fit=isEmpty?targetFit({day:date}):null;
+   calendarTargets.set(date,fit&&!fit.noChange&&fit.status==='fits'?{fit,calendar:true}:null);
+  }
+  return calendarTargets.get(date);
+ }
+ function scrollEdges({hit,area,y}){
+  if(pickedAt||hit?.closest('.route-sidebar,.route-agenda-controls,.topbar'))return null;
+  if(!mobile())return planningScrollBounds(area,window);
+  const sidebar=canvas.querySelector('.route-sidebar');
+  if(sidebar.hasAttribute('data-drag-calendar'))return null;
+  const start=Math.max(sidebar.getBoundingClientRect().bottom,canvas.querySelector('.route-agenda-controls').getBoundingClientRect().bottom);
+  const end=window.innerHeight;
+  if(y<start||y>end)return null;
+  const edge=Math.min(44,(end-start)/3);
+  return {top:start+edge,bottom:end-edge};
+ }
+ function scrollAnchor(original,area){
+  const top=area?.getBoundingClientRect().top??canvas.querySelector('.route-sidebar').getBoundingClientRect().bottom;
+  const bottom=area?.getBoundingClientRect().bottom??window.innerHeight;
+  const visible=node=>{
+   const box=node.getBoundingClientRect();
+   return box.bottom>top&&box.top<bottom;
+  };
+  if(visible(original))return original;
+  return elements(canvas,'.route-agenda :is(.route-date,.route-card,.route-decision>header)').find(visible);
+ }
  const gesture=installPlanningDrag({surface:canvas,document,window,enabled,dropOutsideCalendar:true,
+  scrollEdges,scrollAnchor,
   onBlocked(id,card){toast('Даты проживания меняются в карточке','neutral',{label:'Изменить даты',run:()=>editStay(id,card.dataset.stayDay)});},
   makePreview(id){
    clear();released=null;runSource(id);register();
@@ -164,6 +197,19 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
   },
   onTarget(_day,_preview,{hit,x,y}){
    if(!source)return;
+   lastPoint={x,y};
+   if(pickedAt){
+    if(Math.hypot(x-pickedAt.x,y-pickedAt.y)<6){released=pickedAt.target;return;}
+    pickedAt=null;
+   }
+   const opener=mobile()&&hit?.closest('.route-mobile-tools [data-route-action=calendar]');
+   if(opener){
+    clearHover();released=null;
+    if(opener.getAttribute('aria-expanded')==='false'){
+     hoverCalendar('open',()=>{calendarOpenedForDrag=true;openCalendar();});
+    }else stopNavigation();
+    return;
+   }
    const button=hit?.closest('.route-month [data-route-action]');
    if(button&&canvas.contains(button)){
     clearHover();
@@ -172,13 +218,12 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
      hoverCalendar('month:'+direction,()=>moveMonth(direction,{gesture:true}),true);
     }else{
      const date=button.dataset.id;
-     hoverCalendar('day:'+date,()=>pickDay(date,{gesture:true}));
-     if(!calendarTargets.has(date)){
-      const isEmpty=!sources().placements.some(p=>p.id!==source.id&&p.archived_at==null&&p.participation==='included'&&p.date_start<=date&&(p.date_end||p.date_start)>=date);
-      const fit=isEmpty?targetFit({day:date}):null;
-      calendarTargets.set(date,fit&&!fit.noChange&&fit.status==='fits'?{fit}:null);
-     }
-     released=calendarTargets.get(date);
+     const destination=calendarDrop(date);
+     hoverCalendar('day:'+date,()=>{
+      if(mobile())pickedAt={...lastPoint,target:destination};
+      pickDay(date,{gesture:true});
+     });
+     released=destination;
     }
     return;
    }
@@ -204,6 +249,7 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
    const target=released;released=null;
    if(!target)return;
    if(target.fit.status==='blocked'){toast(target.fit.reason);return;}
+   if(target.calendar&&mobile())closeCalendar();
    return commit(target.placement,target.fit);
   },
   onError:e=>toast(e.message)
