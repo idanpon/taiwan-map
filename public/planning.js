@@ -436,7 +436,14 @@ routeUI=createRoutePlanningUI({canvas:$('planning-canvas'),layout,api,getUsers:(
 function openHash(){if(routeUI?.active){routeUI.openHash();return;}const id=new URLSearchParams(location.hash.slice(1)).get('item');if(id&&plan)openItem(id)}
 window.addEventListener('hashchange',openHash);window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
 document.addEventListener('visibilitychange',async()=>{if(document.hidden||!plan||dirty||busy||routeUI?.blocked||drag.active||dialog.open||previewDialog.open)return;try{await load()}catch(error){toast(error.message)}});
-setInterval(()=>{if(plan&&!document.hidden&&!busy&&!dirty&&!drag.active&&!dialog.open)render()},60000);
+setInterval(()=>{
+ if(!plan||document.hidden||busy||dirty||drag.active||dialog.open)return;
+ if(!routeUI?.active){render();return;}
+ const now=new Date();
+ const badge=localPoint(now.getTime(),zone).badge,label=$('planning-zone-label');
+ if(label.textContent!==badge)label.textContent=badge;
+ routeUI.refreshDay(dayInZone(now,zone));
+},60000);
 const loadingScreen=createLoadingScreenUI({$,message:'Загружаем план поездки…'});
 startup=createAuthStartup({initialize:signal=>accountUI.init(signal),load:async signal=>{await load({signal});openHash()},onLoading:()=>loadingScreen.show(),onLogin:showLogin,onError:message=>loadingScreen.error(message)});
 $('auth-retry').onclick=()=>startup.run();void startup.run();

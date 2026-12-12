@@ -2,7 +2,6 @@ import {installPlanningDrag} from './planning-drag.js';
 import {byId} from './route-planning-model.js';
 import {routeDropGhost,routeDropMarker} from './route-drop-target.js';
 import {planRouteDrop,routeDropClock} from './route-drop-plan.js';
-import {escapeHtml as esc} from './client-runtime.js';
 import {itemAppearance,routeIcon as icon} from './route-ui.js';
 import {planningScrollBounds} from './planning-scroll.js';
 
@@ -13,7 +12,8 @@ const cardSelector=':scope>.route-card,:scope>.route-decision';
 const insertionDelay=150;
 
 export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable,enabled,mobile,calendarOpen,openCalendar,closeCalendar,moveMonth,pickDay,commit,toast,editStay,cancelZone,onStart,onEnd}){
- const records=new Map(),decorated=new Map(),emptyBranches=new Set(),calendarTargets=new Map();
+ const records=new Map(),decorated=new Map(),calendarTargets=new Map();
+ let registeredLane=null;
  let source=null,sourceContext=null,active=null,released=null,hover=null,hoverTimer=0,nav='',navTimer=0;
  let calendarOpenedForDrag=false,lastPoint=null,pickedAt=null,outsidePoint=null;
  const sources=()=>getModel().sources;
@@ -36,7 +36,7 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
   }
   if(source){
    source=byId(sources(),'placements',source.id);
-   if(source)register();else clear();
+   if(!source)clear();
   }
  }
  function laneContext(lane){
@@ -45,7 +45,8 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
   const decision=byId(sources(),'decisions',decisionId);
   const optionId=enclosing?.querySelector(':scope>header [role="tab"][aria-selected="true"]')?.dataset.id.split(':').at(-1)||
    decision?.working_option_id||sources().options.find(o=>o.item_id===decisionId&&o.archived_at==null)?.id;
-  return {day:lane.dataset.routeBranchDate||lane.dataset.routeDate,decisionId,optionId};
+  const day=lane.dataset.routeBranchDate||lane.dataset.routeDate||lane.closest('[data-route-date]')?.dataset.routeDate||currentDay();
+  return {day,decisionId,optionId};
  }
  function paint(record,visible){
   const {node,marker,empty}=record;
@@ -84,32 +85,41 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
   card.classList.add('route-drop-combine-target');
   card.append(cue);
  }
- function register(){
-  const agenda=canvas.querySelector('.route-agenda');
-  if(!agenda)return;
-  for(const panel of elements(agenda,'.route-option-viewport')){
-   if(panel.querySelector(':scope>.route-option-date'))continue;
-   const d=panel.closest('.route-decision');
-   const day=d.closest('[data-route-date]')?.dataset.routeDate||currentDay();
-   const lane=element(`<section class="route-option-date" data-route-branch-date="${esc(day)}"></section>`);
-   panel.append(lane);emptyBranches.add(lane);
-  }
-  for(const lane of elements(agenda,lanes)){
-   if(lane.dataset.manualMoveLane!==undefined)continue;
-   const context=laneContext(lane);
-   if(context.day==='9999')continue;
-   lane.dataset.manualMoveLane='';
-   lane.classList.add('route-drop-lane');
-   const cards=elements(lane,cardSelector),neighbors=cards.filter(c=>c.dataset.placement!==source.id&&c.dataset.kind!=='stay');
-   if(!neighbors.length){
-    const empty=lane.querySelector(':scope>.route-empty')||(cards.some(c=>c.dataset.placement===source.id)?null:element('<div class="route-empty"><p>'+ (cards.length?'Можно добавить пункт':'На этот день планов нет')+'</p></div>'));
-    if(empty&&!empty.isConnected){lane.append(empty);empty.dataset.syntheticDrop='';}
-    if(empty)addTarget(lane,context,{empty});
-   }else{
-    for(let i=0;i<=neighbors.length;i++)addTarget(lane,context,{prev:neighbors[i-1],next:neighbors[i]});
-    for(const card of neighbors)combineCard(card,context);
+ function register(lane){
+  registeredLane=lane;
+  const context=laneContext(lane);
+  if(context.day==='9999')return;
+  const cards=elements(lane,cardSelector),neighbors=cards.filter(c=>c.dataset.placement!==source.id&&c.dataset.kind!=='stay');
+  if(!neighbors.length){
+   let empty=lane.querySelector(':scope>.route-empty');
+   if(!empty){
+    if(cards.some(c=>c.dataset.placement===source.id))return;
+    empty=element('<div class="route-empty" data-synthetic-drop><p>'+(cards.length?'Можно добавить пункт':'На этот день планов нет')+'</p></div>');
+    lane.append(empty);
    }
+   addTarget(lane,context,{empty});
+  }else{
+   lane.classList.add('route-drop-lane');
+   for(let i=0;i<=neighbors.length;i++)addTarget(lane,context,{prev:neighbors[i-1],next:neighbors[i]});
+   for(const card of neighbors)combineCard(card,context);
   }
+ }
+ function laneAt(hit){
+  const lane=hit?.closest(lanes+',.route-option-viewport');
+  if(!lane||!canvas.contains(lane))return null;
+  if(lane.matches('.route-option-viewport')&&lane.querySelector(':scope>.route-option-date'))return lane.closest(lanes);
+  return lane;
+ }
+ function prepareLane(hit,x,y){
+  if(laneAt(hit)===registeredLane)return hit;
+  clearHover();
+  clean();
+  // Folding the previous insertion point can change which row is under the finger.
+  hit=document.elementFromPoint(x,y);
+  const lane=laneAt(hit);
+  if(!lane)return hit;
+  register(lane);
+  return document.elementFromPoint(x,y);
  }
  function clean(){
   for(const [node,{empty,marker}] of records){
@@ -121,9 +131,8 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
    card.removeAttribute('data-armed');card.classList.remove('route-drop-combine-target');cue.remove();
   }
   decorated.clear();
-  for(const lane of elements(canvas,'[data-manual-move-lane]')){lane.removeAttribute('data-manual-move-lane');lane.classList.remove('route-drop-lane');}
-  for(const lane of emptyBranches)lane.remove();
-  emptyBranches.clear();
+  registeredLane?.classList.remove('route-drop-lane');
+  registeredLane=null;
  }
  function clearHover(){
   clearTimeout(hoverTimer);hoverTimer=0;hover=null;
@@ -211,7 +220,7 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
   onBlocked(id,card){toast('Даты проживания меняются в карточке','neutral',{label:'Изменить даты',run:()=>editStay(id,card.dataset.stayDay)});},
   makePreview(id){
    onStart?.();
-   clear();released=null;runSource(id);register();
+   clear();released=null;runSource(id);
    if(cancelZone)cancelZone.hidden=false;
    return element(routeDropGhost({title:selectedName(),appearance:appearance()}));
   },
@@ -253,7 +262,7 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
    }
    if(calendarShowing&&!hit?.closest('.route-calendar-frame'))hoverOutsideCalendar(x,y);
    else stopNavigation();
-   let record=hitTarget(hit,x,y);
+   let record=hitTarget(prepareLane(hit,x,y),x,y);
    const expandedGap=active&&!active.cue&&!active.empty;
    if(record!==(hover||active)||scrolling&&expandedGap){
     clearHover();
@@ -289,5 +298,5 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
   },
   onError:e=>toast(e.message)
  });
- return {sync,beforeRender(){if(gesture.active)gesture.cancel();},reset(){gesture.cancel();clear();released=null;},get moving(){return gesture.claimed;}};
+ return {sync,cancelPending(){if(!gesture.claimed)gesture.cancel();},beforeRender:gesture.cancel,reset(){gesture.cancel();clear();released=null;},get moving(){return gesture.claimed;}};
 }

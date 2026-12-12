@@ -41,9 +41,15 @@ export function installPlanningDrag({
  function position(){
   const d=session;if(!d?.preview)return;
   d.preview.style.translate=`${d.x-d.offsetX}px ${d.y-d.offsetY}px`;
+  refreshTarget();
+ }
+ function refreshTarget(){
+  if(!session?.preview)return;
   updateTarget();
+  if(!frame)frame=window.requestAnimationFrame(scrollFrame);
  }
  function scrollFrame(){
+  frame=0;
   if(!session?.preview)return;
   const bounds=surface.getBoundingClientRect(),{x,y}=session;
   if(x>=bounds.left&&x<=bounds.right){
@@ -53,10 +59,12 @@ export function installPlanningDrag({
    if(speed){
     const before=area?.scrollTop??window.scrollY;
     scrollPlanningBy(area,speed,window);
-    if((area?.scrollTop??window.scrollY)!==before)updateTarget({scrolling:true});
+    if((area?.scrollTop??window.scrollY)!==before){
+     updateTarget({scrolling:true});
+     frame=window.requestAnimationFrame(scrollFrame);
+    }
    }
   }
-  frame=window.requestAnimationFrame(scrollFrame);
  }
  function activate(){
   const d=session;if(!d||!enabled())return cancel();
@@ -75,8 +83,9 @@ export function installPlanningDrag({
   }
   d.preview.style.transformOrigin=`${d.offsetX}px ${d.offsetY}px`;
   d.source.classList.add('is-drag-source');
-  // Revealing empty days above the source must not make it jump away from the finger.
-  scrollPlanningBy(d.scroller,d.source.getBoundingClientRect().top-before.top,window);position();frame=window.requestAnimationFrame(scrollFrame);
+  // The legacy day list can reveal empty days above the source at pickup.
+  scrollPlanningBy(d.scroller,d.source.getBoundingClientRect().top-before.top,window);
+  position();
  }
  function begin(source,x,y,pointerId,touchId){
   cancel();const rect=source.getBoundingClientRect();
@@ -132,5 +141,5 @@ export function installPlanningDrag({
  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&session){event.preventDefault();suppressUntil=Date.now()+500;cancel()}});
  window.addEventListener('blur',cancel);
  document.addEventListener('visibilitychange',()=>{if(document.hidden)cancel()});
- return {cancel,refreshTarget:updateTarget,get active(){return Boolean(session)},get claimed(){return Boolean(session?.preview||session?.blocked)}};
+ return {cancel,refreshTarget,get active(){return Boolean(session)},get claimed(){return Boolean(session?.preview||session?.blocked)}};
 }

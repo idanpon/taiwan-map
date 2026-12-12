@@ -9,7 +9,7 @@
 .route-calendar-frame>.route-month::-webkit-scrollbar,.route-prep-scroll::-webkit-scrollbar,.route-main-scroll::-webkit-scrollbar { display:none; }
 .route-main-scroll { padding-inline:24px; }
 .route-main { max-width:960px; width:100%; margin-inline:auto; padding-bottom:48px; }
-.route-agenda-controls { position:sticky; z-index:2; top:0; display:grid; gap:var(--ui-space-3); padding:4px 0 var(--ui-space-3); border-bottom:1px solid var(--ui-border-panel); background:var(--ui-surface-page); }
+.route-agenda-controls { position:sticky; z-index:2; top:0; display:grid; gap:var(--ui-space-2); padding:4px 0 var(--ui-space-3); border-bottom:1px solid var(--ui-border-panel); background:var(--ui-surface-page); }
 .route-section-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; }
 .route-section-heading h2,.route-section-heading h3,.route-month-heading h2 { margin:0; font-size:var(--ui-text-section); font-weight:600; }
 .route-more { position:relative; }
@@ -72,15 +72,14 @@
 .route-card-open:focus-visible { outline-offset:-3px; }
 .route-card-open:active { background:var(--ui-press-layer); }
 @media(hover:hover) and (pointer:fine) { :where(:root:not([data-ui-touch])) .route-card-open:hover:not(:active) { background:var(--ui-hover-layer); } }
-.route-time { display:flex; align-items:center; gap:6px; font-size:var(--ui-text-caption); color:var(--ui-text-muted); font-variant-numeric:tabular-nums; line-height:1.5; overflow-wrap:anywhere; }
+.route-time { display:inline-flex; align-items:center; flex-wrap:wrap; gap:var(--ui-space-1); font-size:var(--ui-text-caption); color:var(--ui-text-muted); font-variant-numeric:tabular-nums; line-height:1.5; overflow-wrap:anywhere; }
 .route-time svg { width:14px; height:14px; flex:none; }
 .route-shared-option { color:var(--ui-text); font-weight:500; }
 .route-shared-option>svg { color:var(--ui-accent); }
-.route-readiness { display:flex; gap:4px 8px; align-items:center; justify-content:space-between; flex-wrap:wrap; border-top:1px solid var(--ui-border-panel); padding:6px 14px; font-size:var(--ui-text-caption); }
-button.route-readiness { appearance:none; width:100%; min-height:44px; border-inline:0; border-bottom:0; font-family:inherit; text-align:left; cursor:pointer; }
+.route-readiness { display:flex; gap:var(--ui-space-1) var(--ui-space-2); align-items:center; justify-content:space-between; flex-wrap:wrap; border-top:1px solid var(--ui-border-panel); padding:var(--ui-space-1) var(--ui-space-2); font-size:var(--ui-text-caption); }
+button.route-readiness { appearance:none; width:100%; border-inline:0; border-bottom:0; font-family:inherit; text-align:left; cursor:pointer; }
 button.route-readiness:focus-visible { outline-offset:-3px; }
-.route-readiness-link { display:inline-flex; align-items:center; gap:4px; color:var(--ui-accent); font-weight:600; }
-.route-readiness-link svg { flex:none; width:16px; height:16px; }
+.route-readiness-link { margin-inline-start:auto; color:var(--ui-accent); font-weight:600; }
 .route-task-list { margin-top:12px; }
 .route-prep-heading { display:flex; align-items:center; justify-content:space-between; gap:var(--ui-space-2); padding-block:6px; border-top:0; }
 .route-prep-heading h2 { margin:0; color:var(--ui-text); font-size:var(--ui-text-body); font-weight:600; }
@@ -374,7 +373,7 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
   border:0;
  }
  .route-sidebar[data-search-scrolled][data-calendar-open=false]::after { content:''; position:absolute; inset:auto 0 0; border-block-end:1px solid var(--ui-border-panel); pointer-events:none; }
- .route-main-scroll { overflow:visible; padding-inline:0; }
+ .route-main-scroll { height:auto; overflow:visible; padding-inline:0; mask-image:none; isolation:isolate; }
  .route-mobile-tools,.route-search-controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--ui-space-2); }
  .route-mobile-tools { padding:0 var(--route-controls-inset-right) var(--ui-space-2) var(--route-controls-inset-left); }
  .route-mobile-tools>.route-button { justify-content:center; gap:var(--ui-space-1); min-width:0; min-height:44px; padding-inline:var(--ui-space-2); white-space:nowrap; }
@@ -686,9 +685,6 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
  }
 }
 
-.route-readiness,button.route-readiness {padding:4px 8px;min-height:32px}
-.route-readiness .route-readiness-link {margin-inline-start:auto}
-.route-time { display:inline-flex; align-items:center; gap:4px; flex-wrap:wrap; }
 .route-card[data-kind="visit"] { --route-visit-skipped-ink:light-dark(#704965,#ddb3d4); }
 .route-visit-meta { display:flex; flex-wrap:wrap; align-items:center; gap:var(--ui-space-1) var(--ui-space-2); }
 .route-visit-mark { display:inline-flex; align-items:center; gap:var(--ui-space-1); font-size:var(--ui-text-caption); line-height:1.5; white-space:nowrap; color:light-dark(#23654f,#a0d2b7); }
@@ -717,7 +713,10 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
  translate:var(--route-visit-offset,none);
  transition:translate var(--ui-duration-selection) var(--ui-ease-selection);
 }
-.route-visit-row[data-visit-swiping]>.route-visit-track { transition:none; }
+.route-visit-row[data-visit-swiping] .route-visit-track { transition:none; }
+@media(prefers-reduced-motion:reduce) {
+ .route-visit-track,.route-visit-frame { transition:none; }
+}
 .route-visit-actions { position:absolute; inset-block:0; inset-inline-start:100%; inline-size:var(--route-visit-actions-width); display:grid; grid-auto-flow:column; grid-auto-columns:1fr; overflow:hidden; border-start-end-radius:var(--ui-radius-panel); border-end-end-radius:var(--ui-radius-panel); }
 .route-visit-actions>.route-button { inline-size:auto; block-size:auto; padding:0; border:0; border-radius:0; --ui-action-fill:var(--ui-surface-soft); }
 .route-visit-actions>.route-button+.route-button { border-inline-start:1px solid var(--ui-border-panel); }
@@ -726,4 +725,3 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-visit-actions>[data-visit-result="done"] { --ui-action-fill:var(--ui-success-action); color:var(--ui-success); }
 .route-visit-actions>[data-visit-result="cancelled"] { --ui-action-fill:color-mix(in srgb,var(--route-visit-skipped-ink) 13%,var(--ui-surface-panel)); color:var(--route-visit-skipped-ink); }
 .route-card:is([data-kind="stay"],[data-kind="transport"])>.route-card-open {padding-block:8px}
-@media(pointer:coarse){button.route-readiness {min-height:44px}}

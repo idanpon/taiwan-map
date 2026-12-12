@@ -146,7 +146,7 @@ function mobileCalendarFixture(t){
  const cancelZone={hidden:true,active:false,contains:node=>node===cancelHit,
   toggleAttribute(_,value){this.active=value;},removeAttribute(){this.active=false;}};
  const gaps=[],destination={...card(museum.id),classList:classes(),append(){},removeAttribute(){}};
- const lane={dataset:{routeDate:fixture.day},classList:classes(),closest:()=>null,querySelectorAll:()=>[destination],
+ const lane={dataset:{routeDate:fixture.day},classList:classes(),closest:()=>null,matches:()=>false,querySelectorAll:()=>[destination],
   insertBefore(node){gaps.push(node);}};
  const agenda={querySelectorAll:selector=>selector==='.route-list-day,.route-option-date'?[lane]:[]};
  Object.assign(canvas,{contains:()=>true,querySelectorAll:()=>[],getBoundingClientRect:()=>box(0,2000),
@@ -176,7 +176,10 @@ function mobileCalendarFixture(t){
  return {drag,navigation,drops,gaps,cancelZone,window,touch,tickFrame:()=>frame(),get calendarOpen(){return calendarOpen;},
   onButton(){hit=target('.route-mobile-tools [data-route-action=calendar]',opener);touch('touchmove',86);},
   onCancel(){hit=cancelHit;touch('touchmove',675);},
-  onGap(index,y){hit=target('.route-drop-gap,.route-drop-empty',gaps[index]);touch('touchmove',y);},
+  onGap(index,y){
+   hit={closest:selector=>selector.includes('.route-list-day')?lane:selector==='.route-drop-gap,.route-drop-empty'?gaps[index]:null};
+   touch('touchmove',y);
+  },
   onOutside(y){hit=null;touch('touchmove',y);},
   onCalendar(y){hit=target('.route-calendar-frame',{});touch('touchmove',y);},
   onDate(day,y){hit=target('.route-month [data-route-action]',{dataset:{id:day,routeAction:'day'}});touch('touchmove',y);},
@@ -259,6 +262,7 @@ test('insertion expands only after dwelling over one gap and an earlier release 
  t.mock.timers.enable({apis:['setTimeout']});
  const f=mobileCalendarFixture(t);
  f.touch('touchstart',272);t.mock.timers.tick(400);
+ assert.equal(f.gaps.length,0,'other days keep their original layout until the finger reaches them');
  f.onGap(0,320);t.mock.timers.tick(149);
  assert.deepEqual(f.gaps.map(g=>g.active),[false,false]);
  f.onGap(1,360);t.mock.timers.tick(149);

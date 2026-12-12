@@ -164,17 +164,18 @@ test('an initially vertical gesture stays native even if the finger later travel
  touch(canvas,'touchend',220,180,220);assert.deepEqual(finished,[]);
 });
 
-function visitSwipeFixture(){
+function visitSwipeFixture(onClaim){
  const canvas=surface(),document=surface();let enabled=true;
- const gesture=installRouteVisitSwipe({canvas,document,enabled:()=>enabled});
+ const gesture=installRouteVisitSwipe({canvas,document,enabled:()=>enabled,onClaim});
  function card(withActions=true){
   const attributes=new Set(),styles=new Map();
   const action={closest:()=>null};
   const panel={inert:true,offsetWidth:120,contains:node=>node===action};
-  const row={querySelector:()=>withActions?panel:null,setAttribute:name=>attributes.add(name),removeAttribute:name=>attributes.delete(name),
+  const track={getBoundingClientRect:()=>({left:8+(attributes.has('data-visit-open')?-panel.offsetWidth:0)})};
+  const row={getBoundingClientRect:()=>({left:8}),querySelector:s=>s==='.route-visit-track'?track:withActions?panel:null,setAttribute:name=>attributes.add(name),removeAttribute:name=>attributes.delete(name),
    style:{setProperty:(name,value)=>styles.set(name,value),removeProperty:name=>styles.delete(name)}};
   const face={closest:selector=>selector==='.route-card-open'?face:selector==='.route-visit-row'&&withActions?row:null};
-  return {face,action,panel,attributes,styles};
+  return {face,action,panel,track,attributes,styles};
  }
  const swipe=(type,dx,dy,time,node)=>touch(canvas,type,200+dx,100+dy,time,{node});
  return {canvas,document,card,gesture,swipe,setEnabled:value=>{enabled=value;}};
@@ -198,6 +199,21 @@ test('visit actions follow horizontal touch and settle without exposing buttons 
  f.swipe('touchend',60,0,400,second.face);
  assert.equal(second.panel.inert,true);
  assert.equal(second.attributes.size,0);
+});
+
+test('a slow horizontal stroke claims the pending hold and can catch a partially closed card',()=>{
+ let claims=0;
+ const f=visitSwipeFixture(()=>claims++),card=f.card();
+ card.track.getBoundingClientRect=()=>({left:8-30});
+ f.swipe('touchstart',0,0,0,card.face);
+ f.swipe('touchmove',-6,1,210,card.face);
+ assert.equal(claims,1);
+ assert.equal(card.styles.get('--route-visit-offset'),'-36px');
+ f.swipe('touchmove',-7,1,510,card.face);
+ assert.equal(claims,1);
+ assert.equal(card.styles.get('--route-visit-offset'),'-37px');
+ f.swipe('touchend',-7,1,540,card.face);
+ assert.equal(card.panel.inert,true);
 });
 
 test('visit action reveal leaves vertical scroll, option cards and an active drag available',()=>{

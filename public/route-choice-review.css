@@ -306,17 +306,22 @@
 }
 
 .planning-dragging .route-canvas :is(.route-agenda,.route-main-scroll) { overflow-anchor:none; }
+.planning-dragging .route-canvas :is(.route-list-day,.route-option-date) { position:relative; }
+/* The existing space after a day is reachable when approaching from below. */
+.planning-dragging .route-canvas :is(.route-list-day,.route-option-date)::after {
+ content:''; position:absolute; inset:100% 0 auto; block-size:var(--route-card-gap);
+}
 .route-canvas .route-drop-place:not([hidden]) {
  border:1px solid transparent; border-radius:var(--ui-radius-control); color:var(--ui-text); background:transparent;
 }
 .planning-dragging .route-canvas .route-drop-gap>.route-drop-place:not([hidden]) { position:relative; inset:auto; }
 
+.route-canvas .route-drop-lane>.route-date { margin-block-end:var(--route-card-gap); }
+.route-canvas .route-drop-lane>.route-date:has(+.route-drop-gap) { margin-block-end:0; }
+.route-canvas .route-drop-lane>.route-drop-gap:not([data-active-drop]) { min-block-size:var(--route-card-gap); }
+.route-canvas .route-drop-lane>.route-drop-gap:is(:first-child,:last-child):not([data-active-drop]) { min-block-size:0; }
+.planning-dragging .route-canvas .route-drop-gap[data-drop-previous]:last-child::before { inset-block-end:calc(-1 * var(--route-card-gap)); }
 @media(max-width:1000px) {
  html:has(.planning-model-3.planning-dragging) { overflow-anchor:none; overscroll-behavior-y:none; }
- .route-canvas .route-drop-lane>.route-date { margin-block-end:var(--route-card-gap); }
- .route-canvas .route-drop-lane>.route-date:has(+.route-drop-gap) { margin-block-end:0; }
- .route-canvas .route-drop-lane>.route-drop-gap:not([data-active-drop]) { min-block-size:var(--route-card-gap); }
- .route-canvas .route-drop-lane>.route-drop-gap:is(:first-child,:last-child):not([data-active-drop]) { min-block-size:0; }
- .planning-dragging .route-canvas .route-drop-gap[data-drop-previous]:last-child::before { inset-block-end:calc(-1 * var(--route-card-gap)); }
  .route-canvas .route-drop-empty { min-block-size:88px; }
 }

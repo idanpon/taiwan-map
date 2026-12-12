@@ -3,9 +3,9 @@ import {installSwipeGesture} from './swipe-gesture.js';
 const actions=card=>card.querySelector('.route-visit-actions');
 const cardFor=target=>target.closest?.('.route-card-open')?.closest('.route-visit-row');
 
-export function installRouteVisitSwipe({canvas,document,enabled}){
+export function installRouteVisitSwipe({canvas,document,enabled,onClaim}){
  const threshold=42;
- let opened=null,moving=null,width=0;
+ let opened=null,moving=null,width=0,startOffset=0;
  function reveal(card){
   if(card===opened)return;
   if(opened){opened.removeAttribute('data-visit-open');actions(opened).inert=true;}
@@ -25,11 +25,14 @@ export function installRouteVisitSwipe({canvas,document,enabled}){
    if(!moving){
     if(opened!==card&&dx>=0)return;
     if(opened!==card)reveal(null);
-    moving=card;width=actions(card).offsetWidth;
+    moving=card;
+    width=actions(card).offsetWidth;
+    // A second stroke can catch the card while it is still settling.
+    startOffset=card.querySelector('.route-visit-track').getBoundingClientRect().left-card.getBoundingClientRect().left;
     card.setAttribute('data-visit-swiping','');
+    onClaim?.();
    }
-   const start=opened===card?-width:0;
-   card.style.setProperty('--route-visit-offset',Math.max(-width,Math.min(0,start+dx))+'px');
+   card.style.setProperty('--route-visit-offset',Math.max(-width,Math.min(0,startOffset+dx))+'px');
   },
   onFinish({dx,target}){
    const card=cardFor(target);
