@@ -78,6 +78,7 @@ export async function handleCatalog(request, db, user, stateUser, scope) {
       departure_date: tripRecord?.departure_date,
       start_date: tripRecord?.start_date,
       end_date: tripRecord?.end_date,
+      planning_model: tripRecord?.planning_model,
     };
     if (path === '/api/export') {
       data.planning = planningData(db);

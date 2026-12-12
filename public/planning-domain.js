@@ -15,7 +15,7 @@ export { PlanningDomainError, validId } from './planning-domain-common.js';
 export const foundationCapabilities = Object.freeze({
   placements: true, stable_links: true, changesets: true,
   requirements: true, bookings: true, preparation: true, route_options: true, documents: true,
-  time_constraints: true, distance_buffer: true, group_shift: true, approved_slots: true,
+  route_completion: true, deadline_reminders: true, time_constraints: true, distance_buffer: true, group_shift: true, approved_slots: true,
 });
 const identityFields = ['title', 'description', 'note', 'priority', 'assignee_id'];
 const placementFields = ['date_start', 'date_end', 'starts_at', 'ends_at', 'start_timezone', 'end_timezone', 'precision', 'part_of_day', 'intended_duration_minutes', 'order_key'];
@@ -26,6 +26,7 @@ const commandFields = {
   unlink_place: ['id', 'expected_version'],
   ...preparationFields, ...scheduleFields, ...routeFields, ...documentFields,
 };
+export const planningCommandFields=Object.freeze(commandFields);
 export function normalizeCommands(input) {
   if (!Array.isArray(input) || !input.length || input.length > 100)
     invalid('INVALID_COMMANDS', 'Пакет должен содержать от 1 до 100 команд.', 400);

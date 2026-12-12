@@ -9,7 +9,7 @@ const bookingFields=['category','provider_name','reference','note','source_urls'
 const serviceFields=['kind','state','title','validity','starts_at','ends_at','start_timezone','end_timezone','date_start','date_end','capacity_units','unit_type','hold_expires_at','arrival_lead_minutes','exit_allowance_minutes','terms','source_url','replaces_service_id'];
 export const preparationFields={
   create_need:['id','scope_id','data'],edit_need:['id','expected_version','data'],set_need_lifecycle:['id','expected_version','lifecycle','reason'],
-  ensure_preparation:['need_id','expected_version','task_id','data','as_result'],set_task_state:['id','expected_version','state'],
+  ensure_preparation:['need_id','expected_version','task_id','data','as_result'],set_task_state:['id','expected_version','state'],set_route_state:['id','expected_version','state'],
   set_task_activation:['id','expected_version','activation'],
   archive_item:['id','expected_version'],restore_item:['id','expected_version'],
   record_booking:['id','data'],edit_booking:['id','expected_version','data'],
@@ -158,9 +158,10 @@ export function preparationContext(ctx){
       if(c.type==='edit_need'){jsonFields(c.data,n);validateNeed(n);}else{oneOf(c.lifecycle,['active','waived','retired']);textField(c.reason,'Причина',2000,true);n.lifecycle=c.lifecycle;n.waived_reason=c.lifecycle==='active'?null:c.reason;}
       mark('needs',n);return;
     }
-    if(['set_task_state','set_task_activation','archive_item','restore_item'].includes(c.type)){
+    if(['set_task_state','set_route_state','set_task_activation','archive_item','restore_item'].includes(c.type)){
       const id=reference(c.id,resolved,'item'),item=s.items.find(x=>x.id===id);if(!item)invalid('TARGET_UNAVAILABLE','Запись недоступна.',404);version(item,c,'items',c.type==='restore_item');
       if(c.type==='set_task_state'){if(item.kind!=='task')invalid('TASK_REQUIRED','Эта команда изменяет только задачу.');oneOf(c.state,['open','in_progress','done','cancelled']);item.state=c.state;item.completed_at=c.state==='done'?(item.completed_at??now):null;}
+      else if(c.type==='set_route_state'){if(!['visit','stay','transport'].includes(item.kind))invalid('ROUTE_ITEM_REQUIRED','Нужен пункт маршрута.');oneOf(c.state,['open','in_progress','done','cancelled']);item.state=c.state;item.completed_at=c.state==='done'?(item.completed_at??now):null;}
       else if(c.type==='set_task_activation'){if(item.kind!=='task')invalid('TASK_REQUIRED','Нужна задача подготовки.');oneOf(c.activation,['independent','linked_needs','scope']);item.task_activation=c.activation;}
       else {item.archived_at=c.type==='archive_item'?now:null;item.archived_by=c.type==='archive_item'?actorId:null;}
       mark('items',item);return;

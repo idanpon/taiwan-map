@@ -1,6 +1,7 @@
 import { transaction, all, one, run } from './sqlite.mjs';
 import { TRIP, Problem } from './auth.mjs';
-import { refreshItemReminders, reminderAnchor } from './reminders.mjs';
+import { refreshItemReminders, refreshDeadlineReminders, reminderAnchor } from './reminders.mjs';
+import { deadlineTarget } from '../public/planning-deadline-view.js';
 import { normalizeCommands, evaluateFoundation, foundationCapabilities, PlanningDomainError, validId } from '../public/planning-domain.js';
 import { authorizePlanning, requireModel3, readSources, sourceTables, insertRow, updateRow, fingerprint, problem } from './planning-domain-store.mjs';
 
@@ -62,7 +63,7 @@ function draft(db,user,id){
 }
 function draftResponse(row){
   return {id:row.id,version:row.version,status:row.status,commands:JSON.parse(row.commands_json),stable_ids:JSON.parse(row.stable_ids_json),
-    preview:row.preview_json?JSON.parse(row.preview_json):null,expires_at:row.expires_at};
+    preview:row.preview_json?JSON.parse(row.preview_json):null,expires_at:row.expires_at,...(row.applied_result_json?{result:JSON.parse(row.applied_result_json)}:{})};
 }
 function mutable(row,version){
   if(row.version!==version)problem(409,'CHANGESET_VERSION_CONFLICT','Черновик изменился.');
@@ -70,17 +71,23 @@ function mutable(row,version){
 }
 function evaluate(db,user,commands,ids,now,expectedHash=null){
   const snapshot=readSources(db);
-  const reminders=all(db,'SELECT r.* FROM planning_reminders r JOIN planning_items i ON i.id=r.item_id WHERE i.trip_id=? ORDER BY r.id',TRIP);
+  const reminders=all(db,`SELECT r.* FROM planning_reminders r WHERE
+    r.item_id IN (SELECT id FROM planning_items WHERE trip_id=?) OR
+    r.deadline_id IN (SELECT id FROM planning_deadlines WHERE trip_id=?) ORDER BY r.id`,TRIP,TRIP);
   const assets=commandAssetGrants(db,user,commands,now);
-  const hash=fingerprint({snapshot,reminders,commands,ids,assets,policy_version:5});
+  const hash=fingerprint({snapshot,reminders,commands,ids,assets,policy_version:6});
   if(expectedHash!==null&&hash!==expectedHash)problem(409,'PREVIEW_STALE','Данные поездки изменились. Пересмотрите последствия.');
   const result=domain(()=>evaluateFoundation(snapshot,commands,ids,{actorId:user.id,now,assets}));
   result.affected_references=affectedReferences(snapshot.sources,result.sources,result.changes);
   const beforeDerived=derivePlanning(snapshot.sources,now);
   const applicabilityChanged=new Set(result.sources.items.filter(i=>i.kind==='task'&&taskApplicable(snapshot.sources,snapshot.sources.items.find(t=>t.id===i.id))!==taskApplicable(result.sources,i)).map(i=>i.id));
   const moved=new Set(result.changes.filter(c=>c.collection==='items'&&c.before&&JSON.stringify(reminderAnchor(c.before))!==JSON.stringify(reminderAnchor(c.after))).map(c=>c.id));
-  const affected=reminders.filter(r=>(moved.has(r.item_id)||applicabilityChanged.has(r.item_id))&&r.enabled&&r.sent_generation!==r.generation);
-  const reminderImpact={mine:affected.filter(r=>r.user_id===user.id).map(r=>({id:r.id,item_id:r.item_id,version:r.version,action:applicabilityChanged.has(r.item_id)?'recheck_applicability':'recalculate_date'})),others_count:affected.filter(r=>r.user_id!==user.id).length};
+  const changedDeadline=id=>{
+    const before=deadlineTarget(snapshot.sources,id,undefined,now),after=deadlineTarget(result.sources,id,undefined,now);
+    return JSON.stringify([reminderAnchor(before),before?._applicable,before?._reminder_timezone])!==JSON.stringify([reminderAnchor(after),after?._applicable,after?._reminder_timezone]);
+  };
+  const affected=reminders.filter(r=>(r.deadline_id?changedDeadline(r.deadline_id):moved.has(r.item_id)||applicabilityChanged.has(r.item_id))&&r.enabled&&r.sent_generation!==r.generation);
+  const reminderImpact={mine:affected.filter(r=>r.user_id===user.id).map(r=>({id:r.id,...(r.deadline_id?{deadline_id:r.deadline_id}:{item_id:r.item_id}),version:r.version,action:applicabilityChanged.has(r.item_id)?'recheck_applicability':'recalculate_date'})),others_count:affected.filter(r=>r.user_id!==user.id).length};
   return {snapshot,result,reminderImpact,hash,beforeDerived,commands,assetExpiry:Math.min(...assets.map(a=>a.expires_at??Infinity))};
 }
 export function readModel3(db,user,now=Date.now()){
@@ -88,7 +95,7 @@ export function readModel3(db,user,now=Date.now()){
     authorizePlanning(db,user);requireModel3(db);
     const snapshot=readSources(db), s=snapshot.sources, derived=derivePlanning(s,now);
     return {schema_version:3,revision:snapshot.trip.planning_revision,timezone_revision:snapshot.trip.timezone_revision,
-      policy_version:5,evaluated_at:now,next_evaluation_at:derived.next_evaluation_at,capabilities:foundationCapabilities,...snapshot,
+      policy_version:6,evaluated_at:now,next_evaluation_at:derived.next_evaluation_at,capabilities:foundationCapabilities,...snapshot,
       working:{...resolveRoute(s),
         placement_ids:s.placements.filter(x=>activePlacement(s,x)).map(x=>x.id)},
       derived};
@@ -101,7 +108,7 @@ export function evaluatePlanning(db,user,body,now=Date.now()){
     if(body.choices!==undefined){
       if(body.version!==3)problem(400,'UNSUPPORTED_SCHEMA','Требуется версия 3.');
       const snapshot=readSources(db),s=domain(()=>comparisonSources(snapshot.sources,body.choices)),working=resolveRoute(snapshot.sources),viewed=resolveRoute(s);
-      return {schema_version:3,policy_version:5,context:'comparison',revision:snapshot.trip.planning_revision,viewed_choices:body.choices,working,viewed,derived:derivePlanning(s,now),route_impact:routeImpact(snapshot.sources,s,now),capabilities:foundationCapabilities};
+      return {schema_version:3,policy_version:6,context:'comparison',revision:snapshot.trip.planning_revision,viewed_choices:body.choices,working,viewed,derived:derivePlanning(s,now),route_impact:routeImpact(snapshot.sources,s,now),capabilities:foundationCapabilities};
     }
     const commands=commandBody(body),ids=allocate(commands),e=evaluate(db,user,commands,ids,now);
     return {schema_version:3,context:'preview',revision:e.snapshot.trip.planning_revision,stable_ids:ids,resolved_ids:e.result.resolved_ids,derived:e.result.derived,route_impact:e.result.route_impact,affected_references:e.result.affected_references,changes:e.result.changes,issues:e.result.issues,can_apply:e.result.can_apply,groups:e.result.groups,allowed_acknowledgements:e.result.allowed_acknowledgements,reminder_impact:e.reminderImpact,capabilities:foundationCapabilities};
@@ -164,6 +171,7 @@ function persist(db,user,e,{key,hash,changesetId=null,now}){
     const old=e.snapshot.sources.items.find(i=>i.id===item.id);if(!old)continue;
     refreshItemReminders(db,old,item,now,{beforeApplicable:old.kind==='task'?taskApplicable(e.snapshot.sources,old):old.archived_at==null,applicable:item.kind==='task'?taskApplicable(e.result.sources,item):item.archived_at==null});
   }
+  refreshDeadlineReminders(db,e.snapshot.sources,e.result.sources,now);
   const operationId=crypto.randomUUID(),result={schema_version:3,operation_id:operationId,revision:one(db,'SELECT planning_revision FROM trips WHERE id=?',TRIP).planning_revision,
     changed:changes.map(c=>({type:c.collection,id:c.id,version:c.after.version}))};
   insertRow(db,'planning_operations',{id:operationId,trip_id:TRIP,actor_id:user.id,idempotency_key:key,request_hash:hash,changeset_id:changesetId,result_json:JSON.stringify(result),applied_at:now});
