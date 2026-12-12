@@ -563,6 +563,11 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
   if(name==='month')return moveMonth(Number(id));
   if(name==='calendar')return setMobileCalendar(!display.calendarOpen);
   if(name==='filters')return render({filtersOpen:!display.filtersOpen});
+  if(name==='clear-search'){
+   render({search:''});
+   canvas.querySelector('#route-search').focus({preventScroll:true});
+   return;
+  }
   if(name==='clear-kind')return render({kind:''});
   if(name==='clear-state')return render({state:'active'});
   if(name==='clear-filters')return render({kind:'',state:'active',search:''});
@@ -615,6 +620,9 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
  };
  canvas.addEventListener('change',change);content.addEventListener('change',change);
  const search=e=>{if(e.target.matches('input[data-route-filter="search"]')&&!e.isComposing&&e.target.value!==display.search)render({search:e.target.value});};
+ canvas.addEventListener('pointerdown',e=>{
+  if(e.button===0&&document.activeElement?.id==='route-search'&&e.target.closest('.route-search-clear'))e.preventDefault();
+ });
  canvas.addEventListener('scroll',e=>{if(e.target.matches?.('.route-option-tabs'))syncOptionTabFade(e.target);},true);
  canvas.addEventListener('input',search);
  canvas.addEventListener('compositionend',search);

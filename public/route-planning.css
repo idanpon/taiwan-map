@@ -21,8 +21,13 @@
 .route-search-actions { display:contents; }
 .route-search-controls .planner-search { display:flex; align-items:center; padding-inline:12px; gap:8px; min-height:38px; margin:0; }
 .route-search-controls .planner-search:focus-within { outline-offset:-3px; }
-.route-search-controls .planner-search svg { width:16px; height:16px; flex:none; color:var(--ui-text-muted); }
-.route-search-controls .planner-search input { color:var(--ui-text); width:100%; min-width:0; font-size:var(--ui-text-body); }
+.route-search-controls .planner-search:has(.route-search-clear) { padding-inline-end:0; }
+.route-search-controls .planner-search:has(.route-search-clear:focus-visible) { outline:none; }
+.route-search-controls .planner-search>label { display:flex; margin:0; }
+.route-search-controls .planner-search>label svg { width:16px; height:16px; flex:none; color:var(--ui-text-muted); }
+.route-search-controls .planner-search input { flex:1; color:var(--ui-text); font-size:var(--ui-text-body); }
+.route-search-controls .planner-search input::-webkit-search-cancel-button { display:none; }
+.route-search-clear.ui-button { align-self:stretch; height:auto; min-height:0; margin-block:-1px; padding:0; outline-offset:-3px; }
 .route-filter-panel:not([hidden]) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) auto; gap:8px; align-items:end; background:var(--ui-surface-panel); border:1px solid var(--ui-border-panel); border-radius:var(--ui-radius-control); padding:var(--ui-space-3); }
 .route-filter-panel>label { display:grid; gap:4px; min-width:0; margin:0; color:var(--ui-text-muted); font-size:var(--ui-text-caption); }
 .route-filter-panel select { min-width:0; width:100%; }

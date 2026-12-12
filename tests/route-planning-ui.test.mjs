@@ -374,11 +374,13 @@ test('date focus keeps surrounding route groups and shares filters with calendar
  assert.doesNotMatch(focused,/Период маршрута/);
  assert.doesNotMatch(focused,/data-route-action="step-day"|class="route-agenda-heading"/);
  assert.match(focused,/class="route-search-controls"[^]*?class="route-more"[^]*?Билеты и брони/);
+ assert.doesNotMatch(focused,/data-route-action="clear-search"/);
  assert.deepEqual(calendarFacts(m,focusDay,{kind:'visit',state:'active'}),{count:0,housing:false});
  assert.equal(calendarFacts(m,focusDay,{kind:'stay',search:'TAIPEI 101',state:'active'}).housing,true);
  const unplanned=routeHtml(m,{...options,focusDay:'2035-01-08'});
  assert.match(unplanned,/data-route-date="2035-01-08"[^>]*>[^]*?<div class="route-empty"><p>На этот день планов нет<\/p><\/div><\/section>/);
  const empty=routeHtml(m,{...options,focusDay:'2035-01-05',kind:'transport',search:'несуществующий рейс'});
+ assert.match(empty,/data-route-action="clear-search" aria-label="Очистить поиск"/);
  assert.match(empty,/data-route-date="2035-01-05"/);
  assert.match(empty,/На эту дату нет совпадений/);
  assert.match(empty,/Календарь поездки/);
