@@ -95,6 +95,7 @@ export function documentRegistry(db,user,id=null,{history=false}={}){
     if(id&&!documents.length)problem(404,'DOCUMENT_UNAVAILABLE','Документ недоступен.');
     const result={documents:documents.map(d=>{const asset=d.asset_id?assetMetadata(db,one(db,'SELECT * FROM document_assets WHERE id=? AND trip_id=?',d.asset_id,TRIP)):null;return {...d,availability:d.kind==='link'?'external':asset.availability,asset,
       bindings:all(db,'SELECT * FROM booking_documents WHERE document_id=? ORDER BY id',d.id),
+      task_bindings:all(db,'SELECT * FROM planning_task_documents WHERE document_id=? ORDER BY id',d.id),
       content_url:d.kind==='file'?'/api/documents/'+d.id+'/content':null};})};
     if(id&&history)result.events=all(db,'SELECT e.id,e.action,e.created_at,e.actor_id,e.payload FROM planning_events e JOIN planning_document_event_refs r ON r.event_id=e.id WHERE r.document_id=? ORDER BY e.created_at,e.id',id).map(e=>({...e,payload:JSON.parse(e.payload)}));
     return result;

@@ -1,3 +1,6 @@
+import {rememberedTicketFit} from './planning-ticket-reviews.js';
+import {plannedNights,bookedNights} from './planning-stay-nights.js';
+export {nights} from './planning-stay-nights.js';
 import {taskConditions} from './planning-preparation-graph.js';
 // Deterministic projection of explicit links. No network, AI, persistence or implicit clock.
 import { dayInZone } from './planning-model.js';
@@ -7,12 +10,6 @@ export const live = row => row && row.archived_at == null;
 const rows = (s, key) => (s[key] || []).filter(live);
 const terms = service => JSON.parse(service.terms_json);
 const endStates = ['cancelled', 'expired', 'superseded'];
-export function nights(start, end) {
-  if (!start || !end || start >= end) return [];
-  const count = (Date.parse(end)-Date.parse(start))/86400000;
-  if (!Number.isInteger(count) || count > 3660) return [];
-  return Array.from({length:count}, (_,i)=>new Date(Date.parse(start)+i*86400000).toISOString().slice(0,10));
-}
 export function activePlacement(s, p) {
   const item=s.items.find(i=>i.id===p?.item_id), scope=s.scopes.find(x=>x.id===p?.scope_id);
   return live(p)&&live(item)&&item.state!=='cancelled'&&p.participation==='included'&&live(scope)&&scopeActive(s,scope.id);
@@ -27,7 +24,8 @@ export function taskApplicable(s, task) {
   const scope=s.scopes.find(x=>x.id===task.activation_scope_id);
   if (!live(scope)||!scopeActive(s,scope.id)) return false;
   if (task.task_activation!=='linked_needs') return true;
-  return rows(s,'need_tasks').some(l=>l.task_id===task.id&&rows(s,'needs').some(n=>n.id===l.need_id&&n.lifecycle==='active'&&activeNeedTargets(s,n).length));
+  const linked=new Set(rows(s,'need_tasks').filter(l=>l.task_id===task.id).map(l=>l.need_id));
+  return rows(s,'needs').some(n=>(linked.has(n.id)||n.purchase_task_id===task.id)&&n.lifecycle==='active'&&activeNeedTargets(s,n).length);
 }
 export function serviceState(service, now) {
   return service.state==='held'&&service.hold_expires_at!==null&&service.hold_expires_at<=now?'expired':service.state;
@@ -45,7 +43,13 @@ export function placeMatchContext(s, needId, serviceId) {
   return JSON.stringify({service:serviceId,places:ordered(rows(s,'service_places').filter(l=>l.service_id===serviceId&&l.role!=='reference')),
     targets:rows(s,'need_targets').filter(t=>t.need_id===needId).map(t=>[t.placement_id,ordered(rows(s,'placement_places').filter(l=>l.placement_id===t.placement_id&&l.role!=='reference'&&l.selection==='chosen'))]).sort((a,b)=>compare(a[0],b[0]))});
 }
-function matchPlace(s, p, service, link) {
+// Missing details can inherit the exact route context confirmed when saving the ticket.
+export function ticketPlacementContext(s,p,kind) {
+  const endpoints=rolesFor(kind).map(role=>places(s,'placement_places','placement_id',p.id,role)
+    .map(l=>JSON.stringify([l.place_id,l.label_snapshot])).sort());
+  return JSON.stringify([p.id,p.precision,p.starts_at,p.ends_at,p.date_start,p.date_end,p.start_timezone,p.end_timezone,p.part_of_day,endpoints]);
+}
+export function matchPlace(s, p, service, link) {
   let unknown=false,unverifiable=false;
   for (const role of rolesFor(service.kind)) {
     const a=places(s,'placement_places','placement_id',p.id,role),b=places(s,'service_places','service_id',service.id,role);
@@ -58,9 +62,9 @@ function matchPlace(s, p, service, link) {
   if(unknown&&!unverifiable&&link.place_match_override==='verified'&&link.place_match_context_hash===placeMatchContext(s,link.need_id,service.id))return 'match';
   return unknown?'unknown':'match';
 }
-function matchTime(p, service, night) {
+export function matchTime(p, service, night) {
   if(service.validity==='unknown')return 'unknown';
-  if(service.kind==='stay')return night&&service.date_start&&service.date_end?(night>=service.date_start&&night<service.date_end?(p.start_timezone===service.start_timezone?'match':'unknown'):'mismatch'):'unknown';
+  if(service.kind==='stay')return night&&service.date_start&&service.date_end?(bookedNights(service).includes(night)?(p.start_timezone===service.start_timezone?'match':'unknown'):'mismatch'):'unknown';
   if(service.validity==='date_range'){
     if(!p.starts_at&&p.start_timezone!==service.start_timezone)return 'unknown';
     const date=p.starts_at&&service.start_timezone?dayInZone(p.starts_at,service.start_timezone):p.date_start;
@@ -89,15 +93,21 @@ function candidate(s,need,p,link,service,night,now) {
   const state=serviceState(service,now), item=s.items.find(i=>i.id===p.item_id);
   const kind={admission:'admission',accommodation:'stay',transport:'transport'}[need.kind],criteria=JSON.parse(need.criteria_json);
   const stateMatch=state==='confirmed'||(state==='used'&&item.state==='done'&&item.completed_at!=null&&item.completed_at<=now);
+  const purchase=service.purchased_for_task_id||need.purchase_task_id;
   const q=link.allocated_units??(need.required_units!=null&&service.capacity_units!=null?Math.min(need.required_units,service.capacity_units):need.required_units);
-  return {need_id:need.id,placement_id:p.id,service_id:service.id,link_id:link.id,night,occurrence:occurrence(s,p,service,night),units:q,
+  const t=terms(service),sameContext=t.route_context&&t.route_context===ticketPlacementContext(s,p,service.kind);
+  const review=service.kind==='stay'?null:rememberedTicketFit(s,p,service);
+  const time=matchTime(p,service,night),place=matchPlace(s,p,service,link);
+  const pending=Boolean(night&&s.service_tasks.some(l=>live(l)&&l.service_id===service.id&&l.stay_followup_json&&
+    s.items.some(t=>live(t)&&t.id===l.task_id&&t.state==='in_progress')&&JSON.parse(l.stay_followup_json).sent?.includes(night)));
+  return {need_id:need.id,placement_id:p.id,service_id:service.id,link_id:link.id,night,pending,occurrence:occurrence(s,p,service,night),units:q??(purchase?1:null),incomplete:review===null&&Boolean(t.ticket_incomplete),
     kind:service.kind===kind&&(!criteria.allowed_service_kinds?.length||criteria.allowed_service_kinds.includes(service.kind))?'match':'mismatch',
     state:stateMatch?'match':state==='held'||state==='pending'?'unknown':'mismatch',
-    time:matchTime(p,service,night),place:matchPlace(s,p,service,link),
-    quantity:need.unit_type==='unspecified'||service.unit_type==='unspecified'||q==null||service.capacity_units==null||need.required_units==null?'unknown':need.unit_type===service.unit_type?'match':'mismatch'};
+    time:review===0?'mismatch':(review===1||sameContext)&&time==='unknown'?'match':time,place:(review===1||sameContext||service.kind==='stay'&&service.purchased_for_task_id)&&place==='unknown'?'match':place,
+    quantity:purchase&&(need.required_units==null||service.purchased_for_task_id)?'match':need.unit_type==='unspecified'||service.unit_type==='unspecified'||q==null||service.capacity_units==null||need.required_units==null?'unknown':need.unit_type===service.unit_type?'match':'mismatch'};
 }
 
-export function derivePreparation(s, now) {
+export function derivePreparation(s, now, {usePurchaseState=true}={}) {
   const issues=[],needs=[],candidates=[],coverage=[],services=[],tasks=[],timeReasons=[];
   const issue=(code,refs,severity='warning')=>issues.push({code,severity,refs});
   // Build all demands before resolving capacity, so separate needs cannot spend one ticket twice.
@@ -115,7 +125,7 @@ export function derivePreparation(s, now) {
         const results=rows(s,'need_task_results').filter(l=>l.need_id===need.id).map(l=>s.items.find(t=>t.id===l.task_id));
         target.status=results.length&&results.every(t=>live(t)&&t.state==='done')?'satisfied':'missing';continue;
       }
-      const days=need.kind==='accommodation'?nights(p.date_start,p.date_end):[null];
+      const days=need.kind==='accommodation'?plannedNights(p):[null];
       if(!days.length){target.status='unknown';continue;}
       for(const night of days){
         const exempt=night&&rows(s,'need_exemptions').some(e=>e.need_id===need.id&&e.placement_id===p.id&&night>=e.date_start&&night<e.date_end);
@@ -123,6 +133,8 @@ export function derivePreparation(s, now) {
         if(exempt)continue;
         for(const link of rows(s,'need_services').filter(l=>l.need_id===need.id)){
           const service=rows(s,'services').find(x=>x.id===link.service_id);if(!service)continue;
+          const slot=terms(service).ticket_slot;
+          if(slot?.need_id===need.id&&slot.placement_id!==p.id)continue;
           const c=candidate(s,need,p,link,service,night,now);candidates.push(c);unit.candidates.push(c);
         }
       }
@@ -130,7 +142,7 @@ export function derivePreparation(s, now) {
   }
   for(const service of rows(s,'services')){
     const t=terms(service),state=serviceState(service,now);
-    const uses=candidates.filter(c=>c.service_id===service.id&&c.kind==='match'&&c.time!=='mismatch'&&c.place!=='mismatch'&&c.state!=='mismatch');
+    const uses=candidates.filter(c=>c.service_id===service.id&&!c.incomplete&&c.kind==='match'&&c.time!=='mismatch'&&c.place!=='mismatch'&&c.state!=='mismatch');
     const unique=new Map();
     for(const c of uses)unique.set(c.need_id+':'+c.occurrence,c);
     const allUses=[...unique.values()],distinct=[...new Set(allUses.map(c=>c.occurrence))];
@@ -140,7 +152,7 @@ export function derivePreparation(s, now) {
     for(const c of allUses){const key=service.kind==='stay'||shared?c.occurrence:'single';if(!buckets.has(key))buckets.set(key,[]);buckets.get(key).push(c);}
     for(const bucket of buckets.values()){
       const over=service.capacity_units!==null&&bucket.reduce((a,c)=>a+(c.units||0),0)>service.capacity_units;
-      const uncertain=service.capacity_units==null||bucket.some(c=>c.units==null||c.quantity==='unknown');
+      const uncertain=service.capacity_units==null&&!service.purchased_for_task_id||bucket.some(c=>c.units==null||c.quantity==='unknown');
       const affected=new Set(bucket.map(c=>c.need_id+':'+c.occurrence));
       for(const c of uses.filter(c=>affected.has(c.need_id+':'+c.occurrence))){if(over)c.quantity='mismatch';else if(uncertain&&c.quantity!=='mismatch')c.quantity='unknown';}
       if(over)issue('SERVICE_OVERALLOCATED',{service_id:service.id,need_ids:[...new Set(bucket.map(c=>c.need_id))]});
@@ -151,7 +163,7 @@ export function derivePreparation(s, now) {
     }
     const compatible=uses.filter(c=>c.state==='match'&&c.time==='match'&&c.place==='match'&&c.quantity!=='mismatch');
     const usedNights=[...new Set(compatible.map(c=>c.night).filter(Boolean))].sort();
-    const allNights=service.kind==='stay'?nights(service.date_start,service.date_end):[];
+    const allNights=service.kind==='stay'?bookedNights(service):[];
     const unused=allNights.filter(n=>!usedNights.includes(n));
     const links=rows(s,'need_services').filter(l=>l.service_id===service.id);
     const taskIds=rows(s,'service_tasks').filter(l=>l.service_id===service.id).map(l=>l.task_id);
@@ -177,26 +189,52 @@ export function derivePreparation(s, now) {
     for(const target of n.targets){
       for(const unit of target.units){
         if(unit.status==='waived')continue;
-        const good=unit.candidates.filter(c=>[c.kind,c.state,c.time,c.place,c.quantity].every(x=>x==='match'));
-        const uncertain=unit.candidates.some(c=>![c.kind,c.state,c.time,c.place,c.quantity].includes('mismatch')&&[c.state,c.time,c.place,c.quantity].includes('unknown'));
+        const assessable=unit.candidates.filter(c=>!c.incomplete);
+        const good=assessable.filter(c=>!c.pending&&[c.kind,c.state,c.time,c.place,c.quantity].every(x=>x==='match'));
+        const uncertain=assessable.some(c=>![c.kind,c.state,c.time,c.place,c.quantity].includes('mismatch')&&(c.pending||[c.state,c.time,c.place,c.quantity].includes('unknown')));
         const amount=good.reduce((sum,c)=>sum+c.units,0);
         unit.covered_units=amount;unit.required_units=need.required_units;
-        unit.status=amount>0&&need.required_units!=null&&amount>=need.required_units?'satisfied':amount>0?'partial':uncertain?'unknown':unit.candidates.some(c=>c.state!=='mismatch')?'mismatch':'missing';
+        const required=need.required_units??(need.purchase_task_id?1:null);
+        unit.status=amount>0&&required!=null&&amount>=required?'satisfied':amount>0?'partial':uncertain?'unknown':assessable.some(c=>c.state!=='mismatch')?'mismatch':'missing';
         // Housing marker represents a real confirmed place/night, not group quantity readiness.
-        if(need.kind==='accommodation')for(const c of unit.candidates.filter(c=>c.kind==='match'&&c.state==='match'&&c.time==='match'&&c.place==='match'&&c.quantity!=='mismatch')){
+        if(need.kind==='accommodation')for(const c of unit.candidates.filter(c=>!c.pending&&c.kind==='match'&&c.state==='match'&&c.time==='match'&&c.place==='match'&&c.quantity!=='mismatch')){
           for(const location of places(s,'service_places','service_id',c.service_id,'lodging').filter(l=>l.place_id))coverage.push({placement_id:target.placement_id,need_id:need.id,service_id:c.service_id,place_id:location.place_id,night:unit.night,quantity_status:c.quantity});
         }
       }
       if(target.units.length)target.status=aggregate(target.units.map(u=>u.status));
+      if(usePurchaseState&&need.purchase_task_id){
+        const task=rows(s,'items').find(t=>t.id===need.purchase_task_id);
+        const concrete=target.units.some(u=>u.candidates.length);
+        const awaitingChange=rows(s,'reschedule_requests').some(r=>r.placement_id===target.placement_id&&r.state==='open'&&
+          (r.ticket_subjects_json==null||JSON.parse(r.ticket_subjects_json).some(subject=>subject.need_ids.includes(need.id)))&&
+          rows(s,'items').some(t=>t.id===r.task_id&&t.state!=='done'));
+        const recordedPurchases=target.units.flatMap(u=>u.candidates).every(c=>{
+          const service=s.services.find(v=>v.id===c.service_id);
+          return service?.purchased_for_task_id&&service.validity==='unknown';
+        });
+        if((awaitingChange||task?.state!=='done')&&target.status==='mismatch'&&recordedPurchases)target.status='missing';
+        else if(awaitingChange&&target.status==='satisfied')target.status='unknown';
+        else if(task?.state!=='done'){
+          if(!concrete||target.status==='satisfied')target.status='missing';
+        }else if(!concrete&&!task.id.startsWith('ticket-purchase-'))target.status='satisfied';
+      }
       if(!['satisfied','waived'].includes(target.status))issue('NEED_'+target.status.toUpperCase(),{need_id:n.id,placement_id:target.placement_id});
     }
     n.status=aggregate(n.targets.map(t=>t.status));
   }
   for(const task of rows(s,'items').filter(i=>i.kind==='task')){
     const conditions=taskConditions(s,task.id),unmet=conditions.filter(e=>!e.satisfied&&!e.exception),missing=unmet.map(e=>e.from);
-    tasks.push({id:task.id,state:task.state,applicable:taskApplicable(s,task),blocked_by:missing,blocked_by_decisions:unmet.filter(e=>s.items.find(i=>i.id===e.from)?.kind==='decision').map(e=>({decision_id:e.from,required_option_id:e.option})),
+    const needIds=[...new Set([...rows(s,'need_tasks').filter(l=>l.task_id===task.id).map(l=>l.need_id),
+      ...rows(s,'needs').filter(n=>n.purchase_task_id===task.id).map(n=>n.id)])];
+    const ticketNeeds=new Set(rows(s,'needs').filter(n=>needIds.includes(n.id)&&n.lifecycle==='active'&&['admission','transport','accommodation'].includes(n.kind)).map(n=>n.id));
+    const ticketPlacementIds=new Set([
+      ...rows(s,'need_targets').filter(l=>ticketNeeds.has(l.need_id)).map(l=>l.placement_id),
+      ...rows(s,'reschedule_requests').filter(r=>r.task_id===task.id&&r.state==='open').map(r=>r.placement_id)
+    ]);
+    const ticketPlacements=rows(s,'placements').filter(p=>ticketPlacementIds.has(p.id)&&activePlacement(s,p)).map(p=>p.id);
+    tasks.push({id:task.id,state:task.state,applicable:taskApplicable(s,task),ticket_placement_ids:ticketPlacements,blocked_by:missing,blocked_by_decisions:unmet.filter(e=>s.items.find(i=>i.id===e.from)?.kind==='decision').map(e=>({decision_id:e.from,required_option_id:e.option})),
       completion_exceptions:conditions.filter(e=>e.exception).map(e=>e.exception.id),
-      need_ids:rows(s,'need_tasks').filter(l=>l.task_id===task.id).map(l=>l.need_id),service_ids:rows(s,'service_tasks').filter(l=>l.task_id===task.id).map(l=>l.service_id)});
+      need_ids:needIds,service_ids:rows(s,'service_tasks').filter(l=>l.task_id===task.id).map(l=>l.service_id)});
     if(task.state==='done'&&missing.length)issue('COMPLETED_TASK_PREREQUISITE_CHANGED',{task_id:task.id,required_task_ids:missing});
     const target=rows(s,'deadlines').find(d=>d.task_id===task.id&&d.kind==='target');
     const serviceIds=new Set(rows(s,'service_tasks').filter(l=>l.task_id===task.id).map(l=>l.service_id));

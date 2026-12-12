@@ -25,5 +25,5 @@ test('satisfied need and cancelled coverage use different readiness signals, con
  f.write([f.change('services',ids.ticket.service,'set_service_state',{state:'cancelled',reason:'Демонстрационная отмена'})]);
  const model=f.model();assert.notEqual(model.derived.needs.find(n=>n.id===ids.ticketNeed.need).status,'satisfied');
  assert.match(detail(model,'need',ids.ticketNeed.need,true).html,/data-tone="warning"/);
- assert.match(detail(model,'placement',ids.tower.placement,true).html,/Нужна подготовка|Нужна проверка/);
+ assert.match(detail(model,'placement',ids.tower.placement,true).html,/Нужны билеты/);
 });

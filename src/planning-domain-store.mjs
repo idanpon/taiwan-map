@@ -5,9 +5,10 @@ import { sharedAssetMetadata } from './document-assets.mjs';
 
 export const sourceTables = {
   preparation_links:'planning_preparation_links',task_completion_exceptions:'planning_task_completion_exceptions',
-  documents:'documents', booking_documents:'booking_documents',
+  documents:'documents', booking_documents:'booking_documents', task_documents:'planning_task_documents',
   items: 'planning_items', scopes: 'planning_scopes', placements: 'planning_placements',
   placement_places: 'planning_placement_places', constraints: 'planning_time_constraints',
+  ticket_reviews: 'planning_ticket_reviews',
   bookings: 'bookings', services: 'booking_services', service_places: 'booking_service_places',
   needs: 'planning_needs', need_targets: 'planning_need_targets', need_services: 'planning_need_services',
   deadlines: 'planning_deadlines', deadline_rules: 'planning_deadline_rules',

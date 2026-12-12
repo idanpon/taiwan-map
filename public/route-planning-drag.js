@@ -1,0 +1,219 @@
+import {installPlanningDrag} from './planning-drag.js';
+import {byId} from './route-planning-model.js';
+import {routeDropGhost,routeDropMarker} from './route-drop-target.js';
+import {planRouteDrop,routeDropClock} from './route-drop-plan.js';
+import {escapeHtml as esc} from './client-runtime.js';
+import {itemAppearance,routeIcon as icon} from './route-ui.js';
+
+const elements=(node,selector)=>[...node.querySelectorAll(selector)];
+const element=html=>{const t=document.createElement('template');t.innerHTML=html;return t.content.firstElementChild;};
+const lanes='.route-list-day,.route-option-date';
+const cardSelector=':scope>.route-card,:scope>.route-decision';
+
+export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable,enabled,moveMonth,pickDay,commit,toast,editStay}){
+ const records=new Map(),decorated=new Map(),emptyBranches=new Set(),calendarTargets=new Map();
+ let source=null,sourceContext=null,active=null,released=null,hover=null,hoverTimer=0,nav='',navTimer=0;
+ const sources=()=>getModel().sources;
+ const selectedName=()=>byId(sources(),'items',source.item_id)?.title||'Пункт маршрута';
+ const appearance=()=>itemAppearance(sources(),byId(sources(),'items',source.item_id),source);
+ const cardFor=id=>canvas.querySelector(`[data-placement="${CSS.escape(id)}"]`);
+ const currentDay=()=>getDay()||source?.date_start;
+
+ function sync(){
+  for(const card of elements(canvas,'.route-agenda [data-placement]')){
+   const p=byId(sources(),'placements',card.dataset.placement),i=byId(sources(),'items',p?.item_id);
+   if(!editable()||p?.participation!=='included'||['done','cancelled'].includes(i?.state))continue;
+   const open=card.querySelector(':scope>.route-card-open');
+   card.dataset.dragItem=p.id;open.dataset.item=p.id;
+   if(i.kind==='stay'){
+    open.title='Даты проживания меняются в карточке';
+    card.dataset.dragBlocked='';
+   }
+  }
+  for(const day of elements(canvas,'.route-month-day'))day.dataset.dropDay=day.dataset.id;
+  if(source){
+   source=byId(sources(),'placements',source.id);
+   if(source)register();else clear();
+  }
+ }
+ function laneContext(lane){
+  const enclosing=lane.closest('.route-decision');
+  const decisionId=enclosing?.dataset.decisionId||null;
+  const decision=byId(sources(),'decisions',decisionId);
+  const optionId=enclosing?.querySelector(':scope>header [role="tab"][aria-selected="true"]')?.dataset.id.split(':').at(-1)||
+   decision?.working_option_id||sources().options.find(o=>o.item_id===decisionId&&o.archived_at==null)?.id;
+  return {day:lane.dataset.routeBranchDate||lane.dataset.routeDate,decisionId,optionId};
+ }
+ function paint(record,visible){
+  const {node,marker,empty}=record;
+  node.toggleAttribute('data-active-drop',visible);
+  if(empty)node.querySelector('p')?.setAttribute('aria-hidden',String(visible));
+  marker.hidden=!visible;
+  if(!visible)return;
+  const {fit}=record;
+  marker.innerHTML=(empty?'<strong>Перенести на этот день</strong>':'')+routeDropMarker({
+   layout:'line',title:selectedName(),status:fit.status,
+   label:fit.status==='blocked'?fit.reason:'',value:fit.status==='blocked'?'Перенос недоступен':fit.status==='short'?'Доступно '+fit.available+' мин':routeDropClock(fit.preview)
+  });
+ }
+ function runSource(id){
+  source=byId(sources(),'placements',id);
+  const card=cardFor(id),lane=card?.closest(lanes);
+  sourceContext=lane?{...laneContext(lane),shared:Boolean(card.querySelector('.route-shared-option'))}:null;
+  return source;
+ }
+ function targetFit(context){return planRouteDrop(getModel(),source,{...context,sourceContext},getZone());}
+ function addTarget(lane,context,{prev,next,empty}={}){
+  const query={...context,prev,next};let calculated;
+  const node=empty||element('<div class="route-drop-gap"></div>');
+  const marker=element('<div class="route-drop-place" hidden></div>');
+  const record={node,marker,empty,get fit(){return calculated??=targetFit(query);}};
+  if(!empty){if(prev)node.dataset.dropPrevious='';if(next)node.dataset.dropNext='';lane.insertBefore(node,next||null);}
+  else node.classList.add('route-drop-empty');
+  node.append(marker);
+  records.set(node,record);
+ }
+ function combineCard(card,context){
+  if(card.dataset.kind==='stay'||context.decisionId||!card.dataset.placement||card.dataset.placement===source.id||sourceContext?.decisionId||decorated.has(card))return;
+  const query={...context,combineId:card.dataset.placement};let calculated;
+  const cue=element('<span class="route-drop-combine-cue"></span>');
+  decorated.set(card,{node:card,cue,get fit(){return calculated??=targetFit(query);}});
+  card.classList.add('route-drop-combine-target');
+  card.append(cue);
+ }
+ function register(){
+  const agenda=canvas.querySelector('.route-agenda');
+  if(!agenda)return;
+  for(const panel of elements(agenda,'.route-option-viewport')){
+   if(panel.querySelector(':scope>.route-option-date'))continue;
+   const d=panel.closest('.route-decision');
+   const day=d.closest('[data-route-date]')?.dataset.routeDate||currentDay();
+   const lane=element(`<section class="route-option-date" data-route-branch-date="${esc(day)}"></section>`);
+   panel.append(lane);emptyBranches.add(lane);
+  }
+  for(const lane of elements(agenda,lanes)){
+   if(lane.dataset.manualMoveLane!==undefined)continue;
+   const context=laneContext(lane);
+   if(context.day==='9999')continue;
+   lane.dataset.manualMoveLane='';
+   lane.classList.add('route-drop-lane');
+   const cards=elements(lane,cardSelector),neighbors=cards.filter(c=>c.dataset.placement!==source.id&&c.dataset.kind!=='stay');
+   if(!neighbors.length){
+    const empty=lane.querySelector(':scope>.route-empty')||(cards.some(c=>c.dataset.placement===source.id)?null:element('<div class="route-empty"><p>'+ (cards.length?'Можно добавить пункт':'На этот день планов нет')+'</p></div>'));
+    if(empty&&!empty.isConnected){lane.append(empty);empty.dataset.syntheticDrop='';}
+    if(empty)addTarget(lane,context,{empty});
+   }else{
+    for(let i=0;i<=neighbors.length;i++)addTarget(lane,context,{prev:neighbors[i-1],next:neighbors[i]});
+    for(const card of neighbors)combineCard(card,context);
+   }
+  }
+ }
+ function clean(){
+  for(const [node,{empty,marker}] of records){
+   if(empty){node.removeAttribute('data-active-drop');node.classList.remove('route-drop-empty');node.querySelector('p')?.removeAttribute('aria-hidden');marker.remove();if(node.hasAttribute('data-synthetic-drop'))node.remove();}
+   else node.remove();
+  }
+  records.clear();
+  for(const [card,{cue}] of decorated){
+   card.removeAttribute('data-armed');card.classList.remove('route-drop-combine-target');cue.remove();
+  }
+  decorated.clear();
+  for(const lane of elements(canvas,'[data-manual-move-lane]')){lane.removeAttribute('data-manual-move-lane');lane.classList.remove('route-drop-lane');}
+  for(const lane of emptyBranches)lane.remove();
+  emptyBranches.clear();
+ }
+ function clearHover(){
+  clearTimeout(hoverTimer);hoverTimer=0;hover=null;
+  if(active?.cue)active.node.removeAttribute('data-armed');else if(active)paint(active,false);
+  active=null;
+ }
+ function stopNavigation(){clearTimeout(navTimer);navTimer=0;nav='';}
+ function clear(){
+  stopNavigation();clearHover();calendarTargets.clear();clean();
+  source=null;sourceContext=null;
+ }
+ const hitTarget=(hit,x,y)=>{
+  const ownGap=hit?.closest('.route-drop-gap,.route-drop-empty');
+  if(ownGap&&records.has(ownGap))return records.get(ownGap);
+  if(active&&!active.cue&&!active.empty){
+   const b=active.node.getBoundingClientRect();
+   if(x>=b.left&&x<=b.right&&y>=b.top-6&&y<=b.bottom+6)return active;
+  }
+  const card=hit?.closest('.route-card,.route-decision');
+  if(!card)return null;
+  const b=card.getBoundingClientRect();
+  const near=y<=b.top+6?card.previousElementSibling:y>=b.bottom-6?card.nextElementSibling:null;
+  return records.get(near)||decorated.get(card)||null;
+ };
+ function hoverCalendar(key,callback,repeats=false){
+  if(nav===key)return;
+  stopNavigation();nav=key;
+  const update=()=>{
+   if(nav!==key)return;
+   if(!repeats){callback();gesture.refreshTarget();return;}
+   callback();gesture.refreshTarget();
+   if(nav===key)navTimer=setTimeout(update,650);
+  };
+  navTimer=setTimeout(update,450);
+ }
+ const gesture=installPlanningDrag({surface:canvas,document,window,enabled,dropOutsideCalendar:true,
+  onBlocked(id,card){toast('Даты проживания меняются в карточке','neutral',{label:'Изменить даты',run:()=>editStay(id,card.dataset.stayDay)});},
+  makePreview(id){
+   clear();released=null;runSource(id);register();
+   return element(routeDropGhost({title:selectedName(),appearance:appearance()}));
+  },
+  onTarget(day,ghost,{hit,x,y}){
+   if(!source)return;
+   const button=hit?.closest('.route-month [data-route-action]');
+   if(button&&canvas.contains(button)){
+    clearHover();ghost.classList.remove('over-insertion-time');
+    if(button.dataset.routeAction==='month'){
+     const direction=Number(button.dataset.id);released=null;
+     hoverCalendar('month:'+direction,()=>moveMonth(direction,{gesture:true}),true);
+    }else{
+     const date=button.dataset.id;
+     hoverCalendar('day:'+date,()=>pickDay(date,{gesture:true}));
+     if(!calendarTargets.has(date)){
+      const isEmpty=!sources().placements.some(p=>p.id!==source.id&&p.archived_at==null&&p.participation==='included'&&p.date_start<=date&&(p.date_end||p.date_start)>=date);
+      const fit=isEmpty?targetFit({day:date}):null;
+      calendarTargets.set(date,fit&&!fit.noChange&&fit.status==='fits'?{fit}:null);
+     }
+     released=calendarTargets.get(date);
+    }
+    return;
+   }
+   stopNavigation();
+   const record=hitTarget(hit,x,y);
+   if(record!==(hover||active)){
+    clearHover();
+    if(record?.cue){
+     hover=record;
+     hoverTimer=setTimeout(()=>{
+      active=record;
+      const blocked=record.fit.status==='blocked';
+      record.node.dataset.armed=blocked?'blocked':'true';
+      record.cue.innerHTML=icon(blocked?'lock':'decision')+(blocked?'Перенос недоступен':'Создать выбор');
+      released=record;
+     },450);
+    }else if(record&&!record.fit.noChange){active=record;paint(record,true);}
+   }
+   released=active;
+   const time=active?.node.querySelector('.route-drop-time')?.getBoundingClientRect(),rect=ghost.getBoundingClientRect();
+   const covers=time&&rect.top<time.bottom&&rect.bottom>time.top&&rect.left<time.right&&rect.right>time.left;
+   ghost.classList.toggle('over-insertion-time',Boolean(covers));
+   if(covers){
+    ghost.style.setProperty('--drop-cutout-position',`${time.left-rect.left-4}px ${time.top-rect.top-4}px`);
+    ghost.style.setProperty('--drop-cutout-size',`${time.width+8}px ${time.height+8}px`);
+   }
+  },
+  onDragEnd(){if(released)released={...released,placement:source};clear();},
+  onDrop(){
+   const target=released;released=null;
+   if(!target)return;
+   if(target.fit.status==='blocked'){toast(target.fit.reason);return;}
+   return commit(target.placement,target.fit);
+  },
+  onError:e=>toast(e.message)
+ });
+ return {sync,beforeRender(){if(gesture.active)gesture.cancel();},reset(){gesture.cancel();clear();released=null;},get moving(){return gesture.claimed;}};
+}

@@ -7,6 +7,7 @@
 .planner-heading h1 { font-size: var(--ui-text-title); font-weight: 600; margin: 0; letter-spacing: -.5px; }
 .planner-heading p { margin: var(--ui-space-2) 0 0; font-size: var(--ui-text-caption); }
 .planner-heading-actions { justify-content: flex-end; }
+.planner-trip-edit-summary { display:none; }
 .planner-toolbar { margin-bottom: var(--ui-space-3); }
 .planner-toolbar .planner-search { display: flex; align-items: center; gap: var(--ui-space-2); width: 260px; padding-inline: var(--ui-space-3); }
 .planner-search input { width: 100%; min-width: 0; background: transparent; border: 0; padding: 10px 0; color: var(--ui-text); font: inherit; outline: none; }

@@ -8,6 +8,8 @@ import { assistantPage } from '../src/assistant-ui.mjs';
 import { appIcon } from './generate-icons.mjs';
 import { page, securityHeaders } from '../src/ui.mjs';
 import { assertBuildOutput } from './build-output.mjs';
+import { pdfAssetsDirectory, pdfAssetEntries, pdfPackageRoot } from '../src/pdf-preview-assets.mjs';
+import { pdfVersion } from '../public/route-pdf-preview.js';
 export async function buildPages({
   output = resolve('dist'),
   apiBase = '',
@@ -51,6 +53,9 @@ export async function buildPages({
   await rm(output, { recursive: true, force: true });
   await mkdir(output, { recursive: true });
   await cp(new URL('../public/', import.meta.url), output, { recursive: true });
+  const pdfPackage=JSON.parse(await readFile(resolve(pdfPackageRoot,'package.json'),'utf8'));
+  if(pdfPackage.version!==pdfVersion)throw new Error('Unexpected PDF.js version');
+  await Promise.all(pdfAssetEntries.map(entry=>cp(resolve(pdfPackageRoot,entry),resolve(output,pdfAssetsDirectory,entry),{recursive:true})));
   // Discover top-level assets so a new shared module cannot miss cache versioning.
   const assetNames = (await readdir(new URL('../public/', import.meta.url)))
     .filter((name) => /\.(?:js|css|webmanifest)$/.test(name))

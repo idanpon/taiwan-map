@@ -12,6 +12,7 @@ import { handle } from '../src/core.mjs';
 import { applicablePlanningIds } from '../src/planning-applicability.mjs';
 import { bookingRegistry } from '../src/planning-bookings.mjs';
 import { applyPlanningChange } from '../src/planning.mjs';
+import { choiceWindows } from '../public/planning-choice-windows.js';
 import { mkdtempSync,readdirSync,copyFileSync,mkdirSync,rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -42,6 +43,14 @@ function visit(key,day='07',start='05:00',end='06:00',scope){return [
   {key,type:'create_item',...(scope?{scope_id:scope}:{}),data:{kind:'visit',title:key,note:'Shared note '+key}},
   {key:key+'slot',type:'upsert_placement',id:ref(key,'placement'),expected_version:1,data:{precision:'exact',starts_at:time(day,start),ends_at:time(day,end),start_timezone:TZ,end_timezone:TZ}},
   {key:key+'place',type:'link_place',placement_id:ref(key,'placement'),expected_version:0,data:{role:'visit',place_id:'taipei-101'}}];}
+// Stored decisions from older versions can be nested even though new nested choices are rejected.
+function importedDecision(f,key,scope){
+ const nested=f.write(decision(key)),id=nested[key].decision;
+ run(f.db,'UPDATE planning_decisions SET scope_id=? WHERE id=?',scope,id);
+ run(f.db,'UPDATE planning_items SET activation_scope_id=? WHERE id=?',scope,id);
+ for(const child of [nested[key+'normal'],nested[key+'early']])run(f.db,'UPDATE planning_scopes SET parent_scope_id=? WHERE id=?',scope,child.scope);
+ return nested;
+}
 function adopt(f,item,placement,d,option){return f.change('items',item,'reassign_route_owner',{decision_id:d,mappings:[{placement_id:placement,option_id:option}],reason:'Make route alternatives'});}
 function scenario(f,{booked=true}={}){
   const ids=f.write([
@@ -79,6 +88,80 @@ test('route options use shared item identities and comparison is read-only acros
   assert.equal(view.derived.needs.find(n=>n.id===ids.trainNeed.need).status,'mismatch');
 });
 
+test('manual placement cannot cross two choice windows or expand through a neighbour',async t=>{
+  const f=await fixture(t);
+  const ids=f.write([...decision('first'),...decision('second'),
+    ...visit('gallery','07','01:00','02:00'),...visit('concert','07','04:00','05:00'),...visit('museum','07','06:00','07:00')]);
+  f.write([
+    {...adopt(f,ids.gallery.item,ids.gallery.placement,ids.first.decision,ids.firstnormal.option),key:'ownGallery'},
+    {...adopt(f,ids.concert.item,ids.concert.placement,ids.second.decision,ids.secondnormal.option),key:'ownConcert'}
+  ]);
+  const before=fingerprint(f.sources());
+  const slot=(id,start,end,key='slot')=>f.change('placements',id,'upsert_placement',{
+    key,manual_route:true,data:{starts_at:time('07',start),ends_at:time('07',end)}
+  });
+  assert.throws(()=>f.preview([slot(ids.museum.placement,'01:45','04:15')]),code('ROUTE_MULTIPLE_CHOICES'));
+  const copy={
+    key:'copy',type:'add_variant_placement',item_id:ids.gallery.item,source_placement_id:ids.gallery.placement,
+    option_id:ids.firstearly.option,expected_version:f.row('items',ids.gallery.item).version
+  };
+  const copyTime=(start,end)=>({key:'time',type:'upsert_placement',id:ref('copy','placement'),expected_version:1,
+    manual_route:true,data:{starts_at:time('07',start),ends_at:time('07',end)}});
+  assert.throws(()=>f.preview([copy,copyTime('05:30','06:30')]),code('ROUTE_CHOICE_OVERLAP'));
+  assert.throws(()=>f.preview([{...decision('nested',ids.firstnormal.scope)[0],manual_route:true}]),code('NESTED_ROUTE_CHOICE'));
+  assert.equal(fingerprint(f.sources()),before);
+  const saved=f.write([copy,copyTime('03:00','04:00')]);
+  assert.equal(f.row('placements',saved.copy.placement).ends_at,time('07','04:00'));
+});
+
+test('manual options protect blank drafts and retain editable approved entries and former alternatives',async t=>{
+  const f=await fixture(t);
+  const ids=f.write([...decision(),...visit('park','07','01:00','02:00'),...visit('library','07','04:00','05:00')]);
+  const d=ids.route.decision,a=ids.routenormal.option,b=ids.routeearly.option;
+  const choose=(o,allow_empty=false)=>({...f.choose(d,o),manual_route:true,allow_empty});
+  const park=ids.park.placement,library=ids.library.placement;
+  f.write([adopt(f,ids.park.item,park,d,a)]);
+  assert.throws(()=>f.preview([choose(b)]),code('EMPTY_OPTION_CONFIRMATION'));
+  f.write([choose(b,true)]);
+  assert.equal(f.row('decisions',d).working_option_id,b);
+  f.write([adopt(f,ids.library.item,library,d,b)]);
+  f.write([choose(a),f.change('decisions',d,'accept_decision',{key:'approve'})]);
+  const slot=(id,start,end)=>f.change('placements',id,'upsert_placement',{manual_route:true,
+    data:{starts_at:time('07',start),ends_at:time('07',end)}});
+  f.write([slot(park,'02:30','03:30')]);
+  assert.equal(f.row('decisions',d).resolution,'accepted');
+  const restore={...adopt(f,ids.library.item,library,null,null),manual_route:true};
+  assert.throws(()=>f.preview([restore,{...slot(library,'03:00','04:00'),key:'time'}]),code('ROUTE_TIME_CONFLICT'));
+  f.write([restore]);
+  assert.equal(f.row('items',ids.library.item).route_owner_decision_id,null);
+  assert.equal(f.row('decisions',d).accepted_option_id,a);
+  assert.equal(f.row('placements',park).starts_at,time('07','02:30'));
+  assert(f.model().working.scope_ids.includes(f.row('placements',library).scope_id));
+});
+
+test('identical placements share an event while only differences set the choice bounds',async t=>{
+  const f=await fixture(t);
+  const ids=f.write([...decision(),...visit('lunch','07','02:00','02:30'),...visit('gallery','07','07:00','08:00')]);
+  const d=ids.route.decision,a=ids.routenormal.option,b=ids.routeearly.option;
+  f.write([
+    {...adopt(f,ids.lunch.item,ids.lunch.placement,d,a),key:'ownLunch'},
+    {...adopt(f,ids.gallery.item,ids.gallery.placement,d,b),key:'ownGallery'},
+    f.choose(d,a)
+  ]);
+  const {copy}=f.write([{key:'copy',type:'add_variant_placement',item_id:ids.lunch.item,source_placement_id:ids.lunch.placement,
+    option_id:b,expected_version:f.row('items',ids.lunch.item).version}]);
+  const window=()=>choiceWindows(f.sources(),TZ).find(window=>window.id===d);
+  assert.equal(window().start,Date.parse(time('07','07:00')));
+  f.write([f.change('placements',copy.placement,'upsert_placement',{manual_route:true,
+    data:{starts_at:time('07','03:00'),ends_at:time('07','03:30')}})]);
+  assert.equal(window().start,Date.parse(time('07','02:00')));
+  assert.equal(f.row('placements',ids.lunch.placement).starts_at,time('07','02:00'));
+  assert.equal(f.row('placements',copy.placement).item_id,ids.lunch.item);
+  f.write([f.change('placements',copy.placement,'upsert_placement',{manual_route:true,
+    data:{starts_at:time('07','02:00'),ends_at:time('07','02:30'),intended_duration_minutes:30}})]);
+  assert.equal(window().start,Date.parse(time('07','07:00')));
+});
+
 test('reopen and switch keep actual tickets, partial hotel obligations and completed purchases; returning rereads cancellations',async t=>{
   const f=await fixture(t),ids=scenario(f);f.write([f.change('decisions',ids.route.decision,'accept_decision')]);
   assert.throws(()=>f.preview([f.choose(ids.route.decision,ids.routeearly.option)]),code('REOPEN_REQUIRED'));
@@ -94,6 +177,43 @@ test('reopen and switch keep actual tickets, partial hotel obligations and compl
   assert.equal(f.model().derived.needs.find(n=>n.id===ids.trainNeed.need).status,'missing');assert.equal(f.row('items',ids.trainPrep.item).state,'done');
 });
 
+test('one decision holds ten live options across add, copy and restore, including atomic replacements',async t=>{
+  const f=await fixture(t);
+  const ids=f.write([...decision('first'),...decision('second')]);
+  const first=ids.first.decision,second=ids.second.decision,original=ids.firstnormal.option;
+  const add=(key,id=first)=>({key,type:'add_option',decision_id:id,expected_version:f.row('decisions',id).version,data:{label:key}});
+  const count=id=>f.sources().options.filter(o=>o.item_id===id&&o.archived_at==null).length;
+  const atLimit=e=>code('DECISION_OPTION_LIMIT')(e)&&e.details.refs.some(r=>r.type==='decision'&&r.id===first);
+  f.write(Array.from({length:7},(_,i)=>add('empty'+i)));
+  assert.throws(()=>f.preview([add('tenth'),add('eleventh')]),atLimit);
+  assert.equal(count(first),9);
+  const competing=f.preview([add('otherTenth')]);
+  const tenth=f.write([add('tenth')]).tenth.option;
+  assert.throws(()=>f.apply(competing),code('PREVIEW_STALE'));
+  assert.throws(()=>f.preview([add('eleventh')]),atLimit);
+  assert.throws(()=>f.preview([f.change('options',original,'copy_option',{data:{}})]),atLimit);
+  const swapped=f.write([add('replacement'),f.change('options',tenth,'archive_option')]);
+  assert.throws(()=>f.preview([f.change('options',tenth,'restore_option')]),atLimit);
+  f.write([f.change('options',swapped.replacement.option,'archive_option'),f.change('options',tenth,'restore_option',{key:'restore'})]);
+  f.write([add('independent',second)]);
+  const museum=f.write([{key:'museum',type:'create_item',data:{kind:'visit',title:'Museum'}}]).museum;
+  f.write([adopt(f,museum.item,museum.placement,first,original)]);
+  f.write([{key:'sameMuseum',type:'add_variant_placement',expected_version:f.row('items',museum.item).version,
+    item_id:museum.item,source_placement_id:museum.placement,option_id:ids.firstearly.option}]);
+  assert.equal(f.sources().placements.filter(p=>p.item_id===museum.item&&p.archived_at==null).length,2);
+  assert.equal(count(first),10);
+  assert.equal(count(second),3);
+
+  // Simulate reading a decision saved with eleven live options under the previous rules.
+  const old=swapped.replacement.option;
+  run(f.db,'UPDATE planning_options SET archived_at=NULL,archived_by=NULL WHERE id=?',old);
+  run(f.db,'UPDATE planning_scopes SET archived_at=NULL,archived_by=NULL WHERE option_id=?',old);
+  assert.equal(f.model().sources.options.filter(o=>o.item_id===first&&o.archived_at==null).length,11);
+  f.write([f.change('options',old,'edit_option',{data:{label:'Existing alternative'}})]);
+  assert.throws(()=>f.preview([add('twelfth')]),atLimit);
+  f.write([f.change('options',old,'archive_option')]);
+  assert.equal(count(first),10);
+});
 test('accepted active placement edits require review, adding and editing an unselected option do not reset the choice',async t=>{
   const f=await fixture(t),ids=scenario(f,{booked:false});f.write([f.change('decisions',ids.route.decision,'accept_decision')]);
   assert.throws(()=>f.preview([f.change('placements',ids.train.placement,'upsert_placement',{data:{ends_at:time('07','03:00')}})]),code('REOPEN_REQUIRED'));
@@ -103,7 +223,7 @@ test('accepted active placement edits require review, adding and editing an unse
 });
 
 test('nested decisions become dormant and return with their own accepted choice; a third level is an explicit limitation',async t=>{
-  const f=await fixture(t),outer=f.write(decision()),inner=f.write(decision('hotel',outer.routeearly.scope));
+  const f=await fixture(t),outer=f.write(decision()),inner=importedDecision(f,'hotel',outer.routeearly.scope);
   f.write([f.choose(outer.route.decision,outer.routeearly.option)]);
   f.write([f.choose(inner.hotel.decision,inner.hotelnormal.option),f.change('decisions',inner.hotel.decision,'accept_decision',{key:'accept'})]);
   f.write([f.choose(outer.route.decision,outer.routenormal.option)]);
@@ -112,7 +232,7 @@ test('nested decisions become dormant and return with their own accepted choice;
   f.write([f.choose(outer.route.decision,outer.routenormal.option)]);assert.equal(f.row('decisions',inner.hotel.decision).resolution,'accepted');
   f.write([f.choose(outer.route.decision,outer.routeearly.option)]);assert.equal(f.row('decisions',inner.hotel.decision).working_option_id,inner.hotelnormal.option);
   const bad=createChangeset(f.db,f.user,{version:3,commands:decision('tooDeep',inner.hotelnormal.scope)},NOW);
-  assert.throws(()=>previewChangeset(f.db,f.user,bad.id,{version:bad.version},NOW),e=>code('UNSUPPORTED_NESTING')(e)&&e.details.refs.length>0);
+  assert.throws(()=>previewChangeset(f.db,f.user,bad.id,{version:bad.version},NOW),e=>code('NESTED_ROUTE_CHOICE')(e)&&e.details.refs.length>0);
   assert.equal(one(f.db,'SELECT status FROM planning_changesets WHERE id=?',bad.id).status,'draft');
 });
 
@@ -146,7 +266,7 @@ test('decision results and prerequisites require acceptance, while reopening pre
   assert.equal(f.model().derived.needs.find(n=>n.id===ids.need.need).status,'missing');
   assert.throws(()=>f.preview([f.change('items',ids.task.item,'set_task_state',{state:'done'})]),code('TASK_PREREQUISITE_BLOCKED'));
   f.write([f.change('decisions',d.route.decision,'accept_decision'),f.change('items',ids.task.item,'set_task_state',{key:'done',state:'done'})]);assert.equal(f.model().derived.needs.find(n=>n.id===ids.need.need).status,'satisfied');
-  f.write([f.change('decisions',d.route.decision,'reopen_decision',{reason:'Review choice'})]);assert.equal(f.row('items',ids.task.item).state,'done');assert(f.model().derived.issues.some(i=>i.code==='COMPLETED_TASK_PREREQUISITE_CHANGED'));
+  f.write([f.change('decisions',d.route.decision,'reopen_decision',{})]);assert.equal(f.row('items',ids.task.item).state,'done');assert(f.model().derived.issues.some(i=>i.code==='COMPLETED_TASK_PREREQUISITE_CHANGED'));
 });
 
 test('shared preparation stays applicable for either option; service reconciliation survives no choice',async t=>{
@@ -185,14 +305,14 @@ test('explicit no-choice gap blocks automated passage without inventing time; ex
   f.write([f.choose(d.route.decision,d.routenormal.option)]);assert.equal(f.model().working.gaps.length,0);assert.equal(f.row('decisions',d.route.decision).resolution,'open');
 });
 
-test('activating an approved alternative cannot introduce an approved overlap; explicit tentative intent makes the warning reviewable',async t=>{
+test('activating an imported alternative with an overlap blocks until the times fit',async t=>{
   const f=await fixture(t),d=f.write(decision()),v=f.write([...visit('route','07','05:00','06:00'),...visit('common','07','08:00','09:00')]);
   f.write([adopt(f,v.route.item,v.route.placement,d.route.decision,d.routenormal.option),f.choose(d.route.decision,d.routenormal.option)]);
-  const alt=f.write([{key:'alt',type:'add_variant_placement',item_id:v.route.item,option_id:d.routeearly.option,expected_version:f.row('items',v.route.item).version,source_placement_id:v.route.placement},{key:'slot',type:'upsert_placement',id:ref('alt','placement'),expected_version:1,data:{starts_at:time('07','08:00'),ends_at:time('07','09:00')}}]);
-  f.write([f.choose(d.route.decision,d.routeearly.option),f.change('placements',alt.alt.placement,'approve_placement',{key:'approve'})]);
-  f.write([f.choose(d.route.decision,d.routenormal.option),f.change('placements',v.common.placement,'approve_placement',{key:'approve'})]);
+  const alt=f.write([{key:'alt',type:'add_variant_placement',item_id:v.route.item,option_id:d.routeearly.option,expected_version:f.row('items',v.route.item).version,source_placement_id:v.route.placement}]);
+  run(f.db,'UPDATE planning_placements SET starts_at=?,ends_at=? WHERE id=?',time('07','08:00'),time('07','09:00'),alt.alt.placement);
   const bad=f.preview([f.choose(d.route.decision,d.routeearly.option)]);assert.equal(bad.preview.can_apply,false);assert(bad.preview.issues.some(i=>i.code==='SCHEDULE_OVERLAP'&&i.blocking));
-  const good=f.preview([f.choose(d.route.decision,d.routeearly.option),f.change('placements',alt.alt.placement,'make_tentative',{key:'tentative',reason:'Review conflict'})]);assert.equal(good.preview.can_apply,true);f.apply(good);
+  const good=f.preview([f.choose(d.route.decision,d.routeearly.option),f.change('placements',alt.alt.placement,'upsert_placement',{key:'reschedule',data:{starts_at:time('07','09:00'),ends_at:time('07','10:00')}})]);
+  assert.equal(good.preview.can_apply,true);f.apply(good);
 });
 
 test('group propagation stops at another active scope and duration projection uses the same boundary',async t=>{
@@ -221,7 +341,7 @@ test('archiving a selected option requires a replacement or explicit clear and p
 });
 
 test('conditions cannot require impossible parent combinations, or bind branch tasks to an incompatible required choice',async t=>{
-  const f=await fixture(t),d=f.write(decision()),a=f.write(decision('a',d.routenormal.scope)),b=f.write(decision('b',d.routeearly.scope));
+  const f=await fixture(t),d=f.write(decision()),a=importedDecision(f,'a',d.routenormal.scope),b=importedDecision(f,'b',d.routeearly.scope);
   assert.throws(()=>f.preview([{key:'bad',type:'set_option_constraint',expected_version:0,option_id:a.anormal.option,other_option_id:b.bnormal.option,relation:'requires_option'}]),code('OPTION_PARENT_CONFLICT'));
   const task=f.write([{key:'task',type:'create_item',scope_id:d.routenormal.scope,data:{kind:'task',title:'Only for normal'}}]);
   assert.throws(()=>f.preview([{key:'bad',type:'set_decision_prerequisite',expected_version:0,task_id:task.task.item,decision_id:d.route.decision,required_option_id:d.routeearly.option}]),code('PREREQUISITE_SCOPE_CONFLICT'));
@@ -287,10 +407,10 @@ test('copying a partial alternative reports an unmapped timed neighbour instead 
   const both=f.write([clone('a'),clone('b')]);assert(f.sources().time_links.some(l=>l.from_placement_id===both.a.placement&&l.to_placement_id===both.b.placement));
 });
 
-test('acceptance does not approve slots or prevent later slot approval and recording a supplier result',async t=>{
+test('accepting a route choice still permits recording a supplier result',async t=>{
   const f=await fixture(t),ids=scenario(f,{booked:false});f.write([f.change('decisions',ids.route.decision,'accept_decision')]);
   assert.equal(f.row('placements',ids.train.placement).commitment,'tentative');
-  f.write([f.change('placements',ids.train.placement,'approve_placement')]);
+  assert.throws(()=>f.preview([f.change('placements',ids.train.placement,'approve_placement')]),code('UNSUPPORTED_COMMAND'));
   f.write([{key:'booking',type:'record_booking',data:{}},{key:'service',type:'add_service',booking_id:ref('booking','booking'),data:{kind:'transport',title:'Supplier changed train',state:'confirmed',validity:'exact_interval',starts_at:time('07','02:00'),ends_at:time('07','03:00'),start_timezone:TZ,end_timezone:TZ}},link('allocate','set_need_service',{need_id:ids.trainNeed.need,service_id:ref('service','service')})]);
   assert.equal(f.row('decisions',ids.route.decision).resolution,'accepted');assert.equal(f.row('placements',ids.train.placement).starts_at,time('07','01:00'));assert.equal(f.model().derived.schedule.placements.find(p=>p.id===ids.train.placement).requires_review,true);
   assert.throws(()=>f.preview([f.change('items',ids.train.item,'archive_item')]),code('REOPEN_REQUIRED'));

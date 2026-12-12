@@ -81,7 +81,7 @@ test('group never commits a partial prefix past a fixed ticket and suggests the 
 
 test('backward is a reverse propagation, absorbs slack and stops at the preceding pin',async t=>{
   const f=await fixture(t),ids=chain(f,{booked:false});
-  f.write([link('pin','set_time_constraint',{placement_id:ids.walk.placement},{kind:'fixed_start',values:{at:time('06:00')},reason:'Appointment'})]);
+  f.write([link('pin','set_time_constraint',{placement_id:ids.walk.placement},{kind:'fixed_start',values:{at:time('06:00')}})]);
   const p=f.preview([f.change('placements',ids.tower.placement,'apply_group_shift',{data:{starts_at:time('09:15'),direction:'backward'}})]);
   assert.equal(p.preview.can_apply,false);assert.equal(p.preview.groups[0].nearest_start,time('09:25'));
   const valid=f.preview([f.change('placements',ids.tower.placement,'apply_group_shift',{data:{starts_at:time('09:25'),direction:'backward'}})]);
@@ -90,34 +90,36 @@ test('backward is a reverse propagation, absorbs slack and stops at the precedin
   assert.equal(f.row('placements',ids.coffee.placement).starts_at,time('08:25'));
 });
 
-test('approved intervals cannot overlap; touching intervals and tentative conflicts have distinct outcomes',async t=>{
-  const f=await fixture(t),ids=f.write([...visit('a','06:00','07:00'),...visit('b','06:30','07:30')]);
-  f.write([f.change('placements',ids.a.placement,'approve_placement')]);
-  let p=f.preview([f.change('placements',ids.b.placement,'approve_placement')]);assert.equal(p.preview.can_apply,false);assert(p.preview.issues.some(i=>i.code==='SCHEDULE_OVERLAP'&&i.blocking));
-  assert.throws(()=>f.apply(p),code('SCHEDULE_BLOCKED'));
-  f.write([f.change('placements',ids.b.placement,'upsert_placement',{data:{starts_at:time('07:00'),ends_at:time('08:00')}})]);
-  p=f.preview([f.change('placements',ids.b.placement,'approve_placement')]);assert.equal(p.preview.can_apply,true);assert(p.preview.issues.some(i=>i.code==='TRANSITION_BUFFER_SHORT'&&!i.blocking));f.apply(p);
-  assert.equal(f.model().derived.schedule.placements.find(p=>p.id===ids.b.placement).requires_review,false);
-  const bad=f.preview([f.change('placements',ids.b.placement,'upsert_placement',{data:{starts_at:time('06:45'),ends_at:time('07:45')}})]);assert.equal(bad.preview.can_apply,false);
+test('new overlaps block for both legacy time flags; touching intervals remain valid',async t=>{
+ const f=await fixture(t),ids=f.write([...visit('a','06:00','07:00'),...visit('b','07:00','08:00')]);
+ for(const flag of ['approved','tentative']){
+  run(f.db,'UPDATE planning_placements SET commitment=? WHERE id=?',flag,ids.a.placement);
+  const moved=f.change('placements',ids.b.placement,'upsert_placement',{data:{starts_at:time('06:45'),ends_at:time('07:45')}});
+  const preview=f.preview([moved]);assert.equal(preview.preview.can_apply,false);
+  assert(preview.preview.issues.some(i=>i.code==='SCHEDULE_OVERLAP'&&i.blocking));
+  assert.throws(()=>f.apply(preview),code('SCHEDULE_BLOCKED'));
+  const touching=f.preview([{...moved,data:{starts_at:time('07:00'),ends_at:time('08:00')}}]);
+  assert.equal(touching.preview.can_apply,true);
+ }
 });
 
 test('fixed-start allows duration editing; several independent reasons intersect and supplier changes remain recordable',async t=>{
   const f=await fixture(t),ids=f.write(visit('tower','10:30','11:30')),book=f.write(ticket(ids.tower.placement));
-  f.write([f.change('placements',ids.tower.placement,'approve_placement')]);
+
   f.write([f.change('placements',ids.tower.placement,'upsert_placement',{data:{ends_at:time('12:00')}})]);
   f.write([link('max','set_time_constraint',{placement_id:ids.tower.placement},{kind:'max_duration',values:{minutes:100},reason:'Close before lunch'})]);
-  assert.equal(f.model().derived.schedule.placements[0].requires_review,true);
+  assert.equal(f.model().derived.schedule.placements[0].requires_review,false);
   let p=f.preview([f.change('placements',ids.tower.placement,'upsert_placement',{data:{ends_at:time('12:30')}})]);assert.equal(p.preview.can_apply,false);
   f.write([f.change('services',book.service.service,'correct_service',{data:{starts_at:time('11:00')},reason:'Supplier changed entry'})]);
   assert.equal(f.row('placements',ids.tower.placement).starts_at,time('10:30'));
-  assert.equal(f.row('placements',ids.tower.placement).commitment,'approved');assert.equal(f.model().derived.schedule.placements[0].requires_review,true);
+  assert.equal(f.model().derived.schedule.placements[0].requires_review,true);
   // An unrelated title remains editable despite the historical mismatch.
   applyMetadataCommands(f.db,f.user,{version:3,idempotency_key:'title',commands:[f.change('items',ids.tower.item,'edit_item',{data:{title:'Tower updated'}})]},NOW);
 });
 
 test('reschedule needs exact pin acknowledgements, reuses open exchange work and never changes the actual ticket',async t=>{
   const f=await fixture(t),ids=f.write(visit('tower','10:30','11:30')),book=f.write(ticket(ids.tower.placement));
-  const p=f.preview([f.change('placements',ids.tower.placement,'request_reschedule',{data:{starts_at:time('11:30')},reason:'Prefer later'})]);
+  const p=f.preview([f.change('placements',ids.tower.placement,'request_reschedule',{data:{starts_at:time('11:30')}})]);
   assert.equal(p.preview.can_apply,true);assert.equal(p.preview.allowed_acknowledgements.length,1);
   assert.throws(()=>f.apply(p,{ack:[]}),code('ACKNOWLEDGEMENTS_REQUIRED'));
   assert.throws(()=>f.apply(p,{ack:['all']}),code('ACKNOWLEDGEMENTS_REQUIRED'));
@@ -126,22 +128,22 @@ test('reschedule needs exact pin acknowledgements, reuses open exchange work and
   assert.equal(f.model().derived.needs[0].status,'mismatch');assert.equal(f.sources().service_tasks[0].task_id,task);
   const second=f.preview([f.change('placements',ids.tower.placement,'request_reschedule',{data:{starts_at:time('12:00')},reason:'Later still'})]);assert.equal(second.preview.resolved_ids.change.item,task);f.apply(second);
   assert.equal(f.sources().reschedule_requests.length,1);assert.equal(f.sources().service_tasks.length,1);
-  const approve=f.preview([f.change('placements',ids.tower.placement,'approve_placement')]);assert.equal(approve.preview.can_apply,false);
+  assert.throws(()=>f.preview([f.change('placements',ids.tower.placement,'approve_placement')]),code('UNSUPPORTED_COMMAND'));
 });
 
-test('reschedule acknowledgement cannot approve a conflicting ticket in the same package; final intent follows command order',async t=>{
-  const f=await fixture(t),ids=f.write(visit('tower','10:30','11:30'));f.write(ticket(ids.tower.placement));
-  const request=f.change('placements',ids.tower.placement,'request_reschedule',{key:'request',data:{starts_at:time('11:30')},reason:'Later entry'});
-  const approve=f.change('placements',ids.tower.placement,'approve_placement',{key:'approve'}),before=fingerprint(f.sources());
-  const bad=f.preview([request,approve]);assert.equal(bad.preview.can_apply,false);assert(bad.preview.issues.some(i=>i.code==='PIN_MISMATCH'&&i.blocking));
-  assert.throws(()=>f.apply(bad),code('SCHEDULE_BLOCKED'));assert.equal(fingerprint(f.sources()),before);
-  const tentative=f.preview([approve,request]);assert.equal(tentative.preview.can_apply,true);assert.equal(tentative.preview.allowed_acknowledgements.length,1);f.apply(tentative);
-  assert.equal(f.row('placements',ids.tower.placement).commitment,'tentative');assert.equal(f.row('placements',ids.tower.placement).approved_context_json,null);
+test('retired time approval cannot be mixed into a reschedule; the original ticket is retained',async t=>{
+ const f=await fixture(t),ids=f.write(visit('tower','10:30','11:30')),book=f.write(ticket(ids.tower.placement));
+ const request=f.change('placements',ids.tower.placement,'request_reschedule',{key:'request',data:{starts_at:time('11:30')}});
+ const approve=f.change('placements',ids.tower.placement,'approve_placement',{key:'approve'}),before=fingerprint(f.sources());
+ for(const commands of [[request,approve],[approve,request]])assert.throws(()=>f.preview(commands),code('UNSUPPORTED_COMMAND'));
+ assert.equal(fingerprint(f.sources()),before);
+ const changes=f.preview([request]);assert(changes.preview.can_apply);assert(changes.preview.allowed_acknowledgements.length);
+ f.apply(changes);assert.equal(f.row('services',book.service.service).starts_at,time('10:30'));
 });
 
 test('buffer overrides follow endpoint context, survive clock/name edits, and expire after coordinates change',async t=>{
   const f=await fixture(t),ids=f.write([...visit('a','06:00','07:00'),...visit('b','07:30','08:00')]);
-  const override=f.write([link('buffer','set_transition_override',{from_placement_id:ids.a.placement,to_placement_id:ids.b.placement},{mode:'disabled',note:'Same building'})]);
+  const override=f.write([link('buffer','set_transition_override',{from_placement_id:ids.a.placement,to_placement_id:ids.b.placement},{mode:'disabled'})]);
   assert.equal(f.model().derived.schedule.transitions[0].required_minutes,0);
   f.write([f.change('placements',ids.b.placement,'upsert_placement',{data:{starts_at:time('08:30'),ends_at:time('09:00')}})]);
   run(f.db,"UPDATE places SET name='New label' WHERE id='taipei-101'");assert.equal(f.model().derived.schedule.transitions[0].mode,'disabled');
@@ -167,11 +169,10 @@ test('time links are typed, cycle-free and enforced even for non-neighbours; man
   const f=await fixture(t),ids=f.write([...visit('a','06:00','07:00'),...visit('b','07:30','08:00'),...visit('c','09:00','09:30')]);
   f.write([link('precedence','set_time_link',{from_placement_id:ids.a.placement,to_placement_id:ids.c.placement},{minimum_minutes:180})]);
   assert.throws(()=>f.preview([link('cycle','set_time_link',{from_placement_id:ids.c.placement,to_placement_id:ids.a.placement},{minimum_minutes:0})]),code('TIME_LINK_CYCLE'));
-  const p=f.preview([f.change('placements',ids.c.placement,'approve_placement')]);assert.equal(p.preview.can_apply,false);
+  const p=f.preview([f.change('placements',ids.c.placement,'upsert_placement',{data:{starts_at:time('08:45')}})]);assert.equal(p.preview.can_apply,false);
   f.write([f.change('placements',ids.c.placement,'upsert_placement',{data:{starts_at:time('10:00'),ends_at:time('10:30')}})]);
-  f.write([f.change('placements',ids.a.placement,'approve_placement')]);
   f.write([link('manual','set_transition_override',{from_placement_id:ids.a.placement,to_placement_id:ids.b.placement},{mode:'manual',minutes:60})]);
-  const blocked=f.preview([f.change('placements',ids.b.placement,'approve_placement')]);assert.equal(blocked.preview.can_apply,false);
+  const blocked=f.preview([f.change('placements',ids.b.placement,'upsert_placement',{data:{starts_at:time('07:20')}})]);assert.equal(blocked.preview.can_apply,false);
 });
 
 test('duration bounds distinguish a fixed ticket, movable neighbours, and unknown estimates',async t=>{
@@ -195,13 +196,15 @@ test('explicit constraint release is authoritative over the legacy compatibility
   const pin=f.write([link('pin','set_time_constraint',{placement_id:ids.a.placement},{kind:'fixed_start',values:{at:time('06:00')},reason:'Legacy appointment'})]);
   const move=()=>f.change('placements',ids.a.placement,'apply_group_shift',{data:{starts_at:time('07:00'),direction:'forward'}});
   assert.equal(f.preview([move()]).preview.can_apply,false);
-  f.write([f.change('constraints',pin.pin.link,'remove_time_constraint',{reason:'Appointment released'})]);
+  f.write([f.change('constraints',pin.pin.link,'remove_time_constraint',{})]);
   const p=f.preview([move()]);assert.equal(p.preview.can_apply,true);f.apply(p);
   assert.equal(f.row('placements',ids.a.placement).starts_at,time('07:00'));assert.equal(f.row('constraints',pin.pin.link).archived_at,NOW);
 });
 
 test('equal start times never acquire an artificial propagation order from generated IDs',async t=>{
-  const f=await fixture(t),ids=f.write([...visit('before','04:00','05:00'),...visit('a','06:00','07:00'),...visit('b','06:00','06:30')]);
+  const f=await fixture(t),ids=f.write([...visit('before','04:00','05:00'),...visit('a','06:00','07:00'),...visit('b','07:00','07:30')]);
+  // An imported schedule can contain overlaps that a new edit would reject.
+  run(f.db,'UPDATE planning_placements SET starts_at=?,ends_at=? WHERE id=?',time('06:00'),time('06:30'),ids.b.placement);
   for(const key of ['a','b'])for(const direction of ['forward','backward']){
     const p=f.preview([f.change('placements',ids[key].placement,'apply_group_shift',{data:{starts_at:time(direction==='forward'?'06:30':'05:30'),direction}})]);
     assert.equal(p.preview.can_apply,false);assert(p.preview.issues.some(i=>i.code==='GROUP_ORDER_AMBIGUOUS'));
@@ -226,7 +229,7 @@ test('split hotel nights keep outer check-in/out conditions and shortening requi
   const withoutHours=f.preview([f.change('placements',ids.stay.placement,'upsert_placement',{data:{precision:'day',starts_at:null,ends_at:null}})]);
   assert.equal(withoutHours.preview.can_apply,true);assert(!withoutHours.preview.issues.some(i=>i.code==='TIME_CONSTRAINT_UNKNOWN'));
   const shortened={ends_at:'2035-01-06T03:00:00.000Z'};
-  const bad=f.preview([f.change('placements',ids.stay.placement,'upsert_placement',{data:shortened})]);assert.equal(bad.preview.can_apply,false);
+  const edit=f.preview([f.change('placements',ids.stay.placement,'upsert_placement',{data:shortened})]);assert.equal(edit.preview.can_apply,true);assert(edit.preview.allowed_acknowledgements.length);
   const request=f.preview([f.change('placements',ids.stay.placement,'request_reschedule',{data:shortened,reason:'Leave a day earlier'})]);
   assert.equal(request.preview.can_apply,true);assert.equal(request.preview.allowed_acknowledgements.length,2);f.apply(request);
   assert.equal(f.sources().services.filter(s=>s.state==='confirmed').length,2);

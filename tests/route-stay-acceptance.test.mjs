@@ -1,0 +1,127 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {routeFixture,ref} from './route-ui-fixture.mjs';
+import {routeUIScenario,extendedStayScenario} from './route-ui-scenario.mjs';
+import {addRouteOptionCommands,routeChoiceContext} from '../public/route-choice-actions.js';
+import {stayPlan} from '../public/route-stay-editor.js';
+import {plannedNights,stayDays,bookedNights} from '../public/planning-stay-nights.js';
+import {placementCard,routeHtml} from '../public/route-planning-view.js';
+const date=n=>'2035-01-'+String(n).padStart(2,'0');
+const segment={start:date(4),end:date(7)};
+test('shortening a planned stay preserves supplier dates and restores coverage after reload',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f);
+ const plan=end=>stayPlan(f.model(),f.row('placements',ids.hotel.placement),{start:date(4),end:date(end),segment:{start:date(4),end:f.row('placements',ids.hotel.placement).date_end}});
+ const short=plan(6);assert.deepEqual(short.blocking,[]);assert.match(short.messages,/Бронь на эти ночи больше не нужна/);f.write(short.commands);
+ assert.equal(f.row('services',ids.hotelService.service).date_end,date(7));
+ const link=f.model().sources.service_tasks.find(l=>l.stay_followup_json);assert(link);
+ assert.equal(f.row('items',link.task_id).state,'open');
+ assert.deepEqual(JSON.parse(link.stay_followup_json).nights,[date(6)]);
+ f.write(plan(7).commands);assert.equal(f.row('items',link.task_id).state,'done');
+ assert.equal(f.model().derived.housing_coverage.filter(n=>n.placement_id===ids.hotel.placement).length,3);
+ assert.equal(f.model().sources.service_tasks.filter(l=>l.stay_followup_json).length,1);
+});
+test('a confirmed partial cancellation stays cancelled when the plan comes back',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),p=()=>f.row('placements',ids.hotel.placement);
+ f.write(stayPlan(f.model(),p(),{...segment,end:date(6),segment}).commands);
+ const task=f.model().sources.service_tasks.find(l=>l.stay_followup_json).task_id;
+ f.write([f.change('items',task,'set_task_state',{state:'in_progress'})]);
+ f.write(stayPlan(f.model(),p(),{...segment,segment:{...segment,end:date(6)}}).commands);
+ assert.equal(f.row('items',task).state,'in_progress');
+ assert(!f.model().derived.housing_coverage.some(c=>c.night===date(6)));
+ const wait=f.model().derived.needs.find(n=>n.id===ids.hotelNeed.need).targets[0];
+ assert.equal(wait.units.find(u=>u.night===date(6)).status,'unknown');
+ f.write([f.change('items',task,'set_task_state',{state:'done',stay_outcome:'cancelled'})]);
+ assert.deepEqual(bookedNights(f.row('services',ids.hotelService.service)),[date(4),date(5)]);
+ assert(!f.model().derived.housing_coverage.some(c=>c.night===date(6)));
+});
+test('adding disjoint nights to a variant keeps one stay and recomputes check-in and checkout',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f);
+ const variant=f.write([{key:'third',...f.change('decisions',ids.decision.decision,'add_option',{decision_id:ids.decision.decision,data:{label:'Ещё один вариант',sort_order:2}})}]).change;
+ const source=f.row('placements',ids.hotel.placement);
+ const copy=(start,end)=>stayPlan(f.model(),source,{start:date(start),end:date(end),segment,mode:'copy',selected:new Set([variant.option])});
+ const first=copy(4,5);assert.deepEqual(first.blocking,[]);f.write(first.commands);
+ f.write(copy(6,7).commands);
+ const target=()=>f.model().sources.placements.find(q=>q.item_id===ids.hotel.item&&q.scope_id===variant.scope);
+ assert.deepEqual(plannedNights(target()),[date(4),date(6)]);
+ assert.deepEqual(stayDays(target()).map(r=>r.stayPhase),['Заселение','Выезд','Заселение','Выезд']);
+ f.write(copy(5,6).commands);
+ assert.deepEqual(stayDays(target()).map(r=>r.stayPhase),['Заселение','Проживание','Проживание','Выезд']);
+ assert.equal(f.model().sources.bookings.filter(b=>b.id===ids.hotelBooking.booking).length,1);
+});
+test('housing shares daytime with visits; an occupied night locks an entire copy target',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f);
+ f.write([{key:'other',type:'create_item',scope_id:ids.early.scope,data:{kind:'stay',title:'Другой отель'}},
+ {key:'dates',type:'upsert_placement',id:ref('other','placement'),expected_version:1,data:{precision:'day',date_start:date(6),date_end:date(7),start_timezone:'Asia/Taipei',end_timezone:'Asia/Taipei'}}]);
+ const plan=stayPlan(f.model(),f.row('placements',ids.hotel.placement),{...segment,segment,mode:'copy'});
+ assert.match(plan.controls,/Другой отель/);assert.equal(plan.available.length,0);assert(plan.blocking.length);
+ const empty=placementCard(f.model(),f.row('placements',ids.walk.placement));assert.match(empty,/Подготовка не требуется/);assert.doesNotMatch(empty,/0 из 0|Утверждено|Предварительно/);
+ const html=routeHtml(f.model(),{focusDay:date(4),allowed:true});assert.match(html,/data-stay-day="2035-01-07"/);
+});
+
+test('an extension can remain common or replace only the selected nights with one supplier record',async t=>{
+ const f=await routeFixture(t),ids=extendedStayScenario(f);
+ const source=()=>f.row('placements',ids.parkHotel.placement);
+ const options={start:date(14),end:date(19),segment:{start:date(14),end:date(17)}};
+ const plan=opts=>stayPlan(f.model(),source(),{...options,...opts});
+ assert(plan({commonEnd:true}).blocking.length);assert(plan({}).blocking.length);
+ const accepted=plan({replace:true});assert.deepEqual(accepted.blocking,[]);assert.match(accepted.messages,/Обед у реки/);
+ f.write(accepted.commands);
+ const m=f.model(),river=m.sources.placements.filter(p=>p.item_id===ids.riverHotel.item&&p.participation==='included');
+ assert.equal(river.length,3);
+ assert.deepEqual(plannedNights(river.find(p=>p.scope_id===ids.stayChoiceA.scope)),[date(19),date(20),date(21),date(22)]);
+ assert(river.filter(p=>p.scope_id!==ids.stayChoiceA.scope).every(p=>plannedNights(p).includes(date(18))));
+ assert.equal(f.row('services',ids.riverService.service).date_start,date(18));
+ const follow=m.sources.service_tasks.find(l=>l.service_id===ids.riverService.service&&l.stay_followup_json);assert.deepEqual(JSON.parse(follow.stay_followup_json).nights,[date(18)]);
+ f.write([f.change('decisions',ids.stayChoice.decision,'choose_working',{option_id:ids.stayChoiceB.option})]);
+ assert.equal(f.row('items',follow.task_id).state,'done');
+});
+test('extending a free night into the main timeline keeps the original choice bounds',async t=>{
+ const f=await routeFixture(t),ids=extendedStayScenario(f),source=f.row('placements',ids.parkHotel.placement);
+ const plan=stayPlan(f.model(),source,{start:date(14),end:date(18),segment:{start:date(14),end:date(17)},commonEnd:true});
+ assert.deepEqual(plan.blocking,[]);f.write(plan.commands);
+ const m=f.model(),others=m.sources.placements.filter(p=>p.item_id===ids.parkHotel.item&&p.id!==source.id);
+ assert.equal(others.length,2);assert(others.every(q=>JSON.stringify(plannedNights(q))===JSON.stringify([date(17)])));
+ const bad=stayPlan(m,f.row('placements',source.id),{start:date(14),end:date(22),segment:{start:date(14),end:date(18)}});
+ assert(bad.blocking.some(x=>x.includes('выбор')));
+ assert.equal(bad.blocking.length,1);assert.doesNotMatch(bad.controls,/name="replace"/);
+});
+
+test('a new option inherits exactly the nights shared by all prior options',async t=>{
+ const f=await routeFixture(t),ids=extendedStayScenario(f),p=f.row('placements',ids.parkHotel.placement);
+ f.write(stayPlan(f.model(),p,{start:date(14),end:date(18),segment:{start:date(14),end:date(17)},commonEnd:true}).commands);
+ const added=f.write(addRouteOptionCommands(f.model().sources,ids.stayChoice.decision)).newoption;
+ const inherited=f.model().sources.placements.filter(q=>q.scope_id===added.scope);
+ assert.deepEqual(inherited.map(q=>[q.item_id,plannedNights(q)]),[[p.item_id,[date(17)]]]);
+});
+test('a shared hotel edits all options together and reports a conflict in an unselected tab',async t=>{
+ const f=await routeFixture(t),ids=extendedStayScenario(f),p=f.row('placements',ids.riverHotel.placement);
+ f.write([{key:'hotel',type:'create_item',scope_id:ids.lastChoiceB.scope,data:{kind:'stay',title:'Отель у вокзала'}},
+ {key:'dates',type:'upsert_placement',id:ref('hotel','placement'),expected_version:1,data:{precision:'day',date_start:date(23),date_end:date(24),start_timezone:'Asia/Taipei',end_timezone:'Asia/Taipei'}}]);
+ const args={start:date(18),end:date(24),segment:{start:date(18),end:date(23)}};
+ const together=stayPlan(f.model(),p,{...args,all:true});
+ assert(together.commonAcross);assert.match(together.messages,/Отель у вокзала/);assert(together.blocking.length);assert.equal(together.commands.length,0);
+ const current=stayPlan(f.model(),p,{...args,viewed:ids.lastChoiceB.option,all:false});
+ assert(current.blocking.length);assert.equal(current.marked.size,0);
+ const free=stayPlan(f.model(),p,{...args,viewed:ids.lastChoiceA.option,all:false});
+ assert.deepEqual(free.blocking,[]);assert.deepEqual([...free.marked],[ids.lastChoiceA.option]);
+});
+test('a restored stay can occupy an existing and a new option in one save',async t=>{
+ const f=await routeFixture(t),ids=extendedStayScenario(f);
+ const spare=f.write([{key:'spare',type:'create_item',data:{kind:'stay',title:'Запасной отель'}},
+ {key:'hide',type:'set_participation',id:ref('spare','placement'),expected_version:1,participation:'excluded'},
+ {key:'dates',type:'upsert_placement',id:ref('spare','placement'),expected_version:1,data:{precision:'day',date_start:date(14),date_end:date(15),start_timezone:'Asia/Taipei',end_timezone:'Asia/Taipei'}}]).spare;
+ const p=f.row('placements',spare.placement);
+ const plan=stayPlan(f.model(),p,{start:date(14),end:date(15),mode:'restore',add:true});
+ assert.deepEqual(plan.blocking,[]);assert.deepEqual(plan.available,[ids.stayChoiceC.option]);
+ const saved=f.write(plan.commands);const rows=f.model().sources.placements.filter(q=>q.item_id===spare.item&&q.participation==='included');
+ assert.deepEqual(new Set(rows.map(q=>q.scope_id)),new Set([ids.stayChoiceC.scope,saved.newoption.scope]));
+});
+
+test('growing a choice by a visit previews only newly included nights of a longer shared hotel',async t=>{
+ const f=await routeFixture(t),ids=extendedStayScenario(f);
+ const museum=f.row('placements',ids.lastMuseum.placement);
+ const changed={...museum,starts_at:'2035-01-19T03:00:00Z',ends_at:'2035-01-19T04:00:00Z',date_start:date(19),date_end:date(19)};
+ const preview=routeChoiceContext(f.model(),museum,changed);
+ const lodging=preview.newShared.filter(entry=>entry.id===ids.riverHotel.placement);
+ assert.deepEqual(lodging.map(row=>row.range),['20–22 января']);
+});

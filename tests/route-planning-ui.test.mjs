@@ -1,13 +1,236 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {routeFixture} from './route-ui-fixture.mjs';
-import {routeUIScenario} from './route-ui-scenario.mjs';
-import {routeHtml} from '../public/route-planning-view.js';
-import {detail} from '../public/route-planning-details.js';
-import {viewedModel,calendarFacts,preparationRows,slotInput,instantInput,commandVersionTarget} from '../public/route-planning-model.js';
+import {routeFixture,ref} from './route-ui-fixture.mjs';
+import {manualRouteDemoScenario,routeUIScenario} from './route-ui-scenario.mjs';
+import {routeHtml,placementCard,preparationHtml} from '../public/route-planning-view.js';
+import {detail,registry} from '../public/route-planning-details.js';
+import {attachmentBindings,attachmentUses,localAttachmentCommands} from '../public/route-attachments.js';
+import {viewedModel,calendarFacts,preparationRows,routeDayGroups,slotInput,instantInput,commandVersionTarget} from '../public/route-planning-model.js';
 import {createItemCommands,serviceInput} from '../public/route-planning-forms.js';
 import {planningPlaceSummary} from '../public/planning-links.js';
 import {escapeHtml} from '../public/client-runtime.js';
+import {calendarDots} from '../public/planning-calendar-indicators.js';
+import {presentChanges,sourceLabels} from '../public/planning-presentation.js';
+import {addRouteOptionCommands,moveRouteCommands,newChoiceCommands,routeChoiceContext} from '../public/route-choice-actions.js';
+import {createRouteChoiceEditor} from '../public/route-choice-editor.js';
+
+test('the variant picker preselects eligible placements, blocks an empty list and preserves explicit replacement',async t=>{
+ const fixture=await routeFixture(t);
+ const ids=manualRouteDemoScenario(fixture);
+ const originalFormData=globalThis.FormData;
+ globalThis.FormData=function(form){return Object.entries(form.fields);};
+ const originalDocument=Object.getOwnPropertyDescriptor(globalThis,'document');
+ Object.defineProperty(globalThis,'document',{configurable:true,value:{activeElement:null}});
+ t.after(()=>{
+  globalThis.FormData=originalFormData;
+  if(originalDocument)Object.defineProperty(globalThis,'document',originalDocument);
+  else delete globalThis.document;
+ });
+ function open(action,placement,{day='2035-01-10',start='11:00',duration='5'}={}){
+  const fit={innerHTML:''},tickets={querySelectorAll:()=>[]},submit={},handlers=new Map(),scopeLabel={};
+  const form={fields:{day,start,duration},elements:{},querySelector:selector=>({
+   '[type=submit]':submit,'[data-route-choice-fit]':fit,'[data-route-choice-tickets]':tickets
+  })[selector],querySelectorAll:()=>[],addEventListener(type,listener){
+   const listeners=handlers.get(type)||[];
+   listeners.push(listener);handlers.set(type,listeners);
+  }};
+  let save,commands;
+  const editor=createRouteChoiceEditor({
+   getModel:fixture.model,getViewedOption:()=>ids.museums.option,
+   showForm(_title,markup,onSave){
+    if(markup.includes('name="all_variants"'))form.elements.all_variants={name:'all_variants',checked:true,closest:()=>scopeLabel};
+    save=onSave;
+    return form;
+   },
+   stage(staged){commands=staged;}
+  });
+  assert.equal(editor.handle(action,placement),true);
+  const change=target=>handlers.get('change').forEach(listener=>listener({target:{matches:()=>false,...target}}));
+  return {
+   selected:()=>[...fit.innerHTML.matchAll(/name="target_option" value="([^"]+)" checked/g)].map(match=>match[1]),
+   get preview(){return fit.innerHTML;},
+   get disabled(){return submit.disabled;},
+   toggle:(id,checked)=>change({name:'target_option',value:id,checked}),
+   time(start,duration='5'){Object.assign(form.fields,{start,duration});change({name:'start'});},
+   single(){form.elements.all_variants.checked=false;change(form.elements.all_variants);},
+   addNew(){handlers.get('click').forEach(listener=>listener({
+    target:{closest:selector=>selector==='[data-route-action=stage-target-option]'?{}:null},
+    stopPropagation(){}
+   }));},
+   async save(){await save(form);return commands;}
+  };
+ }
+ const allOptions=[ids.museums.option,ids.workshops.option,ids.localMarket.option];
+ const move=open('edit-slot',ids.walkOver.placement);
+ assert.deepEqual(move.selected(),allOptions);
+ assert.deepEqual((await move.save()).map(command=>command.type),['upsert_placement']);
+ move.toggle(ids.localMarket.option,false);
+ assert.deepEqual((await move.save()).filter(command=>command.type==='add_variant_placement').map(command=>command.option_id),[ids.workshops.option]);
+ move.toggle(ids.museums.option,false);
+ move.toggle(ids.workshops.option,false);
+ assert.equal(move.disabled,true);
+ await assert.rejects(move.save(),/Выберите хотя бы один доступный вариант/);
+ move.time('11:01');
+ assert.deepEqual(move.selected(),[]);
+
+ const replace=open('edit-slot',ids.tea.placement,{start:'11:55',duration:'45'});
+ assert.match(replace.preview,/route-form-preview-controls[\s\S]*name="target_option"[\s\S]*route-form-preview-messages[\s\S]*В отмеченных вариантах заменятся пункты/);
+ assert.deepEqual(replace.selected(),[]);
+ assert.equal(replace.disabled,true);
+ replace.toggle(ids.workshops.option,true);
+ assert.equal(replace.disabled,false);
+ assert.ok((await replace.save()).some(command=>command.id===ids.lunchYongkang.item));
+ replace.toggle(ids.workshops.option,false);
+ replace.addNew();
+ assert.deepEqual(replace.selected(),['new']);
+ assert.equal(replace.disabled,false);
+ assert.ok((await replace.save()).some(command=>command.type==='add_option'));
+
+ const split=open('edit-slot',ids.readingPause.placement,{start:'11:27'});
+ assert.deepEqual(split.selected(),[]);
+ split.single();
+ assert.deepEqual(split.selected(),[ids.museums.option]);
+ split.toggle(ids.museums.option,false);
+ assert.equal(split.disabled,true);
+ const splitBusy=open('edit-slot',ids.readingPause.placement,{start:'11:37'});
+ splitBusy.single();
+ assert.deepEqual(splitBusy.selected(),[]);
+ assert.equal(splitBusy.disabled,true);
+
+ fixture.write([fixture.change('placements',ids.walkOver.placement,'set_participation',{participation:'excluded',manual_route:true})]);
+ const restore=open('include-placement',ids.walkOver.placement);
+ assert.deepEqual(restore.selected(),allOptions);
+ assert.deepEqual((await restore.save()).map(command=>command.type),['set_participation','upsert_placement']);
+
+ const model=fixture.model(),walk=fixture.row('placements',ids.walkOver.placement);
+ fixture.write(moveRouteCommands(model,walk,slotInput({
+  precision:'exact',starts_at:'2035-01-10T11:00',ends_at:'2035-01-10T11:05',
+  start_timezone:'Asia/Taipei',end_timezone:'Asia/Taipei'
+ }),{restore:true,decisionId:ids.morningChoice.decision,optionIds:[ids.museums.option]}));
+ const copy=open('copy-route-placement',ids.walkOver.placement);
+ assert.deepEqual(copy.selected(),[ids.workshops.option,ids.localMarket.option]);
+ assert.deepEqual((await copy.save()).filter(command=>command.type==='add_variant_placement').map(command=>command.option_id),
+  [ids.workshops.option,ids.localMarket.option]);
+ copy.time('11:37');
+ assert.deepEqual(copy.selected(),[ids.localMarket.option]);
+ copy.time('11:00');
+ assert.deepEqual(copy.selected(),[ids.localMarket.option]);
+});
+
+test('the demo saves the real choice commands through preview, apply and a fresh route read',async t=>{
+ const f=await routeFixture(t);
+ routeUIScenario(f);
+ const ids=manualRouteDemoScenario(f);
+ const base='/api/planning/changesets',current=async()=>{
+  const response=await f.call('/api/planning?model=3');
+  assert.equal(response.status,200);
+  return response.data;
+ };
+ const preview=async commands=>{
+  const draft=await f.call(base,'POST',{version:3,commands});
+  assert.equal(draft.status,201,JSON.stringify(draft.data));
+  return f.call(base+'/'+draft.data.id+'/preview','POST',{version:draft.data.version});
+ };
+ const apply=async commands=>{
+  const response=await preview(commands);
+  assert.equal(response.status,200,JSON.stringify(response.data));
+  const draft=response.data;
+  assert(draft.preview.can_apply,JSON.stringify(draft.preview.issues));
+  const receipt=await f.call(base+'/'+draft.id+'/apply','POST',{
+   version:draft.version,fingerprint:draft.preview.fingerprint,idempotency_key:'api-'+draft.id,acknowledgements:draft.preview.allowed_acknowledgements
+  });
+  assert.equal(receipt.status,200,JSON.stringify(receipt.data));
+  return draft.preview.resolved_ids;
+ };
+ const placement=(model,id)=>model.sources.placements.find(p=>p.id===id);
+ const data=(day,start,end)=>slotInput({
+  precision:'exact',starts_at:`2035-01-${day}T${start}`,ends_at:`2035-01-${day}T${end}`,
+  start_timezone:'Asia/Taipei',end_timezone:'Asia/Taipei'
+ });
+ let model=await current();
+ const created=await apply(newChoiceCommands(model,placement(model,ids.walkOver.placement)));
+ assert.equal((await current()).sources.decisions.find(d=>d.id===created.decision.decision).working_option_id,created.one.option);
+ model=await current();
+ const pause=placement(model,ids.readingPause.placement),newPause=data('10','11:28','11:33');
+ await apply(moveRouteCommands(model,pause,newPause,{
+  decisionId:ids.morningChoice.decision,optionIds:[ids.museums.option],sharedOptionIds:[ids.workshops.option,ids.localMarket.option]
+ }));
+ model=await current();
+ assert.equal(placement(model,pause.id).starts_at,newPause.starts_at);
+ const unchangedPause=model.sources.placements.filter(p=>p.item_id===pause.item_id&&p.id!==pause.id);
+ assert.equal(unchangedPause.length,2);
+ assert(unchangedPause.every(p=>p.starts_at===pause.starts_at&&p.ends_at===pause.ends_at));
+ const tea=placement(model,ids.tea.placement),noMerge=data('10','11:55','13:30');
+ assert.equal(routeChoiceContext(model,tea,noMerge).blocking.length,2);
+ const rejected=await preview(moveRouteCommands(model,tea,noMerge));
+ assert.equal(rejected.status,422);
+ assert.equal(rejected.data.details.code,'ROUTE_MULTIPLE_CHOICES');
+ assert.equal(placement(await current(),tea.id).starts_at,tea.starts_at);
+
+ const requested=data('10','11:55','12:40'),context=routeChoiceContext(model,tea,requested);
+ assert.deepEqual(context.replacing.map(p=>p.id),[ids.lunchYongkang.placement]);
+ assert.equal(context.options.find(option=>option.id===ids.workshops.option).conflict,undefined);
+ assert.equal(context.options.find(option=>option.id===ids.museums.option).conflict.id,ids.gallery.placement);
+ const moved=await apply(moveRouteCommands(model,tea,requested,{
+  decisionId:ids.morningChoice.decision,optionIds:[ids.workshops.option],addOption:true,replace:context.replacing
+ }));
+ model=await current();
+ const optionsFor=(item,model)=>model.sources.placements.filter(p=>p.item_id===item&&p.archived_at==null&&p.participation==='included')
+  .map(p=>model.sources.scopes.find(scope=>scope.id===p.scope_id)?.option_id).sort();
+ assert.deepEqual(optionsFor(ids.tea.item,model),[ids.workshops.option,moved.newoption.option].sort());
+ assert.deepEqual(optionsFor(ids.lunchYongkang.item,model),[ids.museums.option,ids.localMarket.option].sort());
+ await apply(moveRouteCommands(model,placement(model,tea.id),data('10','11:50','12:15'),{
+  copy:true,decisionId:ids.morningChoice.decision,optionIds:[ids.localMarket.option]
+ }));
+ model=await current();
+ assert.deepEqual(optionsFor(ids.tea.item,model),[ids.workshops.option,ids.localMarket.option,moved.newoption.option].sort());
+ const teaCopies=model.sources.placements.filter(p=>p.item_id===tea.item_id);
+ const excluded=teaCopies.filter(p=>[ids.workshops.scope,ids.localMarket.scope].includes(p.scope_id));
+ await apply(excluded.map((p,index)=>f.change('placements',p.id,'set_participation',{
+  key:'exclude'+index,participation:'excluded',manual_route:true
+ })));
+ model=await current();
+ await apply(moveRouteCommands(model,placement(model,tea.id),data('10','11:55','12:10'),{
+  restore:true,decisionId:ids.morningChoice.decision,optionIds:[ids.workshops.option,ids.localMarket.option]
+ }));
+ model=await current();
+ assert.deepEqual(optionsFor(ids.tea.item,model),[ids.workshops.option,ids.localMarket.option,moved.newoption.option].sort());
+ assert.equal(model.sources.placements.filter(p=>p.item_id===tea.item_id).length,teaCopies.length);
+ await apply(moveRouteCommands(model,placement(model,tea.id),data('12','15:20','16:05'),{detach:true}));
+ model=await current();
+ assert.deepEqual(optionsFor(ids.tea.item,model),[null]);
+ assert.equal(placement(model,tea.id).date_start,'2035-01-12');
+ const walk=placement(model,ids.walkOver.placement);
+ await apply([f.change('placements',walk.id,'set_participation',{participation:'excluded',manual_route:true})]);
+ model=await current();
+ const commonTime=data('10','11:00','11:05'),common=routeChoiceContext(model,placement(model,walk.id),commonTime,'restore');
+ assert.equal(common.target.decision.id,ids.morningChoice.decision);
+ assert(common.options.every(o=>!o.conflict));
+ await apply(moveRouteCommands(model,placement(model,walk.id),commonTime,{restore:true,decisionId:common.target.decision.id}));
+ model=await current();
+ assert.deepEqual(optionsFor(ids.walkOver.item,model),[null]);
+
+ const empty=await apply(addRouteOptionCommands(model.sources,ids.morningChoice.decision));
+ model=await current();
+ assert(optionsFor(ids.coffee.item,model).includes(empty.newoption.option));
+ const refusedBlank=await preview([f.change('decisions',ids.morningChoice.decision,'choose_working',{
+  option_id:empty.newoption.option,manual_route:true
+ })]);
+ assert.equal(refusedBlank.data.details.code,'EMPTY_OPTION_CONFIRMATION');
+ await apply([f.change('decisions',ids.morningChoice.decision,'accept_decision')]);
+ model=await current();
+ const workshop=placement(model,ids.workshop.placement),restoredTime=data('10','11:45','12:10');
+ const restoreContext=routeChoiceContext(model,workshop,restoredTime,'restore');
+ assert.deepEqual(restoreContext.outside.map(p=>p.id),[ids.gallery.placement]);
+ assert.equal(restoreContext.target,null);
+ const restored=await apply(moveRouteCommands(model,workshop,restoredTime,{
+  restore:true,createWith:restoreContext.outside.map(p=>p.id)
+ }));
+ model=await current();
+ assert.deepEqual(optionsFor(ids.workshop.item,model),[restored.two.option]);
+ assert.deepEqual(optionsFor(ids.gallery.item,model),[restored.one.option]);
+ assert.equal(model.sources.decisions.find(d=>d.id===ids.morningChoice.decision).resolution,'accepted');
+});
 test('real route cards derive readiness, calendar nights and comparison without changing preparation or facts',async t=>{
  const f=await routeFixture(t),ids=routeUIScenario(f),m=f.model(),before=JSON.stringify(m.sources);
  assert.equal(calendarFacts(m,'2035-01-06').housing,true);
@@ -15,11 +238,16 @@ test('real route cards derive readiness, calendar nights and comparison without 
  assert.equal(calendarFacts(view,'2035-01-06').housing,false);
  assert.match(detail(view,'placement',ids.alternative.placement,true).html,/Нужна проверка/);
  assert.equal(JSON.stringify(m.sources),before);
- for(const d of ['month','list']){const html=routeHtml(m,{view:d,focusDay:'2035-01-04',state:'active',choices:{[ids.decision.decision]:ids.early.option},allowed:true});assert.match(html,/Просмотр альтернативы/);assert.match(html,/Всё готово/);assert.match(html,/route-option-viewport/);assert.doesNotMatch(html,/data-route-swipe="undefined"/);}
- const card=detail(m,'placement',ids.tower.placement,true);assert.match(card.html,/Закреплено/);assert.match(card.html,/Билет \/ бронь/);
+ const html=routeHtml(m,{focusDay:'2035-01-04',state:'active',choices:{[ids.decision.decision]:ids.early.option},allowed:true});
+ assert.match(html,/data-route-action="working"[^>]*><span>Сделать рабочим/);
+ assert.match(html,/Всё готово/);
+ assert.match(html,/route-option-viewport/);
+ assert.doesNotMatch(html,/data-route-swipe="undefined"/);
+ const card=detail(m,'placement',ids.tower.placement,true);assert.match(card.html,/Условия времени/);assert.doesNotMatch(card.html,/Предварительно|Утвердить время/);
+ assert.ok(!card.html.includes('data-id="service:'+ids.ticket.service+'"'));
  assert.equal(card.reminder.id,ids.tower.item);
  assert.equal(detail(view,'placement',ids.alternative.placement,true).reminder,null);
- assert.match(detail(m,'placement',ids.hotel.placement,true).html,/Закреплено/);
+ assert.match(detail(m,'placement',ids.hotel.placement,true).html,/Условия времени/);
  for(const [type,id] of [['item',ids.hotelTask.item],['need',ids.hotelNeed.need],['booking',ids.hotelBooking.booking],['service',ids.hotelService.service],['decision',ids.decision.decision],['option',ids.early.option],['deadline',ids.cancelDeadline.link]])assert.doesNotThrow(()=>detail(m,type,id,true));
  assert.doesNotMatch(detail(m,'placement',ids.tower.placement,false).html,/data-route-action="edit-slot"/);
  assert.equal(preparationRows(m,{state:'active'}).length,1);assert.equal(preparationRows(m,{mode:'linked_day',day:'2035-01-05',state:'active'}).length,1);assert.equal(preparationRows(m,{mode:'scheduled_day',day:'2035-01-05',state:'active'}).length,0);
@@ -46,4 +274,223 @@ test('refresh resolves decision versions separately from item versions and suppo
 test('changing service time mode clears hidden old bounds and holding date',()=>{
  const values={kind:'stay',title:'Hotel',state:'confirmed',validity:'date_range',starts_at:'2035-01-04T12:00',ends_at:'2035-01-07T12:00',date_start:'2035-02-01',date_end:'2035-02-04',hold_expires:'2034-12-31T12:00',start_timezone:'Asia/Taipei',end_timezone:'Asia/Taipei',unit_type:'room'};
  const service=serviceInput(values);assert.equal(service.starts_at,null);assert.equal(service.ends_at,null);assert.equal(service.date_start,'2035-02-01');assert.equal(service.hold_expires_at,null);
+});
+
+test('readiness opens the matching context and ticket access deduplicates two attachment bindings',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),booking=ids.booking.booking,service=ids.ticket.service;
+ f.write([
+  {key:'terms',type:'create_document',data:{kind:'link',title:'Условия входа',external_url:'https://example.test/entry'}},
+  {key:'order',type:'attach_document',expected_version:0,document_id:ref('terms','document'),booking_id:booking},
+  {key:'ticket',type:'attach_document',expected_version:0,document_id:ref('terms','document'),booking_id:booking,service_id:service}
+ ]);
+ let model=f.model();
+ const ticket=detail(model,'service',service,false).html;
+ assert.equal(ticket.match(/href="https:\/\/example\.test\/entry"/g)?.length,1);
+ assert.doesNotMatch(ticket,/data-route-action="new-document"/);
+ assert.ok(registry(model).includes('data-id="service:'+service+'"'));
+ assert.ok(placementCard(model,f.row('placements',ids.tower.placement)).includes('data-id="item:'+ids.ticketTask.item+'"'));
+
+ f.write([f.change('services',service,'set_service_state',{state:'cancelled',reason:'Поставщик отменил вход'})]);
+ model=f.model();
+ const placement=ids.tower.placement;
+ const replacement=f.row('needs',ids.ticketNeed.need).purchase_task_id;
+ assert.notEqual(replacement,ids.ticketTask.item);
+ assert.ok(placementCard(model,f.row('placements',placement)).includes('data-id="item:'+replacement+'"'));
+ const preparation=detail(model,'placement-preparation',placement,false);
+ assert.equal(preparation.title,'Taipei 101');
+ assert.match(preparation.html,/Купить билет/);
+ const conditions=detail(f.model(),'placement',placement,true).html;
+ assert.match(conditions,/Подготовка/);
+ assert.doesNotMatch(conditions,/Загрузить файл|Добавить файл/);
+ assert.ok(conditions.includes('data-id="item:'+replacement+'"'));
+ assert.match(conditions,/data-tone="(?:warning|danger)"/);
+});
+
+test('an unused ticket shows its route status and keeps links to other records',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f);
+ const {service:{service}}=f.write([{
+  key:'service',type:'add_service',booking_id:ids.booking.booking,
+  data:{kind:'admission',title:'Билет вне плана',state:'confirmed'}
+ }]);
+ const model=f.model();
+ assert.ok(model.derived.issues.some(i=>i.code==='SERVICE_NOT_USED_BY_PLAN'&&i.refs.service_id===service));
+ model.derived.issues.push({code:'SERVICE_USE_LIMIT_EXCEEDED',refs:[
+  {type:'service',id:service},{type:'need',id:ids.ticketNeed.need}
+ ]});
+ const html=detail(model,'service',service,false).html;
+ assert.match(html,/Вне маршрута/);
+ assert.doesNotMatch(html,/Услуга пока не используется в рабочем маршруте/);
+ assert.doesNotMatch(html,/<h3>Вложения<\/h3>/);
+ assert.match(detail(model,'service',service,true).html,/data-route-action="new-document"/);
+ assert.ok(!html.includes('data-id="service:'+service+'"'));
+ assert.ok(html.includes('data-id="need:'+ids.ticketNeed.need+'"'));
+});
+
+test('replacing an inherited attachment in one ticket preserves sibling tickets and other orders',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f);
+ const bookingId=ids.booking.booking,serviceId=ids.ticket.service;
+ const result=f.write([
+  {key:'sibling',type:'add_service',booking_id:bookingId,data:{kind:'admission',title:'Другой билет'}},
+  {key:'original',type:'create_document',data:{kind:'link',title:'Общий файл',external_url:'https://example.test/order'}},
+  {key:'bookingFile',type:'attach_document',expected_version:0,document_id:ref('original','document'),booking_id:bookingId},
+  {key:'otherFile',type:'attach_document',expected_version:0,document_id:ref('original','document'),booking_id:ids.hotelBooking.booking},
+  {key:'new',type:'create_document',data:{kind:'link',title:'Другой файл',external_url:'https://example.test/one'}},
+  {key:'existing',type:'attach_document',expected_version:0,document_id:ref('new','document'),booking_id:ids.hotelBooking.booking}
+ ]);
+ const documentId=result.original.document,replacement=result.new.document;
+ const build=()=>localAttachmentCommands(f.model().sources,{bookingId,serviceId,documentId,replacement,reason:'Только для этого входа'});
+ assert.equal(attachmentUses(f.model().sources,documentId).shared,true);
+ const stale=build();
+ f.write([{key:'third',type:'add_service',booking_id:bookingId,data:{kind:'admission',title:'Добавленный билет'}}]);
+ assert.throws(()=>f.preview(stale),/Состав заказа изменился/);
+ f.write(build());
+ const s=f.model().sources;
+ assert.deepEqual(attachmentBindings(s,bookingId,serviceId).map(l=>l.document_id),[replacement]);
+ assert.deepEqual(attachmentBindings(s,bookingId,result.sibling.service).map(l=>l.document_id),[documentId]);
+ assert.ok(attachmentBindings(s,ids.hotelBooking.booking,ids.hotelService.service).some(l=>l.document_id===documentId));
+ assert.equal(s.documents.find(doc=>doc.id===documentId).archived_at,null);
+});
+
+
+test('date focus keeps surrounding route groups and shares filters with calendar',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f);
+ f.write([
+  {key:'last',type:'create_item',data:{kind:'visit',title:'Прогулка в последний день'}},
+  {key:'lastDate',type:'upsert_placement',id:ref('last','placement'),expected_version:1,data:{precision:'day',date_start:'2035-01-09',start_timezone:'Asia/Taipei'}},
+ ]);
+ const m=f.model();
+ const root=m.sources.scopes.find(s=>!s.parent_scope_id).id;
+ const focusDay='2035-01-06',options={focusDay,today:'2035-01-04',state:'active'};
+ const away=routeDayGroups(m,root,options);
+ assert.equal(away.find(([date])=>date==='2035-01-04')[1][0].stayPhase,'Заселение');
+ assert.ok(away.some(([date])=>date===focusDay));
+ const decisions=away.flatMap(([,items])=>items).filter(entry=>entry.type==='decision');
+ assert.equal(decisions.length,1);
+ assert.deepEqual(decisions[0].branch.map(entry=>[entry.date,entry.stayPhase]),[['2035-01-06','Проживание'],['2035-01-07','Выезд']]);
+ assert.ok(away.find(([date])=>date==='2035-01-04')[1].some(entry=>entry.row.id===ids.tower.placement));
+ const focused=routeHtml(m,options);
+ assert.match(focused,/data-route-date="2035-01-04"[\s\S]*data-route-start="2035-01-04" data-route-end="2035-01-07"[\s\S]*data-route-date="2035-01-09"/);
+ assert.match(focused,/data-route-date="2035-01-06"/);
+ assert.doesNotMatch(focused,/Период маршрута/);
+ assert.doesNotMatch(focused,/data-route-action="step-day"|class="route-agenda-heading"/);
+ assert.match(focused,/class="route-search-controls"[^]*?class="route-more"[^]*?Билеты и брони/);
+ assert.deepEqual(calendarFacts(m,focusDay,{kind:'visit',state:'active'}),{count:0,housing:false});
+ assert.equal(calendarFacts(m,focusDay,{kind:'stay',search:'TAIPEI 101',state:'active'}).housing,true);
+ const unplanned=routeHtml(m,{...options,focusDay:'2035-01-08'});
+ assert.match(unplanned,/data-route-date="2035-01-08"[^>]*>[^]*?<div class="route-empty"><p>На этот день планов нет<\/p><\/div><\/section>/);
+ const empty=routeHtml(m,{...options,focusDay:'2035-01-05',kind:'transport',search:'несуществующий рейс'});
+ assert.match(empty,/data-route-date="2035-01-05"/);
+ assert.match(empty,/На эту дату нет совпадений/);
+ assert.match(empty,/Календарь поездки/);
+ assert.doesNotMatch(empty,/data-route-date="2035-01-04"/);
+ f.write([f.change('items',ids.lunch.item,'set_route_state',{state:'cancelled'})]);
+ const cancelled=f.model();
+ assert.equal(calendarFacts(cancelled,'2035-01-04',{kind:'visit',state:'cancelled'}).count,1);
+ assert.ok(routeDayGroups(cancelled,root,{...options,focusDay:'2035-01-04',kind:'visit',state:'cancelled'})[0][1].some(e=>e.row.id===ids.lunch.placement));
+});
+
+test('the tabbed decision keeps only the viewed placements on their dates inside it, with generated copy',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f);
+ f.write([f.change('placements',ids.alternative.placement,'upsert_placement',{data:{date_start:'2035-01-05'}})]);
+ const m=f.model(),root=m.sources.scopes.find(s=>!s.parent_scope_id).id,focusDay='2035-01-04';
+ const choices={[ids.decision.decision]:ids.early.option};
+ const working=Object.fromEntries(routeDayGroups(m,root,{focusDay}));
+ const alternative=Object.fromEntries(routeDayGroups(viewedModel(m,choices),root,{focusDay}));
+ assert.equal(working[focusDay].at(-1).row.id,ids.decision.decision);
+ assert.equal(alternative[focusDay].at(-1).row.id,ids.decision.decision);
+ assert.deepEqual(working[focusDay].at(-1).branch.filter(e=>!e.shared).map(e=>e.row.id).filter((v,i,a)=>i===a.indexOf(v)),[ids.hotel.placement]);
+ assert.deepEqual(alternative[focusDay].at(-1).branch.filter(e=>!e.shared).map(e=>e.row.id).filter((v,i,a)=>i===a.indexOf(v)),[ids.alternative.placement]);
+ assert.ok(!Object.hasOwn(alternative,'2035-01-05'));
+ const html=routeHtml(m,{focusDay:'2035-01-05',choices,allowed:false});
+ assert.match(html,/Рабочий вариант · 1/);
+ assert.match(html,/Варианты маршрута/);
+ assert.match(html,/role="tab"[^>]*aria-selected="true"[^>]*aria-label="Вариант 2"[^>]*><span class="planning-day-number">2</);
+ assert.match(html,/role="tabpanel"[^]*?data-route-branch-date="2035-01-05" data-selected="true"/);
+ assert.ok(html.includes('data-id="placement:'+ids.alternative.placement+'"'));
+ assert.doesNotMatch(html,/Когда переезжаем|Уехать \d января|Три ночи в Тайбэе|На одну ночь меньше в Тайбэе/);
+ assert.doesNotMatch(html,/data-route-action="(?:working|accept|new-in-scope)"/);
+});
+
+test('working and accepted route variants are distinct and use generated names across the planner',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),decision=ids.decision.decision,second=ids.early.option;
+ const header=(model,choices={})=>routeHtml(model,{focusDay:'2035-01-04',choices,allowed:true})
+  .match(/class="route-decision"[^]*?<header>([^]*?)<\/header>/)[1];
+ const names=/Когда переезжаем|Уехать \d января|Три ночи в Тайбэе|На одну ночь меньше в Тайбэе/;
+ const original=f.model();
+ const openHeader=header(original);
+ assert.match(openHeader,/Рабочий вариант · 1[^]*class="[^"]*ui-button--primary[^"]*" data-route-action="accept"/);
+ assert.match(openHeader,/aria-selected="true"[^>]*aria-label="Вариант 1, рабочий" data-working/);
+ assert.doesNotMatch(openHeader,/Утверждён/);
+ const alternative=header(original,{[decision]:second});
+ assert.match(alternative,/aria-label="Вариант 1, рабочий" data-working/);
+ assert.match(alternative,/data-route-action="working"/);
+ assert.doesNotMatch(alternative,/data-route-action="accept"/);
+ const details=detail(original,'decision',decision,true),option=detail(original,'option',second,true);
+ assert.equal(details.title,'Варианты маршрута');
+ assert.equal(option.title,'Вариант 2');
+ assert.doesNotMatch(details.html+option.html,names);
+ assert.doesNotMatch(openHeader,/О решении/);
+ const placement=detail(original,'placement',ids.hotel.placement,true);
+ assert.doesNotMatch(details.html+option.html+placement.html,
+  /data-route-action="(?:add-option|archive-option|copy-option|option-links|variant-placement|route-owner|clear-working)"/);
+ const choose=f.change('decisions',decision,'choose_working',{option_id:second});
+ const preview=f.preview([choose]).preview;
+ assert.doesNotMatch(JSON.stringify(presentChanges(preview.changes,original.sources)),names);
+ assert.equal(sourceLabels(original.sources)[second],'Вариант 2');
+ f.write([choose]);
+ f.write([f.change('decisions',decision,'accept_decision')]);
+ const accepted=f.model();
+ for(const choices of [{},{[decision]:ids.normal.option}]){
+  const html=routeHtml(accepted,{focusDay:'2035-01-04',choices,allowed:true});
+  assert.doesNotMatch(html,/data-decision-id=|data-route-action="(?:working|accept|reopen)"/);
+  assert.ok(html.includes('data-placement="'+ids.alternative.placement+'"'));
+  assert.ok(!html.includes('data-placement="'+ids.hotel.placement+'"'));
+ }
+});
+
+test('a timed decision follows earlier appointments and stays available when its alternative is empty',async t=>{
+ const f=await routeFixture(t),focusDay='2035-01-06',tz='Asia/Taipei';
+ const visit=(key,title,start,end,scope_id)=>[
+  {key,type:'create_item',...(scope_id?{scope_id}:{}),data:{kind:'visit',title}},
+  {key:key+'Time',type:'upsert_placement',id:ref(key,'placement'),expected_version:1,data:{
+   precision:'exact',starts_at:focusDay+'T'+start+':00.000Z',ends_at:focusDay+'T'+end+':00.000Z',
+   date_start:focusDay,date_end:focusDay,start_timezone:tz,end_timezone:tz
+  }}
+ ];
+ const ids=f.write([
+  {key:'decision',type:'create_decision',data:{title:'Как провести день?'}},
+  {key:'working',type:'add_option',decision_id:ref('decision','decision'),expected_version:1,data:{label:'Музей'}},
+  {key:'empty',type:'add_option',decision_id:ref('decision','decision'),expected_version:1,data:{label:'Оставить время свободным',sort_order:1}},
+  ...visit('earlier','Завтрак','01:00','02:00'),
+  ...visit('museum','Музей','04:00','05:00',ref('working','scope'))
+ ]);
+ f.write([f.change('decisions',ids.decision.decision,'choose_working',{option_id:ids.working.option})]);
+ const m=f.model(),root=m.sources.scopes.find(s=>!s.parent_scope_id).id;
+ const rows=model=>new Map(routeDayGroups(model,root,{focusDay})).get(focusDay);
+ const choices={[ids.decision.decision]:ids.empty.option};
+ assert.deepEqual(rows(m).map(entry=>entry.row.id),[ids.earlier.placement,ids.decision.decision]);
+ assert.deepEqual(rows(m)[1].branch.map(entry=>entry.row.id),[ids.museum.placement]);
+ assert.deepEqual(rows(viewedModel(m,choices)).map(entry=>entry.row.id),[ids.earlier.placement,ids.decision.decision]);
+ assert.deepEqual(rows(viewedModel(m,choices))[1].branch,[]);
+});
+
+test('compact calendar caps visual dots and marks only confirmed nights for the glow',async t=>{
+ const f=await routeFixture(t);
+ routeUIScenario(f);
+ f.write([
+  {key:'pendingStay',type:'create_item',data:{kind:'stay',title:'Жильё пока не выбрано'}},
+  {key:'pendingStayDate',type:'upsert_placement',id:ref('pendingStay','placement'),expected_version:1,data:{precision:'day',date_start:'2035-01-08',date_end:'2035-01-09',start_timezone:'Asia/Taipei'}},
+ ]);
+ const today='2035-01-04',html=routeHtml(f.model(),{today,focusDay:today});
+ const dateMarkup=day=>html.match(new RegExp('<button[^>]*data-route-action="day" data-id="'+day+'"[^>]*>[\\s\\S]*?</button>'))[0];
+ const dots=markup=>[...markup.matchAll(/<span><\/span>/g)].length;
+ assert.deepEqual([0,1,2,3,4].map(n=>dots(calendarDots(n))),[0,1,2,3,3]);
+ const confirmed=dateMarkup(today),pending=dateMarkup('2035-01-08');
+ assert.match(confirmed,/aria-pressed="true" aria-current="date"/);
+ assert.match(confirmed,/пунктов: 4, сегодня, подтверждённое проживание/);
+ assert.match(confirmed,/data-route-day-count="4" data-night\b/);
+ assert.equal(dots(confirmed),3);
+ assert.equal(dots(pending),1);
+ assert.doesNotMatch(pending,/data-night\b/);
+ assert.match(html,/id="route-calendar-divider"[^>]*aria-orientation="horizontal" aria-controls="route-calendar"/);
 });

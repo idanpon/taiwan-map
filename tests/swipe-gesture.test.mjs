@@ -1,11 +1,31 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {installSwipeGesture} from '../public/swipe-gesture.js';
-import {installPlanningNavigation,createMonthWheelGesture} from '../public/planning-navigation.js';
+import {installPlanningNavigation,installRouteCalendarNavigation,installRouteOptionNavigation,createMonthWheelGesture} from '../public/planning-navigation.js';
 import {installSheetSwipe} from '../public/sheet-swipe.js';
 function surface(){
  const handlers={};return {handlers,addEventListener(type,fn,options){handlers[type+(options===true||options?.capture?'Capture':'')]=fn},setPointerCapture(){}};
 }
 const target={closest:()=>null};
+test('trackpad switches the hovered decision once and leaves vertical scroll and the tab strip native',()=>{
+ const canvas=surface(),moves=[];
+ installRouteOptionNavigation({canvas,enabled:()=>true,navigateOption:(...choice)=>moves.push(choice)});
+ const card={dataset:{routeSwipe:'decision',prev:'first',next:'third'}};
+ const node={closest:selector=>selector==='.route-decision[data-route-swipe]'?card:null};
+ const overflow={closest:selector=>selector==='.route-option-tabs'?{scrollWidth:260,clientWidth:192}:node.closest(selector)};
+ const wheel=(target,deltaX,deltaY,timeStamp)=>{
+  const event={target,deltaX,deltaY,timeStamp,cancelable:true,preventDefault(){this.prevented=true}};
+  canvas.handlers.wheel(event);return event.prevented;
+ };
+ assert.equal(wheel(target,70,0,0),undefined);
+ assert.equal(wheel(overflow,70,0,10),undefined);
+ assert.equal(wheel(node,2,60,20),undefined);
+ assert.equal(wheel(node,30,2,240),true);
+ assert.equal(wheel(node,28,2,256),true);
+ assert.equal(wheel(node,24,1,270),true);
+ assert.deepEqual(moves,[['decision','third']]);
+ assert.equal(wheel(node,-64,0,600),true);
+ assert.deepEqual(moves,[['decision','third'],['decision','first']]);
+});
 test('one horizontal trackpad gesture changes one month, including its inertial tail',()=>{
  const wheel=createMonthWheelGesture(),move=(x,y,time,deltaMode=0)=>wheel({deltaX:x,deltaY:y,timeStamp:time,deltaMode});
  assert.deepEqual(move(24,3,0),{claimed:true,direction:0});
@@ -76,6 +96,45 @@ test('compact agenda swipes switch one day while swipes on the grid switch month
  compact=false;
  assert.equal(swipe(card,-80),undefined);
  assert.deepEqual(moves,[['day',1],['day',-1],['month',1]]);
+});
+test('unified calendar handles month gestures and leaves the selected day native',()=>{
+ const canvas=surface(),moves=[];
+ let enabled=true;
+ installRouteCalendarNavigation({
+  canvas,enabled:()=>enabled,
+  navigateMonth:n=>moves.push(n)
+ });
+ const zone=(selector,{variant=false}={})=>({closest:query=>query===selector||variant&&query.includes('[data-route-swipe]')?{}:null});
+ const month=zone('.route-month'),day=zone('.route-list-day[data-selected]');
+ const variant=zone('.route-list-day[data-selected]',{variant:true});
+ const swipe=(node,dx,dy=0)=>{
+  touch(canvas,'touchstart',200,100,0,{node});
+  const move=touch(canvas,'touchmove',200+dx,100+dy,100,{node});
+  touch(canvas,'touchend',200+dx,100+dy,120,{node});
+  return move.prevented;
+ };
+ assert.equal(swipe(month,-80),true);
+ assert.equal(swipe(day,80),undefined);
+ assert.equal(swipe(day,2,80),undefined);
+ assert.equal(swipe(variant,-80),undefined);
+ const pointer=(clientX,timeStamp)=>({target:month,clientX,clientY:100,timeStamp,pointerId:1,button:0,cancelable:true,preventDefault(){}});
+ canvas.handlers.pointerdown(pointer(200,1500));
+ canvas.handlers.pointermove(pointer(135,1550));
+ canvas.handlers.pointerup(pointer(110,1600));
+ const wheel=(target,deltaX,timeStamp,properties={})=>{
+  const event={target,deltaX,deltaY:0,timeStamp,cancelable:true,preventDefault(){this.prevented=true},...properties};
+  canvas.handlers.wheel(event);
+  return event.prevented;
+ };
+ assert.equal(wheel(month,80,2000),true);
+ assert.equal(wheel(month,30,2020),true);
+ assert.equal(wheel(day,-80,2700),undefined);
+ assert.equal(wheel(variant,80,3000),undefined);
+ assert.equal(wheel(day,0,3200,{deltaY:80}),undefined);
+ assert.equal(wheel(day,80,3500,{ctrlKey:true}),undefined);
+ enabled=false;
+ assert.equal(wheel(month,80,4000),undefined);
+ assert.deepEqual(moves,[1,1,1]);
 });
 test('an agenda swipe yields to a card drag or a blocked long press',()=>{
  const canvas=surface(),document=surface(),moves=[];

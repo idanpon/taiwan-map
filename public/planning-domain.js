@@ -1,9 +1,11 @@
+import {reconcileTickets} from './planning-ticket-lifecycle.js';
+import {setStayDates} from './planning-stay-nights.js';
 import {recoveryFields,validateRecoveryCommand,recoveryContext} from './planning-preparation-recovery.js';
 import {preparationEdges,conditionContext} from './planning-preparation-graph.js';
 import { validDate, dayInZone } from './planning-model.js';
 import { PlanningDomainError, invalid, object, closed, validId, reference, checkVersion, textField, validateIdentity, zoneValid } from './planning-domain-common.js';
 import { derivePlanning } from './planning-projection.js';
-import { approvalContext, placementConstraints } from './planning-schedule.js';
+import { placementConstraints } from './planning-schedule.js';
 import { transitionContext } from './planning-transitions.js';
 import { scheduleFields, validateScheduleCommand, scheduleContext, scheduleOutcome } from './planning-schedule-commands.js';
 import { preparationFields, validatePreparationCommand, preparationContext } from './planning-preparation.js';
@@ -17,13 +19,13 @@ export { PlanningDomainError, validId } from './planning-domain-common.js';
 export const foundationCapabilities = Object.freeze({
   preparation_recovery: true, placements: true, stable_links: true, changesets: true,
   requirements: true, bookings: true, preparation: true, route_options: true, documents: true,
-  route_completion: true, deadline_reminders: true, time_constraints: true, distance_buffer: true, group_shift: true, approved_slots: true,
+  route_completion: true, deadline_reminders: true, time_constraints: true, distance_buffer: true, group_shift: true, route_interval_conflicts: true, planned_stay_nights: true,
 });
 const identityFields = ['title', 'description', 'note', 'priority', 'assignee_id'];
-const placementFields = ['date_start', 'date_end', 'starts_at', 'ends_at', 'start_timezone', 'end_timezone', 'precision', 'part_of_day', 'intended_duration_minutes', 'order_key'];
+const placementFields = ['date_start', 'date_end', 'starts_at', 'ends_at', 'start_timezone', 'end_timezone', 'precision', 'part_of_day', 'intended_duration_minutes', 'order_key','stay_nights'];
 const commandFields = {
   create_item: ['id', 'scope_id', 'data'], edit_item: ['id', 'expected_version', 'data'],
-  upsert_placement: ['id', 'expected_version', 'data'],
+  upsert_placement: ['id', 'expected_version', 'data', 'manual_route'],
   link_place: ['id', 'placement_id', 'expected_version', 'data'],
   unlink_place: ['id', 'expected_version'],
   ...recoveryFields, ...preparationFields, ...scheduleFields, ...routeFields, ...documentFields,
@@ -47,7 +49,11 @@ export function normalizeCommands(input) {
     if (Object.hasOwn(preparationFields,command.type)) { validatePreparationCommand(command); continue; }
     if (command.type === 'create_item') {closed(command.data, ['kind', ...identityFields]);if(!['task','visit','stay','transport'].includes(command.data.kind))invalid('UNSUPPORTED_KIND','Решение создаётся командой create_decision.');}
     if (command.type === 'edit_item') closed(command.data, identityFields);
-    if (command.type === 'upsert_placement') closed(command.data, placementFields);
+    if (command.type === 'upsert_placement') {
+      closed(command.data, placementFields);
+      if(command.manual_route!==undefined&&typeof command.manual_route!=='boolean')
+        invalid('INVALID_MANUAL_ROUTE','Некорректный режим переноса.',400);
+    }
     if (command.type === 'link_place') closed(command.data, ['place_id', 'role', 'selection', 'label_snapshot', 'sort_order']);
     if (command.type !== 'create_item' && command.type !== 'link_place' && (!Number.isSafeInteger(command.expected_version) || command.expected_version < 1))
       invalid('EXPECTED_VERSION_REQUIRED', 'Укажите ожидаемую версию.', 400);
@@ -99,7 +105,7 @@ function assertEditablePlacement(original, item, sources, now) {
 // Pure final-graph evaluation shared by preview and apply. No persistence/clock/AI.
 export function evaluateFoundation(snapshot, input, ids, { actorId, now, assets=[], legacyPreviews=[] }) {
   const commands = normalizeCommands(input), sources = structuredClone(snapshot.sources);
-  sources.preparation_links??=[];sources.task_completion_exceptions??=[];
+  sources.ticket_reviews??=[];sources.preparation_links??=[];sources.task_completion_exceptions??=[];
   const root = sources.scopes.find(s => !s.parent_scope_id && s.archived_at == null);
   if (!root) invalid('ROOT_SCOPE_MISSING', 'Корневая область поездки не найдена.');
   const before = snapshot.sources, dirty = new Map(), touched = new Set(), seen = new Set();
@@ -155,7 +161,12 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now, assets=
       uniqueTarget('placements',id);
       const item=sources.items.find(i=>i.id===p.item_id);
       assertEditablePlacement(original,item,before,now);
-      Object.assign(p,c.data);
+      const {stay_nights,...fields}=c.data;
+      if(stay_nights!==undefined&&item.kind!=='stay')invalid('INVALID_STAY_NIGHTS','Ночи относятся только к жилью.');
+      if(p.stay_nights_json&&stay_nights===undefined&&((fields.date_start&&fields.date_start!==p.date_start)||(fields.date_end&&fields.date_end!==p.date_end)))
+        invalid('STAY_NIGHTS_REQUIRED','Укажите ночи для проживания с перерывом.');
+      Object.assign(p,fields);
+      setStayDates(p,c.data);
       // Derive dates only when an instant/timezone changes and caller omitted the date.
       for (const [at,date,tz] of [['starts_at','date_start','start_timezone'],['ends_at','date_end','end_timezone']])
         if (p[at] && zoneValid(p[tz]) && !Object.hasOwn(c.data,date) && (Object.hasOwn(c.data,at)||Object.hasOwn(c.data,tz))) p[date]=dayInZone(p[at],p[tz]);
@@ -226,6 +237,7 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now, assets=
   const recovery=recoveryContext({sources,before,ids:prep.resolved,audit,mark,now,actorId,trip:snapshot.trip,legacyPreviews});
   for(const c of commands.filter(c=>Object.hasOwn(recoveryFields,c.type)))recovery.apply(c);
   recovery.finish();
+  reconcileTickets({sources,before,ids:prep.resolved,trip:snapshot.trip,audit,mark,now,createItem},commands);
   const preparation=prep.finish(commands);
   const changes=[];
   for (const {collection,row} of dirty.values()) {
@@ -245,7 +257,6 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now, assets=
     o.source_service_version=o.service_id?sources.services.find(v=>v.id===o.service_id).version:null;
   }
   for(const r of sources.reschedule_requests.filter(r=>r.state==='open'&&scheduleState.requests.has(r.placement_id)))r.sources_json=JSON.stringify(placementConstraints(sources,sources.placements.find(p=>p.id===r.placement_id),now));
-  for(const id of scheduling.approved){const p=sources.placements.find(p=>p.id===id);p.approved_context_json=approvalContext(sources,p,now);}
   preparation.derived=derivePlanning(sources,now);
   const outcome=routeOutcome(before,sources,routeState,scheduleOutcome(before,sources,scheduleState,now),now);
   return {sources,changes,...preparation,...outcome,issues:[...preparation.derived.issues.filter(i=>!i.key),...outcome.issues]};

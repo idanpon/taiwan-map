@@ -1,6 +1,6 @@
 import { invalid, closed, validId, reference, checkVersion, textField, zoneValid } from './planning-domain-common.js';
 import { validDate, dayInZone } from './planning-model.js';
-import { live, nights, placeMatchContext, derivePreparation } from './planning-readiness.js';
+import { live, serviceState, nights, placeMatchContext, derivePreparation } from './planning-readiness.js';
 import { recalculateDeadlines, validateDeadline, validateDeadlineRule } from './planning-targets.js';
 import { scopeAncestor } from './planning-scopes.js';
 
@@ -9,7 +9,7 @@ const bookingFields=['category','provider_name','reference','note','source_urls'
 const serviceFields=['kind','state','title','validity','starts_at','ends_at','start_timezone','end_timezone','date_start','date_end','capacity_units','unit_type','hold_expires_at','arrival_lead_minutes','exit_allowance_minutes','terms','source_url','replaces_service_id'];
 export const preparationFields={
   create_need:['id','scope_id','data'],edit_need:['id','expected_version','data'],set_need_lifecycle:['id','expected_version','lifecycle','reason'],
-  ensure_preparation:['need_id','expected_version','task_id','data','as_result'],set_task_state:['id','expected_version','state'],set_route_state:['id','expected_version','state'],
+  ensure_preparation:['need_id','expected_version','task_id','data','as_result','purchase'],set_task_state:['id','expected_version','state','stay_outcome'],set_route_state:['id','expected_version','state'],
   set_task_activation:['id','expected_version','activation'],
   archive_item:['id','expected_version'],restore_item:['id','expected_version'],
   record_booking:['id','data'],edit_booking:['id','expected_version','data'],
@@ -41,7 +41,7 @@ export function validatePreparationCommand(c){
   const fields=c.type.endsWith('_need')?needFields:c.type.endsWith('_booking')?bookingFields:['add_service','correct_service'].includes(c.type)?serviceFields:null;
   if(fields)closed(c.data,fields);
   if(c.type==='edit_need'&&Object.hasOwn(c.data,'kind'))invalid('IMMUTABLE_NEED_KIND','Для другого типа создайте отдельную потребность.');
-  if(c.type==='ensure_preparation'){closed(c.data||{},['title','assignee_id']);if(c.as_result!==undefined&&typeof c.as_result!=='boolean')invalid('INVALID_RESULT_FLAG','Некорректный признак результата.');}
+  if(c.type==='ensure_preparation'){closed(c.data||{},['title','assignee_id']);if(c.purchase!==undefined&&typeof c.purchase!=='boolean')invalid('INVALID_PURCHASE','Некорректный признак покупки.');if(c.as_result!==undefined&&typeof c.as_result!=='boolean')invalid('INVALID_RESULT_FLAG','Некорректный признак результата.');}
   if(c.type.startsWith('set_')&&linkDefinitions[c.type.slice(4)])closed(c.data,linkDefinitions[c.type.slice(4)].fields);
 }
 export function preparationAllocations(c){
@@ -70,7 +70,8 @@ function jsonFields(data,row){
 function validateNeed(n){
   oneOf(n.kind,['admission','accommodation','transport','task_result','decision_result']);textField(n.label,'Потребность',300,true);
   oneOf(n.unit_type,['person','room','group','unspecified']);if(!positive(n.required_units))invalid('INVALID_QUANTITY','Количество должно быть положительным.');
-  const c=JSON.parse(n.criteria_json);closed(c,['schema_version','allowed_service_kinds','require_confirmed','require_selected_location']);
+  const c=JSON.parse(n.criteria_json);closed(c,['schema_version','allowed_service_kinds','require_confirmed','require_selected_location','ticket_count']);
+  if(c.ticket_count!==undefined&&(!['admission','transport'].includes(n.kind)||c.ticket_count==null||!positive(c.ticket_count)))invalid('INVALID_TICKET_COUNT','Укажите положительное число билетов.');
   if(c.schema_version!==1)invalid('INVALID_CRITERIA','Неизвестная версия условий.');
   for(const k of ['require_confirmed','require_selected_location'])if(c[k]!==undefined&&c[k]!==true)invalid('UNSUPPORTED_CRITERIA','В этом этапе готовность требует подтверждённой услуги и проверки места.');
   if(c.allowed_service_kinds!==undefined&&(!Array.isArray(c.allowed_service_kinds)||!c.allowed_service_kinds.length||c.allowed_service_kinds.some(v=>!['admission','stay','transport'].includes(v))))invalid('INVALID_CRITERIA','Неизвестный тип услуги.');
@@ -94,11 +95,18 @@ export function validateService(s){
   if(['exact_interval','open_window'].includes(s.validity)&&!s.ends_at)invalid('SERVICE_TIME_REQUIRED','Нужны обе границы услуги.');
   if(s.validity==='date_range'&&(!s.date_start||!s.date_end||s.date_start>s.date_end||!s.start_timezone))invalid('SERVICE_DATES_REQUIRED','Нужны даты и часовой пояс услуги.');
   if(s.kind==='stay'&&s.validity!=='unknown'&&(s.validity!=='date_range'||!nights(s.date_start,s.date_end).length))invalid('INVALID_STAY_SERVICE','Проживание задаётся ночами между заселением и выездом.');
-  if(s.kind==='transport'&&!['exact_interval','unknown'].includes(s.validity))invalid('INVALID_TRANSPORT_SERVICE','У сегмента транспорта нужны оба момента либо неизвестное время.');
+  if(s.kind==='transport'&&!['exact_start','exact_interval','unknown'].includes(s.validity))invalid('INVALID_TRANSPORT_SERVICE','Укажите отправление, полный интервал или неизвестное время.');
   if(s.hold_expires_at!==null&&(!Number.isSafeInteger(s.hold_expires_at)||s.hold_expires_at<0))invalid('INVALID_HOLD_EXPIRY','Некорректный срок удержания.');
   url(s.source_url);
-  const t=JSON.parse(s.terms_json);closed(t,['schema_version','usage','allowed_uses','change_policy','cancellation_policy','notes','amount_minor','currency','min_duration_minutes','max_duration_minutes','check_in_earliest','check_in_latest','check_out_latest']);
+  const t=JSON.parse(s.terms_json);closed(t,['schema_version','usage','allowed_uses','change_policy','cancellation_policy','notes','amount_minor','currency','min_duration_minutes','max_duration_minutes','check_in_earliest','check_in_latest','check_out_latest','ticket_incomplete','route_context','ticket_slot']);
   if(t.schema_version!==1)invalid('INVALID_TERMS','Неизвестная версия условий.');
+  if(t.ticket_incomplete!==undefined&&typeof t.ticket_incomplete!=='boolean')invalid('INVALID_TERMS','Некорректный признак неполного билета.');
+  if(t.route_context!==undefined)textField(t.route_context,'Контекст пункта маршрута',5000,true);
+  if(t.ticket_slot!==undefined){
+    closed(t.ticket_slot,['need_id','placement_id','position']);
+    const {need_id,placement_id,position}=t.ticket_slot;
+    if(s.kind==='stay'||!validId(need_id)||!validId(placement_id)||position==null||!positive(position)||s.capacity_units!==1)invalid('INVALID_TICKET_SLOT','Проверьте номер и назначение билета.');
+  }
   if(t.usage!==undefined)oneOf(t.usage,['single','group','reusable']);
   for(const k of ['change_policy','cancellation_policy'])if(t[k]!==undefined)oneOf(t[k],['allowed','forbidden','unknown']);
   for(const k of ['allowed_uses','min_duration_minutes','max_duration_minutes'])if(t[k]!==undefined&&!positive(t[k]))invalid('INVALID_TERMS','Некорректный предел использования.');
@@ -135,8 +143,8 @@ export function preparationContext(ctx){
       const need=ref(c.need_id,'need');version(need,c,'needs');
       if(need.lifecycle!=='active')invalid('NEED_NOT_ACTIVE','Сначала восстановите потребность.');
       const available=s.need_tasks.filter(l=>live(l)&&l.need_id===need.id&&l.relation==='produce').map(l=>s.items.find(i=>i.id===l.task_id)).filter(t=>live(t)&&['open','in_progress'].includes(t.state));
-      if(!c.task_id&&available.length>1)invalid('AMBIGUOUS_PREPARATION','Для потребности уже есть несколько задач. Укажите нужную.');
-      let task=c.task_id?ref(c.task_id,'item'):available[0];
+      if(!c.purchase&&!c.task_id&&available.length>1)invalid('AMBIGUOUS_PREPARATION','Для потребности уже есть несколько задач. Укажите нужную.');
+      let task=c.task_id?ref(c.task_id,'item'):available.length===1?available[0]:null;
       if(task&&(task.kind!=='task'||!['open','in_progress'].includes(task.state)))invalid('TASK_NOT_OPEN','Нужна незавершённая задача подготовки.');
       if(!task){task=createItem(resolved[c.key].item,null,{kind:'task',title:c.data?.title||need.label,...c.data});task.task_activation='linked_needs';}
       resolved[c.key].item=task.id;
@@ -144,6 +152,11 @@ export function preparationContext(ctx){
       if(!link)link=add('need_tasks',resolved[c.key].link,{need_id:need.id,task_id:task.id,relation:'produce'});
       else if(link.relation!=='produce'){link.relation='produce';mark('need_tasks',link);}
       resolved[c.key].link=link.id;parents(link);
+      if(c.purchase){
+        if(!['admission','transport','accommodation'].includes(need.kind))invalid('INVALID_PURCHASE','Для покупки нужно требование билета, транспорта или жилья.');
+        if(need.purchase_task_id&&need.purchase_task_id!==task.id&&s.items.some(t=>live(t)&&t.id===need.purchase_task_id))invalid('PURCHASE_ALREADY_LINKED','У требования уже есть задача покупки.',409);
+        need.purchase_task_id=task.id;mark('needs',need);
+      }
       if(c.as_result){if(need.kind!=='task_result')invalid('INVALID_TASK_RESULT','Выполнение задачи не заменяет билет или бронь.');let result=s.need_task_results.find(l=>live(l)&&l.need_id===need.id&&l.task_id===task.id);if(!result)result=add('need_task_results',resolved[c.key].result,{need_id:need.id,task_id:task.id});resolved[c.key].result=result.id;}
     }
   }
@@ -155,7 +168,12 @@ export function preparationContext(ctx){
     if(creations.has(c.type)||c.type==='ensure_preparation')return;
     if(['edit_need','set_need_lifecycle'].includes(c.type)){
       const n=ref(c.id,'need');version(n,c,'needs');
-      if(c.type==='edit_need'){jsonFields(c.data,n);validateNeed(n);}else{oneOf(c.lifecycle,['active','waived','retired']);textField(c.reason,'Причина',2000,true);n.lifecycle=c.lifecycle;n.waived_reason=c.lifecycle==='active'?null:c.reason;}
+      if(c.type==='edit_need'){jsonFields(c.data,n);validateNeed(n);}else{
+        oneOf(c.lifecycle,['active','waived','retired']);
+        textField(c.reason??'','Причина',2000);
+        n.waived_reason=c.lifecycle==='active'?null:c.reason??(c.lifecycle===n.lifecycle?n.waived_reason:null);
+        n.lifecycle=c.lifecycle;
+      }
       mark('needs',n);return;
     }
     if(['set_task_state','set_route_state','set_task_activation','archive_item','restore_item'].includes(c.type)){
@@ -168,11 +186,11 @@ export function preparationContext(ctx){
     }
     if(c.type==='edit_booking'){const b=ref(c.id,'booking');version(b,c,'bookings');jsonFields(c.data,b);validateBooking(b);mark('bookings',b);return;}
     if(['correct_service','set_service_state','replace_service','split_service'].includes(c.type)){
-      const service=ref(c.id,'service');version(service,c,'services');textField(c.reason,'Причина',2000,true);
+      const service=ref(c.id,'service');version(service,c,'services');textField(c.reason??'','Причина',2000);
       if(c.type==='correct_service'){if(c.data.kind&&c.data.kind!==service.kind)invalid('IMMUTABLE_SERVICE_KIND','Для другого типа услуги нужна новая запись.');jsonFields(c.data,service);normalizeService(service,c.data);}
       else if(c.type==='set_service_state'){
         const allowed={pending:['held','confirmed','cancelled','expired'],held:['confirmed','cancelled','expired'],confirmed:['cancelled','used'],cancelled:[],used:[],expired:[],superseded:[]};
-        if(!allowed[service.state].includes(c.state))invalid('INVALID_SERVICE_TRANSITION','Для исправления факта используйте correct_service с причиной.');service.state=c.state;
+        if(!allowed[service.state].includes(c.state))invalid('INVALID_SERVICE_TRANSITION','Для исправления факта используйте correct_service.');service.state=c.state;
       }else if(c.type==='replace_service'){
         const replacement=ref(c.replacement_id,'service');if(service.id===replacement.id||replacement.kind!==service.kind||!['confirmed','used'].includes(replacement.state)||['cancelled','superseded'].includes(service.state))invalid('INVALID_REPLACEMENT','Нужна другая подтверждённая услуга того же типа.');
         if(replacement.replaces_service_id&&replacement.replaces_service_id!==service.id)invalid('INVALID_REPLACEMENT','У замены уже указан другой исходный результат.');
@@ -191,7 +209,8 @@ export function preparationContext(ctx){
     if(name==='need_service'){
       delete link.verify_place;const verify=c.data.verify_place;
       if(verify!==undefined&&typeof verify!=='boolean')invalid('INVALID_VERIFICATION','Подтверждение должно быть явным.');
-      if(verify===true){textField(link.context_note,'Причина проверки места',2000,true);verified.push(link);}if(verify===false){link.place_match_override='none';link.place_match_context_hash=null;}
+      if(verify===true)verified.push(link);
+      if(verify===false){link.place_match_override='none';link.place_match_context_hash=null;}
     }
     if(name==='service_place'){
       if(link.place_id!==null){const place=s.places.find(p=>p.id===link.place_id);if(!place)invalid('PLACE_UNAVAILABLE','Место недоступно.',404);if(!Object.hasOwn(c.data,'label_snapshot'))link.label_snapshot=place.name;}
@@ -219,6 +238,10 @@ export function preparationContext(ctx){
       if(allocations!==undefined&&(!Array.isArray(allocations)||allocations.length>100))invalid('INVALID_SPLIT_MAPPING','Нужен список распределений для каждой части.');
       if(c.mode==='segments'&&(!Array.isArray(places)||places.length!==2))invalid('INVALID_SPLIT_PLACES','Укажите два конца каждого сегмента.');
       const child={...service,...fields,id:resolved[c.key]['service_'+i],replaces_service_id:service.id,...audit};
+      const terms=JSON.parse(child.terms_json);
+      delete terms.ticket_slot;
+      delete terms.route_context;
+      child.terms_json=JSON.stringify(terms);
       normalizeService(child,fields);validateService(child);return {child,allocations,places};
     });
     if(c.mode==='nights'){
@@ -260,7 +283,7 @@ export function preparationContext(ctx){
   }
   function finish(commands){
     for(const link of verified){link.place_match_override='verified';link.place_match_context_hash=placeMatchContext(s,link.need_id,link.service_id);}
-    validateGraph(s);
+    validateGraph(s,now);
     const derived=derivePreparation(s,now);
     for(const c of commands.filter(c=>c.type==='set_task_state'&&c.state==='done')){
       const task=ref(c.id,'item'),d=derived.tasks.find(t=>t.id===task.id);if(d.blocked_by.length)invalid('TASK_PREREQUISITE_BLOCKED','Сначала завершите обязательные задачи.');
@@ -272,10 +295,10 @@ export function preparationContext(ctx){
 }
 function defaults(name,timezone='UTC'){
   return {need_task:{relation:'produce'},service_task:{action:'review'},need_service:{allocated_units:null,use_mode:'exclusive',context_note:'',place_match_override:'none',place_match_context_hash:null},service_place:{place_id:null,role:'visit',label_snapshot:''},
-    deadline:{task_id:null,service_id:null,kind:'target',at:null,local_date:null,timezone,origin:'manual',source_url:null,note:'',mode:'manual',aggregate:null},
+    need_exemption:{reason:''},deadline:{task_id:null,service_id:null,kind:'target',at:null,local_date:null,timezone,origin:'manual',source_url:null,note:'',mode:'manual',aggregate:null},
     deadline_rule:{anchor:'start',offset_minutes:null,offset_days:null,rule_timezone:timezone,enabled:1}}[name]||{};
 }
-function validateGraph(s){
+function validateGraph(s,now){
   const get=(collection,id)=>{const row=s[collection].find(x=>x.id===id);if(!row)invalid('TARGET_UNAVAILABLE','Связанный объект недоступен.',404);return row;};
   const task=id=>{const t=get('items',id);if(t.kind!=='task')invalid('TASK_REQUIRED','Связь требует задачу подготовки.');return t;};
   for(const [name,def] of Object.entries(linkDefinitions)){
@@ -303,14 +326,23 @@ function validateGraph(s){
         if(l.place_id!==null&&!s.places.some(p=>p.id===l.place_id))invalid('PLACE_UNAVAILABLE','Место недоступно.',404);
       }
       if(name==='need_exemption'){
-        textField(l.reason,'Причина исключения',2000,true);if(get('needs',l.need_id).kind!=='accommodation'||!nights(l.date_start,l.date_end).length||!validDate(l.date_start)||!validDate(l.date_end)||!s.need_targets.some(t=>live(t)&&t.need_id===l.need_id&&t.placement_id===l.placement_id))invalid('INVALID_NIGHT_EXEMPTION','Исключение задаётся для ночей связанного жилья.');
+        textField(l.reason,'Причина исключения',2000);if(get('needs',l.need_id).kind!=='accommodation'||!nights(l.date_start,l.date_end).length||!validDate(l.date_start)||!validDate(l.date_end)||!s.need_targets.some(t=>live(t)&&t.need_id===l.need_id&&t.placement_id===l.placement_id))invalid('INVALID_NIGHT_EXEMPTION','Исключение задаётся для ночей связанного жилья.');
         const p=get('placements',l.placement_id);if(!p.date_start||!p.date_end||l.date_start<p.date_start||l.date_end>p.date_end)invalid('EXEMPTION_OUTSIDE_STAY','Ночи исключения выходят за период жилья.');
       }
       if(name==='deadline')validateDeadline(l);
       if(name==='deadline_rule')validateDeadlineRule(l,s);
     }
   }
+  const ticketSlots=new Set();
   for(const service of s.services.filter(live)){
+    const slot=JSON.parse(service.terms_json).ticket_slot;
+    if(slot&&['pending','held','confirmed','used'].includes(serviceState(service,now))&&
+       s.need_services.some(l=>live(l)&&l.need_id===slot.need_id&&l.service_id===service.id)&&
+       s.need_targets.some(l=>live(l)&&l.need_id===slot.need_id&&l.placement_id===slot.placement_id)){
+      const key=JSON.stringify([slot.need_id,slot.placement_id,slot.position]);
+      if(ticketSlots.has(key))invalid('TICKET_SLOT_OCCUPIED','Этот билет уже добавлен. Откройте его, чтобы дополнить вложения.',409);
+      ticketSlots.add(key);
+    }
     if(service.replaces_service_id){const seen=new Set([service.id]);let next=service;while(next.replaces_service_id){if(seen.has(next.replaces_service_id))invalid('REPLACEMENT_CYCLE','Замены образуют цикл.');seen.add(next.replaces_service_id);next=get('services',next.replaces_service_id);if(next.kind!==service.kind)invalid('INVALID_REPLACEMENT','Замена должна быть того же типа.');}}
     for(const role of ['lodging','departure','arrival'])if(s.service_places.filter(l=>live(l)&&l.service_id===service.id&&l.role===role).length>1)invalid('DUPLICATE_SERVICE_ROLE','Для этой роли можно указать только одно место.');
   }

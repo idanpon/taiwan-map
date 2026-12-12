@@ -19,6 +19,7 @@ import { documentAllocations } from '../public/planning-documents.js';
 import { commandAssetGrants } from './document-assets.mjs';
 
 const TTL = 15 * 60 * 1000;
+const PLANNING_POLICY_VERSION = 9;
 function domain(fn) {
   try { return fn(); } catch (e) {
     if (!(e instanceof PlanningDomainError)) throw e;
@@ -78,7 +79,7 @@ function evaluate(db,user,commands,ids,now,expectedHash=null){
     r.deadline_id IN (SELECT id FROM planning_deadlines WHERE trip_id=?) ORDER BY r.id`,TRIP,TRIP);
   const assets=commandAssetGrants(db,user,commands,now);
   const legacyPreviews=legacyDecisionPreviews(db,commands);
-  const hash=fingerprint({snapshot,reminders,commands,ids,assets,legacyPreviews,policy_version:7});
+  const hash=fingerprint({snapshot,reminders,commands,ids,assets,legacyPreviews,policy_version:PLANNING_POLICY_VERSION});
   if(expectedHash!==null&&hash!==expectedHash)problem(409,'PREVIEW_STALE','Данные поездки изменились. Пересмотрите последствия.');
   const result=domain(()=>evaluateFoundation(snapshot,commands,ids,{actorId:user.id,now,assets,legacyPreviews}));
   result.decision_effects=legacyPreviews;
@@ -99,7 +100,7 @@ export function readModel3(db,user,now=Date.now()){
     authorizePlanning(db,user);requireModel3(db);
     const snapshot=readSources(db), s=snapshot.sources, derived=derivePlanning(s,now);
     return {schema_version:3,revision:snapshot.trip.planning_revision,timezone_revision:snapshot.trip.timezone_revision,
-      policy_version:7,evaluated_at:now,next_evaluation_at:derived.next_evaluation_at,capabilities:foundationCapabilities,...snapshot,
+      policy_version:PLANNING_POLICY_VERSION,evaluated_at:now,next_evaluation_at:derived.next_evaluation_at,capabilities:foundationCapabilities,...snapshot,
       working:{...resolveRoute(s),
         placement_ids:s.placements.filter(x=>activePlacement(s,x)).map(x=>x.id)},
       derived};
@@ -112,7 +113,7 @@ export function evaluatePlanning(db,user,body,now=Date.now()){
     if(body.choices!==undefined){
       if(body.version!==3)problem(400,'UNSUPPORTED_SCHEMA','Требуется версия 3.');
       const snapshot=readSources(db),s=domain(()=>comparisonSources(snapshot.sources,body.choices)),working=resolveRoute(snapshot.sources),viewed=resolveRoute(s);
-      return {schema_version:3,policy_version:7,context:'comparison',revision:snapshot.trip.planning_revision,viewed_choices:body.choices,working,viewed,derived:derivePlanning(s,now),route_impact:routeImpact(snapshot.sources,s,now),capabilities:foundationCapabilities};
+      return {schema_version:3,policy_version:PLANNING_POLICY_VERSION,context:'comparison',revision:snapshot.trip.planning_revision,viewed_choices:body.choices,working,viewed,derived:derivePlanning(s,now),route_impact:routeImpact(snapshot.sources,s,now),capabilities:foundationCapabilities};
     }
     const commands=commandBody(body),ids=allocate(commands),e=evaluate(db,user,commands,ids,now);
     return {schema_version:3,context:'preview',revision:e.snapshot.trip.planning_revision,stable_ids:ids,resolved_ids:e.result.resolved_ids,derived:e.result.derived,route_impact:e.result.route_impact,affected_references:e.result.affected_references,changes:e.result.changes,decision_effects:e.result.decision_effects,issues:e.result.issues,can_apply:e.result.can_apply,groups:e.result.groups,allowed_acknowledgements:e.result.allowed_acknowledgements,reminder_impact:e.reminderImpact,capabilities:foundationCapabilities};
@@ -160,7 +161,7 @@ function receipt(db,user,key,hash){
 function persist(db,user,e,{key,hash,changesetId=null,now}){
   // Targets before their FK children; no DELETE/INSERT rewrite or disabled FKs.
   const rank={items:0,scopes:1,options:1,decisions:1,placements:2,bookings:1,needs:2,services:2,placement_places:3,service_places:3,need_targets:3,need_tasks:3,need_services:3,need_task_results:3,service_tasks:3,task_prerequisites:3,need_exemptions:3,deadlines:3,deadline_rules:4,constraints:3,time_links:3,transition_overrides:3,reschedule_requests:3,option_constraints:3,decision_gaps:3,need_decision_results:3,decision_prerequisites:3};
-  Object.assign(rank,{documents:2,booking_documents:3,preparation_links:3,task_completion_exceptions:4});
+  Object.assign(rank,{ticket_reviews:3,documents:2,booking_documents:3,task_documents:3,preparation_links:3,task_completion_exceptions:4});
   const changes=[...e.result.changes].sort((a,b)=>rank[a.collection]-rank[b.collection]);
   // Close old links before replacements hit partial unique indexes. FK checks remain enabled.
   for(const change of changes.filter(c=>c.before&&c.after.archived_at!=null))updateRow(db,sourceTables[change.collection],change.after);

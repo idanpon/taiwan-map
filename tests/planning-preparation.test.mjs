@@ -139,7 +139,7 @@ test('housing coverage is per night; split cancellation retains source, marks pa
   f.write([f.change('services',parts.change.service_1,'set_service_state',{state:'cancelled',reason:'Night cancelled by hotel'})]);
   assert.equal(f.model().derived.needs[0].status,'partial');
   assert.deepEqual(f.model().derived.housing_coverage.map(c=>c.night),['2035-01-04','2035-01-05']);
-  f.write([link('nohotel','need_exemption',{need_id:need,placement_id:ids.visit.placement},{date_start:'2035-01-06',date_end:'2035-01-07',reason:'Overnight train confirmed separately'})]);
+  f.write([link('nohotel','need_exemption',{need_id:need,placement_id:ids.visit.placement},{date_start:'2035-01-06',date_end:'2035-01-07'})]);
   assert.equal(f.model().derived.needs[0].status,'satisfied');
   f.write([f.change('items',ids.visit.item,'archive_item')]);
   assert.equal(f.model().derived.needs[0].applicability,'dormant');
@@ -222,7 +222,7 @@ test('invalidated preparation retires queued reminders; sent generations and sup
   // A delivery can already be queued when another member retires the need.
   run(f.db,"INSERT INTO push_devices(id,user_id,session_hash,endpoint,p256dh,auth,enabled,enabled_from,installation_id,name,last_seen) SELECT 'device','editor',token_hash,'https://push.example.test','key','auth',1,0,'install','Test',1 FROM sessions WHERE user_id='editor'");
   run(f.db,"INSERT INTO push_deliveries(id,reminder_id,generation,device_id,state,next_at,expires_at) VALUES('queued','r',1,'device','queued',?,?)",NOW,NOW+60000);
-  f.write([f.change('needs',ids.visitneed.need,'set_need_lifecycle',{lifecycle:'waived',reason:'No ticket required'})]);
+  f.write([f.change('needs',ids.visitneed.need,'set_need_lifecycle',{lifecycle:'waived'})]);
   assert.equal(one(f.db,"SELECT state FROM push_deliveries WHERE id='queued'").state,'expired');
   let sent=0;const scheduler=createPushScheduler(f.db,async()=>{sent++;return 'sent';},{now:()=>NOW});await scheduler.tick();assert.equal(sent,0);
   assert.equal(f.row('items',task).state,'open');
@@ -287,7 +287,9 @@ test('reusable pass needs explicit sharing and known use limits; same occurrence
   assert(f.model().derived.issues.some(i=>i.code==='SERVICE_USE_LIMIT_UNKNOWN'));
   f.write([f.change('services',booked.ticket.service,'correct_service',{data:{terms:{schema_version:1,usage:'reusable',allowed_uses:2}},reason:'Two admissions allowed'})]);
   assert(f.model().derived.needs.every(n=>n.status==='satisfied'));
-  const extra=f.write(visitCommands({key:'extra',date:'2035-01-05'}));
+  const extra=f.write(visitCommands({key:'extra',date:'2035-01-06'}));
+  // Legacy double placement exercises capacity separately from the edit-time collision guard.
+  run(f.db,'UPDATE planning_placements SET date_start=?,date_end=?,starts_at=?,ends_at=? WHERE id=?',...['date_start','date_end','starts_at','ends_at'].map(k=>f.row('placements',b.b.placement)[k]),extra.extra.placement);
   f.write([link('extra','need_service',{need_id:extra.extraneed.need,service_id:booked.ticket.service},{use_mode:'shared'})]);
   assert(f.model().derived.issues.some(i=>i.code==='SERVICE_OVERALLOCATED'));
   assert.equal(f.model().derived.needs.find(n=>n.id===a.visitneed.need).status,'satisfied');
@@ -314,7 +316,7 @@ test('strict validation rejects unsupported criteria, wrong task links, reused o
   assert.throws(()=>f.preview([link('wrong','need_task',{need_id:ids.visitneed.need,task_id:ids.visit.item})]),code('TASK_REQUIRED'));
   assert.throws(()=>f.preview([f.change('need_services',booked.ticketallocation.link,'set_need_service',{need_id:ids.visitneed.need,service_id:booked.ticket.service,data:{use_mode:'shared'}})]),code('SERVICE_NOT_REUSABLE'));
   assert.throws(()=>f.preview([{key:'missing',type:'add_service',booking_id:'other-trip-booking',data:{title:'Unknown'}}]),code('TARGET_UNAVAILABLE'));
-  assert.throws(()=>f.preview([f.change('services',booked.ticket.service,'correct_service',{data:{state:'cancelled'},reason:''})]),code('INVALID_TEXT'));
+  assert.throws(()=>f.preview([f.change('services',booked.ticket.service,'correct_service',{data:{state:'cancelled'},reason:17})]),code('INVALID_TEXT'));
   const before=fingerprint(f.sources());
   assert.throws(()=>f.preview([f.change('services',booked.ticket.service,'correct_service',{data:{terms:{schema_version:1,allowed_uses:0}},reason:'Bad terms'})]),code('INVALID_TERMS'));
   assert.equal(fingerprint(f.sources()),before);
@@ -356,8 +358,8 @@ test('used tickets cannot provide a future admission; unknown placeholders canno
   f.write([f.change('services',booked.ticket.service,'set_service_state',{state:'used',reason:'Already used'})]);
   assert.equal(f.model().derived.needs[0].status,'missing');
   const empty=f.write([{key:'v',type:'create_item',data:{kind:'visit',title:'Unchosen place'}},{key:'n',type:'create_need',data:{kind:'admission',label:'Entry',required_units:1,unit_type:'person'}},link('target','need_target',{need_id:ref('n','need'),placement_id:ref('v','placement')})]);
-  f.write([...ticketCommands(empty.n.need,{key:'other',place:null}),{key:'slot',type:'upsert_placement',id:empty.v.placement,expected_version:f.row('placements',empty.v.placement).version,data:{precision:'exact',starts_at:'2035-01-04T08:00:00.000Z',ends_at:'2035-01-04T09:00:00.000Z',start_timezone:TZ,end_timezone:TZ}}]);
+  f.write([...ticketCommands(empty.n.need,{key:'other',place:null,date:'2035-01-05'}),{key:'slot',type:'upsert_placement',id:empty.v.placement,expected_version:f.row('placements',empty.v.placement).version,data:{precision:'exact',starts_at:'2035-01-05T08:00:00.000Z',ends_at:'2035-01-05T09:00:00.000Z',start_timezone:TZ,end_timezone:TZ}}]);
   const allocation=f.sources().need_services.find(l=>l.need_id===empty.n.need);
-  f.write([f.change('need_services',allocation.id,'set_need_service',{need_id:empty.n.need,service_id:allocation.service_id,data:{verify_place:true,context_note:'Same name'}})]);
+  f.write([f.change('need_services',allocation.id,'set_need_service',{need_id:empty.n.need,service_id:allocation.service_id,data:{verify_place:true}})]);
   assert.equal(f.model().derived.needs.find(n=>n.id===empty.n.need).status,'unknown');
 });

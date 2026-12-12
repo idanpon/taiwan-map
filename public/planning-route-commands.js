@@ -3,20 +3,24 @@ import { validDate } from './planning-model.js';
 import { live, activePlacement } from './planning-readiness.js';
 import { scopeAncestor, scopePath, scopeActive, decisionActive, compatibleScopes, routeError, resolveRoute } from './planning-scopes.js';
 import { validateRouteGraph } from './planning-route-validation.js';
+import { choiceHasOwnPlacements, validateChoiceWindows, validateManualRoutePlacements } from './planning-choice-windows.js';
 
 const identity=['title','description','note','priority','assignee_id'];
+const MAX_DECISION_OPTIONS=10;
 export const routeFields={
-  create_decision:['id','scope_id','data'],add_option:['id','decision_id','expected_version','data'],edit_option:['id','expected_version','data'],
+  create_decision:['id','scope_id','data','manual_route'],add_option:['id','decision_id','expected_version','data'],edit_option:['id','expected_version','data'],
   archive_option:['id','expected_version','reason'],restore_option:['id','expected_version','reason'],copy_option:['id','expected_version','data'],
-  reassign_route_owner:['id','expected_version','decision_id','scope_id','mappings','reason'],
-  add_variant_placement:['item_id','option_id','expected_version','source_placement_id'],archive_placement:['id','expected_version','reason'],set_participation:['id','expected_version','participation'],
+  reassign_route_owner:['id','expected_version','decision_id','scope_id','mappings','reason','manual_route'],
+  add_variant_placement:['item_id','option_id','expected_version','source_placement_id'],archive_placement:['id','expected_version','reason','manual_route'],set_participation:['id','expected_version','participation','manual_route'],
   set_task_scope:['id','expected_version','scope_id'],set_need_scope:['id','expected_version','scope_id'],
-  choose_working:['id','expected_version','option_id'],accept_decision:['id','expected_version'],reopen_decision:['id','expected_version','reason'],clear_working:['id','expected_version','mode','data','reason'],
+  choose_working:['id','expected_version','option_id','manual_route','allow_empty'],accept_decision:['id','expected_version'],reopen_decision:['id','expected_version','reason'],clear_working:['id','expected_version','mode','data','reason'],
   set_option_constraint:['id','expected_version','option_id','other_option_id','relation'],remove_option_constraint:['id','expected_version'],
   set_decision_result:['id','expected_version','need_id','decision_id','required_option_id'],remove_decision_result:['id','expected_version'],
   set_decision_prerequisite:['id','expected_version','task_id','decision_id','required_option_id'],remove_decision_prerequisite:['id','expected_version'],
 };
 export function validateRouteCommand(c){
+  if((c.manual_route!==undefined&&typeof c.manual_route!=='boolean')||(c.allow_empty!==undefined&&typeof c.allow_empty!=='boolean'))
+    invalid('INVALID_MANUAL_ROUTE','Некорректный режим переноса.',400);
   if(c.type==='create_decision'){if(c.id!==undefined&&!validId(c.id))invalid('INVALID_ID','Некорректный ID.');closed(c.data,identity);}
   else if(!Number.isSafeInteger(c.expected_version)||c.expected_version<(c.type.startsWith('set_')&&['set_option_constraint','set_decision_result','set_decision_prerequisite'].includes(c.type)?0:1))invalid('EXPECTED_VERSION_REQUIRED','Укажите ожидаемую версию.',400);
   if(['add_option','edit_option','copy_option'].includes(c.type))closed(c.data,['label','description','sort_order']);
@@ -52,7 +56,10 @@ export function routeContext(ctx){
   function addOption(id,scopeId,d,data){const o=add('options',id,{item_id:d.id,label:'',description:'',sort_order:0,...data});validateOption(o);add('scopes',scopeId,{parent_scope_id:d.scope_id,option_id:o.id});mark('decisions',d);mark('items',s.items.find(i=>i.id===d.id));return o;}
   function bootstrap(commands){
     for(const c of commands.filter(c=>c.type==='create_decision')){
-      const id=ids[c.key].decision,item=createItem(id,null,{kind:'decision',...c.data}),scopeId=c.scope_id?reference(c.scope_id,ids,'scope'):root.id;
+      const id=ids[c.key].decision,scopeId=c.scope_id?reference(c.scope_id,ids,'scope'):root.id;
+      if(scopeId!==root.id)
+        routeError('NESTED_ROUTE_CHOICE','Внутри варианта нельзя создать ещё одну карточку выбора.',[{type:'scope',id:scopeId}]);
+      const item=createItem(id,null,{kind:'decision',...c.data});
       ids[c.key].item=id;item.activation_scope_id=scopeId;item.decision_mode='route_segment';
       add('decisions',id,{scope_id:scopeId,working_option_id:null,accepted_option_id:null,resolution:'open'});
       add('decision_gaps',ids[c.key].gap,{decision_id:id,label:c.data.title,date_start:null,date_end:null,location_hint:null});
@@ -93,7 +100,7 @@ export function routeContext(ctx){
       mark('items',item);return;
     }
     if(c.type==='reassign_route_owner'){
-      const item=ref(c.id,'item');version(item,c,'items');textField(c.reason,'Причина передачи',2000,true);
+      const item=ref(c.id,'item');version(item,c,'items');textField(c.reason??'','Причина передачи',2000);
       if(!['visit','stay','transport'].includes(item.kind)||['done','cancelled'].includes(item.state))routeError('ROUTE_ITEM_REQUIRED','Владельца меняет только незавершённый маршрутный пункт.');
       const d=c.decision_id===null?null:ref(c.decision_id,'decision'),scope=d?ref(d.scope_id,'scope'):ref(c.scope_id||root.id,'scope');
       const placements=s.placements.filter(p=>live(p)&&p.item_id===item.id),mapped=new Set();
@@ -101,13 +108,14 @@ export function routeContext(ctx){
         const o=m.option_id===null?null:ref(m.option_id,'option');if(d?o?.item_id!==d.id:o!==null)routeError('OPTION_OWNER_MISMATCH','Назначения должны принадлежать новому владельцу.');p.scope_id=o?optionScope(o).id:scope.id;mark('placements',p);
       }
       if(mapped.size!==placements.length)routeError('INCOMPLETE_OWNER_MAPPING','Передача должна сохранять все живые размещения; ненужные архивируйте явно.',placements.map(p=>({type:'placement',id:p.id})));
-      if(item.route_owner_decision_id)materialDecisions.add(item.route_owner_decision_id);if(d)materialDecisions.add(d.id);
+      if(item.route_owner_decision_id&&!c.manual_route)materialDecisions.add(item.route_owner_decision_id);
+      if(d)materialDecisions.add(d.id);
       item.route_owner_decision_id=d?.id??null;item.activation_scope_id=scope.id;mark('items',item);return;
     }
     const collection=c.type==='set_task_scope'?'items':c.type==='set_need_scope'?'needs':'placements',entity=collection==='items'?'item':collection==='needs'?'need':'placement',row=ref(c.id,entity);version(row,c,collection);
     if(c.type==='set_task_scope'){if(row.kind!=='task')invalid('TASK_REQUIRED','Нужна задача.');row.activation_scope_id=ref(c.scope_id,'scope').id;}
     else if(c.type==='set_need_scope')row.scope_id=ref(c.scope_id,'scope').id;
-    else{const item=s.items.find(i=>i.id===row.item_id);if(['done','cancelled'].includes(item.state))routeError('COMPLETED_ROUTE_IMMUTABLE','Историческое размещение нельзя изменить.');if(c.type==='archive_placement'){textField(c.reason,'Причина',2000,true);archive(collection,row);}else{if(!['included','excluded'].includes(c.participation))invalid('INVALID_PARTICIPATION','Нужен явный режим участия.');row.participation=c.participation;}mark('items',item);}
+    else{const item=s.items.find(i=>i.id===row.item_id);if(['done','cancelled'].includes(item.state))routeError('COMPLETED_ROUTE_IMMUTABLE','Историческое размещение нельзя изменить.');if(c.type==='archive_placement'){textField(c.reason??'','Причина',2000);archive(collection,row);}else{if(!['included','excluded'].includes(c.participation))invalid('INVALID_PARTICIPATION','Нужен явный режим участия.');row.participation=c.participation;}mark('items',item);}
     mark(collection,row);
   }
   function finishStructural(){
@@ -136,18 +144,25 @@ export function routeContext(ctx){
     if(['edit_option','archive_option','restore_option'].includes(c.type)){
       const o=ref(c.id,'option',c.type==='restore_option');version(o,c,'options',c.type==='restore_option');const d=requireRouteOption(o),scope=optionScope(o);
       if(c.type==='edit_option'){Object.assign(o,c.data);validateOption(o);}
-      else {textField(c.reason,'Причина',2000,true);if(c.type==='archive_option'){archive('options',o);archive('scopes',scope);}else{o.archived_at=null;o.archived_by=null;scope.archived_at=null;scope.archived_by=null;mark('scopes',scope);}}
+      else {textField(c.reason??'','Причина',2000);if(c.type==='archive_option'){archive('options',o);archive('scopes',scope);}else{o.archived_at=null;o.archived_by=null;scope.archived_at=null;scope.archived_by=null;mark('scopes',scope);}}
       mark('options',o);mark('decisions',d);mark('items',s.items.find(i=>i.id===d.id));return;
     }
     if(['choose_working','accept_decision','reopen_decision','clear_working'].includes(c.type)){
       const d=ref(c.id,'decision');version(d,c,'decisions');
-      if(c.type==='reopen_decision'){textField(c.reason,'Причина пересмотра',2000,true);d.resolution=d.accepted_option_id?'review':'open';reopened.add(d.id);accepted.delete(d.id);}
+      if(c.type==='reopen_decision'){textField(c.reason??'','Причина пересмотра',2000);d.resolution=d.accepted_option_id?'review':'open';reopened.add(d.id);accepted.delete(d.id);}
       else if(c.type==='accept_decision'){if(!decisionActive(s,d))routeError('DECISION_CONTEXT_REQUIRED','Принятие доступно в рабочем родительском варианте.',[{type:'decision',id:d.id}]);if(!d.working_option_id)routeError('WORKING_OPTION_REQUIRED','Сначала выберите рабочий вариант.',[{type:'decision',id:d.id}]);d.accepted_option_id=d.working_option_id;d.resolution='accepted';accepted.add(d.id);}
       else{
         if(d.resolution==='accepted')routeError('REOPEN_REQUIRED','Сначала явно откройте решение для пересмотра.',[{type:'decision',id:d.id}]);
-        if(c.type==='choose_working'){const o=ref(c.option_id,'option');if(o.item_id!==d.id)routeError('OPTION_OWNER_MISMATCH','Вариант принадлежит другому решению.');d.working_option_id=o.id;}
+        if(c.type==='choose_working'){
+          const o=ref(c.option_id,'option');
+          if(o.item_id!==d.id)routeError('OPTION_OWNER_MISMATCH','Вариант принадлежит другому решению.');
+          const scope=optionScope(o);
+          if(c.manual_route&&!c.allow_empty&&!choiceHasOwnPlacements(s,d.id,scope.id))
+            routeError('EMPTY_OPTION_CONFIRMATION','Чтобы выбрать пустой вариант, явно оставьте время свободным.',[{type:'option',id:o.id}]);
+          d.working_option_id=o.id;
+        }
         else{
-          textField(c.reason,'Причина отсутствия выбора',2000,true);d.working_option_id=null;
+          textField(c.reason??'','Причина отсутствия выбора',2000);d.working_option_id=null;
           if(c.mode==='retain_placeholder'){
             const data={label:'Уточнить участок маршрута',date_start:null,date_end:null,location_hint:null,...c.data};textField(data.label,'Название участка',300,true);if(data.location_hint!==null)textField(data.location_hint,'Место',500);
             for(const key of ['date_start','date_end'])if(data[key]!==null&&!validDate(data[key]))invalid('INVALID_DATE','Некорректная дата участка.');if(data.date_start&&data.date_end&&data.date_start>data.date_end)invalid('INVALID_DATE_RANGE','Некорректные границы участка.');
@@ -168,13 +183,24 @@ export function routeContext(ctx){
   }
   function finish(commands,dirty){
     validateRouteGraph(s);
+    validateChoiceWindows(before,s,trip.timezone);
+    const manualPlacements=new Set(commands.filter(c=>c.manual_route).flatMap(c=>
+      c.type==='reassign_route_owner'?c.mappings.map(m=>reference(m.placement_id,resolved,'placement')):
+      ['upsert_placement','request_reschedule','archive_placement','set_participation'].includes(c.type)?[reference(c.id,resolved,'placement')]:[]));
+    const changed=new Set([...dirty.values()].filter(v=>v.collection==='placements').map(v=>v.row.id));
+    validateManualRoutePlacements(before,s,changed,manualPlacements);
     const activeBefore=resolveRoute(before),activeAccepted=activeBefore.decisions.filter(d=>d.active&&d.resolution==='accepted');
     const oldOwner=pid=>{const p=before.placements.find(p=>p.id===pid),item=before.items.find(i=>i.id===p?.item_id);return p&&activePlacement(before,p)?item?.route_owner_decision_id:null;};
     for(const {collection,row} of dirty.values()){
       const original=before[collection]?.find(x=>x.id===row.id);
       if(original&&JSON.stringify(original)===JSON.stringify(row))continue;
+      if(collection==='options'&&live(row)&&!live(original)){
+        const count=s.options.filter(option=>option.item_id===row.item_id&&live(option)).length;
+        if(count>MAX_DECISION_OPTIONS)routeError('DECISION_OPTION_LIMIT',`В одном выборе может быть не больше ${MAX_DECISION_OPTIONS} вариантов.`,[{type:'decision',id:row.item_id}]);
+      }
       if(collection==='placements'&&original){const omit=new Set(['commitment','approved_context_json','location_state']);const fields=r=>Object.fromEntries(Object.entries(r).filter(([key])=>!omit.has(key)));if(JSON.stringify(fields(original))===JSON.stringify(fields(row)))continue;}
       if(collection==='items'&&original&&original.archived_at!==row.archived_at){if(row.route_owner_decision_id)materialDecisions.add(row.route_owner_decision_id);if(row.decision_mode==='route_segment')materialDecisions.add(row.id);}
+      if(collection==='placements'&&manualPlacements.has(row.id))continue;
       if(collection==='placements'||collection==='placement_places'||collection==='constraints'){
         const owner=oldOwner(collection==='placements'?row.id:row.placement_id);if(owner)materialDecisions.add(owner);
       }
@@ -184,7 +210,7 @@ export function routeContext(ctx){
       if(collection==='option_constraints')for(const state of [before,s]){const o=state.options.find(o=>o.id===row.option_id),d=(state.decisions||[]).find(d=>d.id===o?.item_id);if(d?.working_option_id===o.id)materialDecisions.add(d.id);}
     }
     // New active placements and direct ownership changes are material too; notes and supplier facts are not.
-    for(const p of s.placements.filter(p=>activePlacement(s,p))){const old=before.placements.find(q=>q.id===p.id),item=s.items.find(i=>i.id===p.item_id);if(!activePlacement(before,old)&&item?.route_owner_decision_id)materialDecisions.add(item.route_owner_decision_id);}
+    for(const p of s.placements.filter(p=>activePlacement(s,p))){const old=before.placements.find(q=>q.id===p.id),item=s.items.find(i=>i.id===p.item_id);if(!manualPlacements.has(p.id)&&!activePlacement(before,old)&&item?.route_owner_decision_id)materialDecisions.add(item.route_owner_decision_id);}
     for(const d of activeAccepted)if(materialDecisions.has(d.id)&&!reopened.has(d.id))routeError('REOPEN_REQUIRED','Изменение принятого участка требует явного пересмотра.',[{type:'decision',id:d.id}]);
     for(const d of s.decisions){const item=s.items.find(i=>i.id===d.id),state=d.resolution==='accepted'?'done':'open',selected=d.resolution==='accepted'?d.accepted_option_id:null;
       if(item.state!==state||item.selected_option_id!==selected){item.state=state;item.selected_option_id=selected;item.completed_at=state==='done'?(item.completed_at??now):null;mark('items',item);}

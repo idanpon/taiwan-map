@@ -16,8 +16,12 @@ export function haversine(a,b){
 }
 export function boundServices(s,p,now){
   const needIds=new Set((s.need_targets||[]).filter(l=>live(l)&&l.placement_id===p.id&&s.needs.some(n=>live(n)&&n.id===l.need_id&&n.lifecycle==='active')).map(l=>l.need_id));
-  const serviceIds=new Set((s.need_services||[]).filter(l=>live(l)&&needIds.has(l.need_id)).map(l=>l.service_id));
-  return s.services.filter(v=>live(v)&&serviceIds.has(v.id)&&['held','confirmed'].includes(serviceState(v,now)));
+  const links=(s.need_services||[]).filter(l=>live(l)&&needIds.has(l.need_id));
+  return s.services.filter(v=>{
+    if(!live(v)||!['held','confirmed'].includes(serviceState(v,now)))return false;
+    const slot=JSON.parse(v.terms_json).ticket_slot;
+    return links.some(l=>l.service_id===v.id&&(slot?.need_id!==l.need_id||slot.placement_id===p.id));
+  });
 }
 function endpoint(s,p,side){
   const item=s.items.find(i=>i.id===p.item_id),role=item.kind==='transport'?(side==='from'?'arrival':'departure'):item.kind==='stay'?'lodging':'visit';

@@ -283,7 +283,7 @@ test('attaching a document does not change supplier conditions or invalidate an 
     {key:'sp',type:'set_service_place',expected_version:0,service_id:ref('s','service'),data:{role:'visit',place_id:'taipei-101'}},
     {key:'allocation',type:'set_need_service',expected_version:0,need_id:ref('need','need'),service_id:ref('s','service'),data:{}},
   ]);
-  f.write([{key:'approve',type:'approve_placement',id:ids.v.placement,expected_version:f.row('planning_placements',ids.v.placement).version}]);
+
   const before=f.row('booking_services',ids.s.service);
   f.write([create('doc',asset),attach('bind',ref('doc','document'),ids.b.booking,ids.s.service)]);
   assert.deepEqual(f.row('booking_services',ids.s.service),before);

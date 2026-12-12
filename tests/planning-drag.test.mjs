@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {installPlanningDrag} from '../public/planning-drag.js';
+import {planRouteDrop,routeDropClock} from '../public/route-drop-plan.js';
+import {moveRouteCommands} from '../public/route-choice-actions.js';
+import {routeFixture,ref} from './route-ui-fixture.mjs';
 
 const classes=()=>{const values=new Set();return {add:v=>values.add(v),remove:v=>values.delete(v),contains:v=>values.has(v)}};
 const events=()=>({handlers:{},addEventListener(name,fn){this.handlers[name]=fn}});
-function fixture({overGrid=false}={}){
+function fixture({overGrid=false,overRouteCalendar=false}={}){
  const body={classList:classes(),append(node){this.preview=node}},surface=events(),document=events(),window=events();
  const area={scrollTop:30,getBoundingClientRect:()=>({top:200,bottom:500})};
  let preview,frame,hold,blocked=0,blockedIds=[],drops=[],captures=false,pageScroll=0;
@@ -14,7 +17,13 @@ function fixture({overGrid=false}={}){
   setPointerCapture(){captures=true},hasPointerCapture:()=>captures,releasePointerCapture(){captures=false}};
  const node={closest:selector=>selector==='[data-drag-item]'?source:null};
  const destination={dataset:{dropDay:'2026-11-08'},classList:classes()};
- const grid={},hit={closest:selector=>selector==='[data-drop-day]'?destination:selector==='[data-planning-scroller]'?area:selector==='.planning-month-grid'&&overGrid?grid:null};
+ const grid={},calendar={},hit={closest:selector=>{
+  if(selector==='[data-drop-day]')return destination;
+  if(selector==='[data-planning-scroller]')return area;
+  if(selector==='.planning-month-grid'&&overGrid)return grid;
+  if(selector==='.route-month'&&overRouteCalendar)return calendar;
+  return null;
+ }};
  Object.assign(surface,{contains:()=>true,getBoundingClientRect:()=>({left:0,right:1000})});
  Object.assign(document,{body,hidden:false,elementFromPoint:()=>hit});
  Object.assign(window,{innerWidth:1000,innerHeight:700,getComputedStyle:()=>({overflowY:'auto'}),requestAnimationFrame:fn=>(frame=fn,1),cancelAnimationFrame(){},setTimeout(fn){hold=fn;return 1},clearTimeout(){hold=null},scrollBy(x,y){pageScroll+=y}});
@@ -25,18 +34,34 @@ function fixture({overGrid=false}={}){
   const e={target:node,touches:name==='touchend'?[]:[point],changedTouches:[point],cancelable:true,preventDefault(){this.prevented=true}};
   surface.handlers[name](e);return e;
  };
- return {surface,document,window,body,area,source,destination,drag,event,drops,blockedIds,touch,longPress:()=>hold?.(),get blocked(){return blocked},get preview(){return preview},tick:()=>frame(),pageScroll:()=>pageScroll};
+ return {surface,document,window,body,area,source,destination,drag,event,drops,blockedIds,touch,longPress:()=>hold?.(),get blocked(){return blocked},get preview(){return preview},get captures(){return captures},tick:()=>frame(),pageScroll:()=>pageScroll};
 }
 test('drag preserves card dimensions, scrolls its pane and saves only after release',()=>{
- const f=fixture();f.surface.handlers.pointerdown(f.event(200,230));f.surface.handlers.pointermove(f.event(203,230));assert.equal(f.preview,undefined);
- f.surface.handlers.pointermove(f.event(300,475));assert.equal(f.preview.style.width,'612px');assert.equal(f.preview.style.height,'96px');assert.deepEqual(f.drops,[]);
+ const f=fixture();f.surface.handlers.pointerdown(f.event(200,230));f.document.handlers.pointermove(f.event(203,230));assert.equal(f.preview,undefined);
+ f.document.handlers.pointermove(f.event(300,475));assert.equal(f.preview.style.width,'612px');assert.equal(f.preview.style.height,'96px');assert.deepEqual(f.drops,[]);
+ assert.equal(f.captures,true);
  f.tick();assert.equal(f.area.scrollTop,40);assert.equal(f.pageScroll(),0);
- f.surface.handlers.pointerup(f.event(300,475));assert.deepEqual(f.drops,[['task','2026-11-08','2026-11-07']]);assert.equal(f.preview.removed,true);assert.equal(f.drag.active,false);
+ f.document.handlers.pointerup(f.event(300,475));assert.deepEqual(f.drops,[['task','2026-11-08','2026-11-07']]);assert.equal(f.preview.removed,true);assert.equal(f.drag.active,false);
+ assert.equal(f.captures,false);
+});
+test('a mouse click on the nested drag handle never captures the pointer',()=>{
+ const f=fixture();
+ const button={hasAttribute:name=>name==='data-item'};
+ const target={closest:selector=>selector==='button'?button:selector==='[data-drag-item]'?f.source:null};
+ const press=f.event(200,230,{target});
+ f.surface.handlers.pointerdown(press);
+ assert.equal(f.drag.active,true);
+ assert.equal(f.captures,false);
+ f.document.handlers.pointermove(f.event(203,230,{target}));
+ f.document.handlers.pointerup(f.event(203,230,{target,preventDefault(){assert.fail('Native click should remain available')}}));
+ assert.equal(f.captures,false);
+ assert.equal(f.drag.active,false);
+ assert.deepEqual(f.drops,[]);
 });
 test('nested completion buttons, same-day drops and Escape never save a move',()=>{
  const f=fixture();f.surface.handlers.pointerdown(f.event(200,230,{target:{closest:selector=>selector==='button'?{hasAttribute:()=>false}:null}}));assert.equal(f.drag.active,false);
- f.destination.dataset.dropDay='2026-11-07';f.surface.handlers.pointerdown(f.event(200,230));f.surface.handlers.pointermove(f.event(300,240));f.surface.handlers.pointerup(f.event(300,240));assert.deepEqual(f.drops,[]);
- f.surface.handlers.pointerdown(f.event(200,230));f.surface.handlers.pointermove(f.event(300,240));f.document.handlers.keydown({key:'Escape',preventDefault(){}});assert.equal(f.preview.removed,true);assert.deepEqual(f.drops,[]);
+ f.destination.dataset.dropDay='2026-11-07';f.surface.handlers.pointerdown(f.event(200,230));f.document.handlers.pointermove(f.event(300,240));f.document.handlers.pointerup(f.event(300,240));assert.deepEqual(f.drops,[]);
+ f.surface.handlers.pointerdown(f.event(200,230));f.document.handlers.pointermove(f.event(300,240));f.document.handlers.keydown({key:'Escape',preventDefault(){}});assert.equal(f.preview.removed,true);assert.deepEqual(f.drops,[]);
 });
 test('touch drag floats past the screen edge, shrinks over the grid and clears the drop highlight on release',()=>{
  const f=fixture({overGrid:true});f.source.dataset.anchorDay='';
@@ -52,12 +77,128 @@ test('touch drag floats past the screen edge, shrinks over the grid and clears t
  assert.equal(f.destination.classList.contains('is-drop-target'),false);
  assert.equal(f.body.classList.contains('planning-dragging'),false);
 });
+test('route calendar controls shrink the drag preview and stop feed autoscroll',()=>{
+ const f=fixture({overRouteCalendar:true});
+ f.surface.handlers.pointerdown(f.event(200,230));
+ f.document.handlers.pointermove(f.event(300,475));
+ assert.equal(f.preview.classList.contains('over-calendar'),true);
+ f.tick();
+ assert.equal(f.area.scrollTop,30);
+ assert.equal(f.drag.claimed,true);
+ f.drag.cancel();
+});
 test('multiday records respond only to a drag attempt and never start a move',()=>{
  const f=fixture();f.source.dataset.dragBlocked='';
  f.touch('touchstart',200,230);f.touch('touchend',200,230);assert.equal(f.blocked,0);
  f.touch('touchstart',200,230);f.touch('touchmove',200,251);f.longPress();assert.equal(f.blocked,0);
  f.touch('touchstart',200,230);f.longPress();assert.equal(f.blocked,1);
  assert.equal(f.preview,undefined);assert.equal(f.touch('touchend',200,230).prevented,true);
- f.surface.handlers.pointerdown(f.event(200,230));f.surface.handlers.pointermove(f.event(240,260));f.surface.handlers.pointermove(f.event(300,300));
- assert.equal(f.blocked,2);assert.deepEqual(f.blockedIds,['task','task']);f.surface.handlers.pointerup(f.event(300,300));assert.deepEqual(f.drops,[]);
+ f.surface.handlers.pointerdown(f.event(200,230));f.document.handlers.pointermove(f.event(240,260));f.document.handlers.pointermove(f.event(300,300));
+ assert.equal(f.blocked,2);assert.deepEqual(f.blockedIds,['task','task']);f.document.handlers.pointerup(f.event(300,300));assert.deepEqual(f.drops,[]);
+});
+
+function movedFixture(){
+ const day='2035-01-05';
+ const iso=(date,clock)=>new Date(date+'T'+clock+':00+08:00').toISOString();
+ const placement=(id,start,end,{date=day,scope='root',item=id}={})=>({
+  id,item_id:item,scope_id:scope,starts_at:iso(date,start),ends_at:iso(date,end),
+  date_start:date,date_end:date,start_timezone:'Asia/Taipei',end_timezone:'Asia/Taipei',
+  precision:'exact',participation:'included'
+ });
+ const model={evaluated_at:Date.parse(day),sources:{items:[],placements:[],scopes:[{id:'root'}],
+  decisions:[],options:[],services:[],placement_places:[],places:[]}};
+ const add=(...placements)=>{
+  model.sources.placements.push(...placements);
+  for(const p of placements)if(!model.sources.items.some(i=>i.id===p.item_id))model.sources.items.push({id:p.item_id,kind:'visit',title:p.item_id});
+ };
+ const addChoice=id=>{
+  const opts=['1','2'].map(n=>id+n);
+  model.sources.items.push({id,kind:'decision',title:id});
+  model.sources.decisions.push({id,scope_id:'root',working_option_id:opts[0]});
+  for(const option of opts){
+   model.sources.options.push({id:option,item_id:id});
+   model.sources.scopes.push({id:option,option_id:option,parent_scope_id:'root'});
+  }
+ };
+ return {day,model,placement,add,addChoice};
+}
+const card=id=>({dataset:{placement:id}}),decisionCard=id=>({dataset:{decisionId:id}});
+test('line preserves full original hours or moves to the closest edge of the chosen window',()=>{
+ const {model,day,placement,add}=movedFixture();
+ const from=placement('Museum','11:40','12:25',{date:'2035-01-06'});
+ add(from,placement('First','10:00','11:00'),placement('Lunch','11:50','12:50'));
+ const gap={day,prev:card('First'),next:card('Lunch')};
+ assert.equal(routeDropClock(planRouteDrop(model,from,gap).preview),'11:05–11:50');
+ const early=placement('Early','10:40','11:25',{date:'2035-01-06'});
+ add(early);
+ assert.equal(routeDropClock(planRouteDrop(model,early,gap).preview),'11:00–11:45');
+ assert.equal(routeDropClock(planRouteDrop(model,from,{day:'2035-01-09'}).preview),'11:40–12:25');
+ assert.equal(planRouteDrop(model,from,{day:'2035-01-06'}).noChange,true);
+});
+test('a short gap includes the limiting card, and combining does not move the underlying card',()=>{
+ const {model,day,placement,add}=movedFixture();
+ const from=placement('Ceremony','12:00','12:45',{date:'2035-01-06'});
+ add(from,placement('Museum','10:00','10:20'),placement('Lunch','10:40','11:00'));
+ const short=planRouteDrop(model,from,{day,prev:card('Museum'),next:card('Lunch')});
+ assert.equal(short.status,'short');assert.equal(short.available,20);
+ assert.equal(short.reason,'В 10:40 начинается «Lunch»');
+ assert.equal(routeDropClock(short.slot(15)),'10:25–10:40');
+ const combine=planRouteDrop(model,from,{day,combineId:'Museum'});
+ assert.equal(combine.available,40);assert.deepEqual(combine.options,{createWith:['Museum']});
+ assert.equal(routeDropClock(combine.slot(30)),'10:00–10:30');
+});
+test('pulling a card out excludes its other copies and offers the first moment beyond the remaining choice',()=>{
+ const {model,day,placement,add,addChoice}=movedFixture();
+ addChoice('first');addChoice('next');
+ const museum=placement('Museum A','13:30','14:15',{scope:'first1',item:'Museum'});
+ add(museum,placement('Museum B','14:15','15:00',{scope:'first2',item:'Museum'}),
+  placement('Walk A','12:00','13:30',{scope:'first1'}),placement('Shops','11:00','13:00',{scope:'first2'}),
+  placement('Tea','14:00','14:45',{scope:'next1'}),placement('Concert','14:05','15:00',{scope:'next2'}));
+ const fit=planRouteDrop(model,museum,{day,prev:decisionCard('first'),next:decisionCard('next')});
+ assert.equal(fit.status,'short');assert.equal(fit.available,30);
+ assert.equal(routeDropClock(fit.slot(30)),'13:30–14:00');
+ assert.deepEqual(fit.options,{detach:true});
+ const branch=planRouteDrop(model,museum,{day,decisionId:'first',optionId:'first1',prev:card('Walk A')});
+ assert.equal(branch.status,'short');assert.equal(branch.available,30);
+});
+
+test('a projected common event keeps the unmoved placements when dragged inside one variant',()=>{
+ const {model,day,placement,add,addChoice}=movedFixture();
+ addChoice('choice');
+ const common=placement('Coffee','10:20','10:30');
+ add(common,placement('Garden','10:00','10:15',{scope:'choice1'}),
+  placement('Market','11:00','11:30',{scope:'choice1'}),placement('Park','10:00','11:45',{scope:'choice2'}));
+ const fit=planRouteDrop(model,common,{day,decisionId:'choice',optionId:'choice1',prev:card('Market'),
+  sourceContext:{decisionId:'choice',optionId:'choice1',shared:true}});
+ assert.equal(routeDropClock(fit.preview),'11:30–11:40');
+ assert.deepEqual(fit.options,{decisionId:'choice',optionIds:['choice1'],sharedOptionIds:['choice2']});
+});
+
+test('a short drop and a new choice persist through the same commands as the live planner',async t=>{
+ const f=await routeFixture(t);
+ const day='2035-02-05',tomorrow='2035-02-06',zone='Asia/Taipei';
+ const rows=[
+  ['gallery','10:00','10:20',day],['lunch','10:40','11:10',day],['ceremony','12:00','12:45',tomorrow],
+ ];
+ const ids=f.write(rows.flatMap(([id,start,end,date])=>[
+  {key:id,type:'create_item',data:{kind:'visit',title:id}},
+  {key:id+'Time',type:'upsert_placement',id:ref(id,'placement'),expected_version:1,data:{precision:'exact',
+   start_timezone:zone,end_timezone:zone,starts_at:new Date(date+'T'+start+':00+08:00').toISOString(),ends_at:new Date(date+'T'+end+':00+08:00').toISOString()}}
+ ]));
+ const p=()=>f.row('placements',ids.ceremony.placement);
+ const short=planRouteDrop(f.model(),p(),{day,prev:card(ids.gallery.placement),next:card(ids.lunch.placement)});
+ assert.equal(short.available,20);
+ assert.equal(p().date_start,tomorrow);
+ f.write(moveRouteCommands(f.model(),p(),short.slot(15),short.options));
+ assert.equal(p().date_start,day);assert.equal(routeDropClock(p()),'10:25–10:40');
+ const combine=planRouteDrop(f.model(),p(),{day,combineId:ids.gallery.placement});
+ assert.equal(combine.status,'fits');
+ f.write(moveRouteCommands(f.model(),p(),combine.preview,combine.options));
+ assert.equal(routeDropClock(f.row('placements',ids.gallery.placement)),'10:00–10:20');
+ assert.equal(routeDropClock(p()),'10:00–10:15');
+ assert.equal(routeDropClock(f.row('placements',ids.lunch.placement)),'10:40–11:10');
+ const decision=f.row('items',p().item_id).route_owner_decision_id;
+ assert.ok(decision);
+ assert.equal(f.row('items',ids.gallery.item).route_owner_decision_id,decision);
+ assert.equal(f.model().sources.options.filter(o=>o.item_id===decision&&o.archived_at==null).length,2);
 });

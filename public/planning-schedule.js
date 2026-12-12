@@ -1,3 +1,5 @@
+import {plannedNights} from './planning-stay-nights.js';
+import {rememberedTicketFit} from './planning-ticket-reviews.js';
 import { live, activePlacement } from './planning-readiness.js';
 import { boundServices, transition, canonical } from './planning-transitions.js';
 import { dayInZone } from './planning-model.js';
@@ -48,7 +50,7 @@ export function placementConstraints(s,p,now){
     result.push(c);
   }
   for(const c of (s.constraints||[]).filter(c=>live(c)&&c.placement_id===p.id))add('constraint',c.id,c.version,c.kind,JSON.parse(c.values_json),{reason:c.reason});
-  const services=boundServices(s,p,now),stays=services.filter(v=>v.kind==='stay'&&v.validity==='date_range');
+  const services=boundServices(s,p,now).filter(v=>rememberedTicketFit(s,p,v)!==0),stays=services.filter(v=>v.kind==='stay'&&v.validity==='date_range');
   const stayStart=stays.map(v=>v.date_start).sort()[0],stayEnd=stays.map(v=>v.date_end).sort().at(-1);
   for(const v of services){
     const terms=JSON.parse(v.terms_json),extra={state:v.state};
@@ -166,14 +168,14 @@ export function deriveSchedule(s,now){
     const item=s.items.find(i=>i.id===p.item_id);
     const complete=item.kind==='stay'?Boolean(p.date_start&&p.date_end):exact(p);
     if(!complete)issues.push(scheduleIssue('TIME_INCOMPLETE',[p],{precision:p.precision}));
-    placements.push({id:p.id,commitment:p.commitment,complete,requires_review:p.commitment==='approved'&&(p.approved_context_json!==approvalContext(s,p,now)||own.some(i=>i.hard||i.code==='TIME_CONSTRAINT_UNKNOWN')),constraint_ids:reasons.map(c=>c.id)});
+    placements.push({id:p.id,complete,requires_review:own.some(i=>i.hard||i.code==='TIME_CONSTRAINT_UNKNOWN'),constraint_ids:reasons.map(c=>c.id)});
   }
   // Every interval, not just adjacent rows. Stay occupies only its explicit arrival/departure points.
   for(let i=0;i<nodes.length;i++)for(let j=i+1;j<nodes.length;j++){
     const a=nodes[i],b=nodes[j];if(a.placement.id===b.placement.id||!a.complete||!b.complete)continue;
     if(b.start>=a.end)break;
-    const overlap=a.start<b.end&&b.start<a.end||b.kind==='stay'&&b.start>a.start&&b.start<a.end;
-    if(overlap)issues.push(scheduleIssue('SCHEDULE_OVERLAP',[a.placement,b.placement],{overlap_minutes:(Math.min(a.end,b.end)-Math.max(a.start,b.start))/minute},[],a.placement.commitment==='approved'&&b.placement.commitment==='approved'?'error':'warning',a.placement.commitment==='approved'&&b.placement.commitment==='approved'));
+    const overlap=a.kind!=='stay'&&b.kind!=='stay'&&a.start<b.end&&b.start<a.end;
+    if(overlap)issues.push(scheduleIssue('SCHEDULE_OVERLAP',[a.placement,b.placement],{overlap_minutes:(Math.min(a.end,b.end)-Math.max(a.start,b.start))/minute},[],'error',true));
   }
   for(let i=1;i<nodes.length;i++){
     const a=nodes[i-1],b=nodes[i];if(a.placement.id===b.placement.id)continue;
@@ -187,8 +189,8 @@ export function deriveSchedule(s,now){
     if(gap.candidates||gap.incomplete_points)issues.push(scheduleIssue('DISTANCE_INCOMPLETE',refs,{candidates:gap.candidates,missing_points:gap.incomplete_points},gap.sources,'info'));
     if(gap.stale_override_ids.length)issues.push(scheduleIssue('TRANSITION_OVERRIDE_STALE',refs,{override_ids:gap.stale_override_ids},gap.sources));
     if(available!==null&&gap.required_minutes!==null&&available<gap.required_minutes){
-      const mandatory=gap.mandatory_minutes>0&&available<gap.mandatory_minutes,selected=['manual','accepted'].includes(gap.mode),approved=a.placement.commitment==='approved'&&b.placement.commitment==='approved';
-      issues.push(scheduleIssue(mandatory?'TRANSITION_CONDITION_SHORT':'TRANSITION_BUFFER_SHORT',refs,{available_minutes:available,required_minutes:gap.required_minutes,shortfall_minutes:gap.required_minutes-available,approximate:gap.approximate},gap.sources,mandatory||selected&&approved?'error':'warning',mandatory||selected&&approved));
+      const mandatory=gap.mandatory_minutes>0&&available<gap.mandatory_minutes,selected=['manual','accepted'].includes(gap.mode);
+      issues.push(scheduleIssue(mandatory?'TRANSITION_CONDITION_SHORT':'TRANSITION_BUFFER_SHORT',refs,{available_minutes:available,required_minutes:gap.required_minutes,shortfall_minutes:gap.required_minutes-available,approximate:gap.approximate},gap.sources,mandatory||selected?'error':'warning',mandatory||selected));
     }
   }
   for(const link of (s.time_links||[]).filter(live)){
@@ -198,8 +200,14 @@ export function deriveSchedule(s,now){
     if(available<link.minimum_minutes)issues.push(scheduleIssue('TIME_LINK_VIOLATION',[a,b],{available_minutes:available,required_minutes:link.minimum_minutes,shortfall_minutes:link.minimum_minutes-available},[{type:'time_link',id:link.id,version:link.version}],'error',true));
   }
   const stays=s.placements.filter(p=>activePlacement(s,p)&&s.items.some(i=>i.id===p.item_id&&i.kind==='stay')&&p.date_start&&p.date_end);
-  for(let i=0;i<stays.length;i++)for(let j=i+1;j<stays.length;j++)if(stays[i].date_start<stays[j].date_end&&stays[j].date_start<stays[i].date_end){const hard=stays[i].commitment==='approved'&&stays[j].commitment==='approved';issues.push(scheduleIssue('STAY_NIGHT_OVERLAP',[stays[i],stays[j]],{},[],hard?'error':'warning',hard));}
-  for(const p of placements)if(p.commitment==='approved'&&issues.some(i=>i.hard&&i.refs.some(r=>r.id===p.id)))p.requires_review=true;
+  for(const [index,left] of stays.entries()){
+    const occupied=new Set(plannedNights(left));
+    for(const right of stays.slice(index+1)){
+      const overlap=plannedNights(right).filter(night=>occupied.has(night));
+      if(overlap.length)issues.push(scheduleIssue('STAY_NIGHT_OVERLAP',[left,right],{nights:overlap},[],'error',true));
+    }
+  }
+  for(const p of placements)if(issues.some(i=>i.hard&&i.refs.some(r=>r.id===p.id)))p.requires_review=true;
   return {status:issues.some(i=>i.hard)?'conflict':route.gaps.length||incomplete.length||issues.some(i=>['TIME_CONSTRAINT_UNKNOWN','TIME_LINK_INCOMPLETE'].includes(i.code)||i.code==='LONG_TRANSFER_REVIEW'&&!i.values.resolved)?'incomplete':issues.some(i=>i.severity==='warning')||transitions.some(t=>t.approximate)?'warnings':'checked',road_routes_calculated:false,placements,constraints,transitions,issues,
     duration_limits:nodes.map((n,i)=>durationLimits(s,nodes,i,now,constraints.filter(c=>c.placement_id===n.placement.id))).filter(Boolean)};
 }

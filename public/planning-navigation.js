@@ -58,3 +58,46 @@ export function installPlanningNavigation({canvas,document,navigate,enabled,navi
   if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();navigate(event.key==='ArrowLeft'?-1:1)}
  });
 }
+
+function routeMonthGesture(target){
+ return Boolean(target.closest('.route-month'))&&!editableTarget(target)&&!target.closest('a,button:not(.route-month-day)');
+}
+
+function installHorizontalNavigation({canvas,enabled,accepts,navigate}){
+ const swipe=installSwipeGesture({surface:canvas,axis:'x',
+  enabled:target=>enabled()&&accepts(target),
+  canStart:event=>!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.shiftKey,
+  onFinish:({dx,dy,duration,target})=>{
+   const direction=swipeDirection({x:0,y:0,time:0},{x:dx,y:dy,time:duration},true);
+   if(direction)navigate(direction,target);
+  }
+ });
+ const wheel=createMonthWheelGesture();
+ canvas.addEventListener('wheel',event=>{
+  if(!enabled()||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||!accepts(event.target))return;
+  const {claimed,direction}=wheel(event);
+  if(claimed&&event.cancelable)event.preventDefault();
+  if(direction)navigate(direction,event.target);
+ },{passive:false});
+ return swipe;
+}
+
+export function installRouteCalendarNavigation({canvas,enabled,navigateMonth}){
+ return installHorizontalNavigation({canvas,enabled,accepts:routeMonthGesture,navigate:navigateMonth});
+}
+
+export function installRouteOptionNavigation({canvas,enabled,navigateOption}){
+ const cardFor=target=>target.closest('.route-decision[data-route-swipe]');
+ return installHorizontalNavigation({canvas,enabled,
+  accepts:target=>{
+   if(!cardFor(target)||editableTarget(target)||target.closest('a'))return false;
+   const tabs=target.closest('.route-option-tabs');
+   return !tabs||tabs.scrollWidth<=tabs.clientWidth;
+  },
+  navigate:(direction,target)=>{
+   const {routeSwipe,prev,next}=cardFor(target).dataset;
+   const option=direction>0?next:prev;
+   if(option)navigateOption(routeSwipe,option);
+  }
+ });
+}

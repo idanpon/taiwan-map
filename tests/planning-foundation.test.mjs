@@ -154,7 +154,7 @@ test('unordered typed commands create one item/placement; preview is read-only a
   assert.equal(s.sources.items[0].note,'Keep note');
   assert.equal(s.sources.items[0].date_start,'2035-01-04');
   assert.equal(s.sources.placements[0].commitment,'tentative');
-  assert.equal(s.capabilities.approved_slots,true);
+  assert.equal(s.capabilities.route_interval_conflicts,true);
   assert.equal(s.derived.completeness.schedule,'supported');
   assert.equal(one(f.db,'SELECT count(*) n FROM planning_operations').n,1);
   assert.equal(all(f.db,"SELECT * FROM planning_events WHERE action='model3_apply'").length,1);

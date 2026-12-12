@@ -15,11 +15,12 @@ import {Readable} from 'node:stream';
 import {createDocumentStorage} from './document-storage.mjs';
 import {backupDocuments} from './document-backup.mjs';
 import {collectDocumentGarbage} from '../src/documents.mjs';
+import {pdfAssetResponse} from '../src/pdf-preview-assets.mjs';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 
 const origin=new URL(process.env.APP_ORIGIN||'http://localhost:8080');
 if(!['http:','https:'].includes(origin.protocol))throw new Error('APP_ORIGIN must be http(s).');
-const localPreview=['localhost','127.0.0.1','[::1]'].includes(origin.hostname);
+const localPreview=process.env.LOCAL_DEMO==='1'||['localhost','127.0.0.1','[::1]'].includes(origin.hostname);
 const previewPrefix='/preview-assets';
 function renderPage(source){
  // Give local modules a new URL tree so even cached relative imports are bypassed.
@@ -81,7 +82,9 @@ const server=http.createServer(async(req,res)=>{
    const assetPath=previewAsset?url.pathname.slice(previewPrefix.length):url.pathname;
    const cache=assetPath==='/sw.js'?'no-cache':previewAsset&&!assetPath.startsWith('/vendor/')?'no-store':'public, max-age=3600';
    let path;try{path=resolve(root,'public','.'+decodeURIComponent(assetPath))}catch{path=''}
-   if(!path.startsWith(resolve(root,'public')+'/'))response=new Response('Not found',{status:404});
+   const pdfAsset=pdfAssetResponse(assetPath);
+   if(pdfAsset)response=pdfAsset;
+   else if(!path.startsWith(resolve(root,'public')+'/'))response=new Response('Not found',{status:404});
    else try{response=new Response(readFileSync(path),{headers:{'Content-Type':mime[extname(path)]||'application/octet-stream','X-Content-Type-Options':'nosniff','Cache-Control':cache}})}catch{response=new Response('Not found',{status:404})}
   }
   res.writeHead(response.status,Object.fromEntries(response.headers));res.end(req.method==='HEAD'?undefined:Buffer.from(await response.arrayBuffer()));

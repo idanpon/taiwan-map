@@ -1,3 +1,4 @@
+import {newRequestId} from './browser-crypto.js';
 import {isAppleMobile} from './client-runtime.js';
 export const pushIcon='<svg class="notification-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/></svg>';
 const put=value=>({method:'PUT',body:JSON.stringify(value)});
@@ -23,7 +24,7 @@ export function createNotificationUI({api,esc,getUser,toast,root,onChange=()=>{}
   if(owner===id)return;
   owner=id;settings=null;fetching=null;loadError='';invitationShown=false;invitationDismissed=false;body.replaceChildren();
   if(!owner){root.open=false;root.hidden=true;if(invite)invite.hidden=true;return}
-  installation=safeStorage.get('taiwan-push-installation:'+owner)||crypto.randomUUID();
+  installation=safeStorage.get('taiwan-push-installation:'+owner)||newRequestId();
   safeStorage.set('taiwan-push-installation:'+owner,installation);
   root.hidden=false;
  }

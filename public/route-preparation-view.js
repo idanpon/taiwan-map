@@ -3,16 +3,16 @@ import {routeIcon as icon,pill,statePill,itemAppearance} from './route-ui.js';
 import {softRow} from './soft-row.js';
 import {preparationEdges,taskConditions,reachablePreparationItems} from './planning-preparation-graph.js';
 import {activePlacement} from './planning-readiness.js';
-import {readinessLabels} from './planning-presentation.js';
+import {labelFor,readinessLabels} from './planning-presentation.js';
 export const preparationStates={open:'Открыта',in_progress:'В работе',done:'Выполнена',cancelled:'Отменена'};
 export const preparationIcon=i=>icon(i.kind==='task'?'list':i.kind);
-const title=(s,id)=>s.items.find(i=>i.id===id)?.title||'Недоступная запись';
+const title=(s,id)=>labelFor(s,'item',id);
 export function preparationItemRow(s,id,{meta,metaHtml,action=''}={}){
  const i=s.items.find(i=>i.id===id);if(!i)return '';
  const p=['visit','stay','transport'].includes(i.kind)&&s.placements.find(p=>p.item_id===id&&activePlacement(s,p));
  const appearance=itemAppearance(s,i,p);
  const status=['task','decision'].includes(i.kind)?statePill(i.state,i.kind):pill(i.state==='done'?'Состоялось':i.state==='cancelled'?'Отменено':'Запланировано',i.state==='done'?'success':'neutral',i.state==='done'?'complete':'calendar');
- return softRow({title:i.title,meta,metaHtml:metaHtml??(!meta?status:''),icon:appearance.icon,tone:appearance.color,iconTone:appearance.tone,attributes:`data-route-action="open" data-id="${p?'placement:'+p.id:'item:'+esc(id)}"`,action});
+ return softRow({title:title(s,id),meta,metaHtml:metaHtml??(!meta?status:''),icon:appearance.icon,tone:appearance.color,iconTone:appearance.tone,attributes:`data-route-action="open" data-id="${p?'placement:'+p.id:'item:'+esc(id)}"`,action});
 }
 export function preparationRelations(model,id,allowed){
  const s=model.sources,edges=preparationEdges(s),incoming=edges.filter(e=>e.to===id),next=edges.filter(e=>e.from===id),conditions=taskConditions(s,id);
@@ -22,7 +22,7 @@ export function preparationRelations(model,id,allowed){
   const item=direction==='in'?source:target;
   const state=['task','decision'].includes(item?.kind)?statePill(item.state,item.kind):pill('Запланировано','neutral','calendar');
   const relation=e.kind==='required'?pill(c?.exception?'Разовое исключение':'Обязательно',c?.exception?'warning':c?.satisfied?'neutral':'warning','lock'):pill('По порядку','neutral','link');
-  return preparationItemRow(s,direction==='in'?e.from:e.to,{metaHtml:state+relation+(e.option?`<span>Вариант: ${esc(s.options.find(o=>o.id===e.option)?.label||'Недоступен')}</span>`:''),action});
+  return preparationItemRow(s,direction==='in'?e.from:e.to,{metaHtml:state+relation+(e.option?`<span>${esc(labelFor(s,'option',e.option))}</span>`:''),action});
  };
  const group=(heading,list)=>list.length?`<section class="preparation-section"><h3>${heading}</h3><div class="ui-list ui-soft-list">${list.map(e=>row(e,'in')).join('')}</div></section>`:'';
  const reachable=reachablePreparationItems(s,id),destinations=s.items.filter(i=>i.id!==id&&reachable.has(i.id)&&['visit','stay','transport'].includes(i.kind)&&i.archived_at==null);

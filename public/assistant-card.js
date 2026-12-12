@@ -1,5 +1,6 @@
 // Shared by the authenticated site and the isolated MCP Apps card.
 import {transportModes} from './planning-travel.js';
+import {parseDateInput} from './date-picker.js';
 export function node(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
 const statusLabels={draft:'Личный черновик',ready:'Ожидает подтверждения',applied:'Сохранено в поездку',cancelled:'Предложение отменено'};
 const names={name:'Название',local_name:'Местное название',city:'Город',category_id:'Категория',lat:'Широта',lon:'Долгота',address:'Адрес',summary:'Описание',tip:'Совет',verified_at:'Проверено',coordinate_accuracy:'Точность точки',coordinate_source_url:'Источник координат',hours:'Часы работы',links:'Ссылки',hidden:'Скрыто с карты',status_id:'Статус места',note:'Заметка участников',tags:'Ярлыки',kind:'Тип',title:'Название',description:'Описание',state:'Состояние',priority:'Приоритет',assignee_id:'Ответственный',date_start:'Дата начала',date_end:'Дата окончания',starts_at:'Начало',ends_at:'Окончание',event_timezone:'Часовой пояс',fixed_external:'Фиксированный срок',source_urls:'Источники',options:'Варианты',places:'Связанные места',dependencies:'Зависит от',selected_option_id:'Выбранный вариант',resolved_at:'Решение принято',sort_order:'Порядок',label:'Название',url:'Ссылка',timezone:'Часовой пояс',weekly:'По дням недели',exceptions:'Исключения',always:'Круглосуточно',source_url:'Источник',intervals:'Время',day:'День недели',date:'Дата',photoSpot:'Место для фото',limitedDates:'Ограниченные даты',startDate:'С',endDate:'По',scheduleText:'Расписание',enabled:'Включено',reservation:'Бронирование',affects_visit:'Влияет на посещение',unselected_action:'Если не выбран',option_id:'Вариант',place_id:'Место',place_name:'Название места',transport:'Переезд',mode:'Вид транспорта',arrival_timezone:'Пояс прибытия',service_number:'Номер',departure_details:'Детали отправления',arrival_details:'Детали прибытия',stops:'Остановки'};
@@ -90,7 +91,13 @@ export function mountAssistant(root,call,{onApplied=()=>{},openLink}={}){
   async function edit(){
     if(proposal.input?.planning_commands){message.textContent='Уточните изменения в чате или оставьте этот пакет черновиком и внесите правки в плане. После правки нужен новый предпросмотр.';return;}
     const context=await call('trip_read',{}),input=structuredClone(proposal.input),form=node('form');
-    const field=(parent,label,value,type='text')=>{const wrap=node('label',label),control=node('input');control.type=type;control.value=value??'';wrap.append(control);parent.append(wrap);return control;};
+    const field=(parent,label,value,type='text')=>{
+      const wrap=node('label',label),control=node('input');
+      control.type='text';
+      control.value=type==='date'&&value?value.split('-').reverse().join('.'):value??'';
+      if(type==='date'){control.placeholder='ДД.ММ.ГГГГ';control.inputMode='numeric';}
+      wrap.append(control);parent.append(wrap);return control;
+    };
     const title=field(form,'Название предложения',input.title);title.maxLength=160;
     const edits=[];
     for(const op of input.operations){
@@ -116,7 +123,18 @@ export function mountAssistant(root,call,{onApplied=()=>{},openLink}={}){
     }
     const buttons=node('div',undefined,'assistant-actions');
     buttons.append(button('Сохранить и проверить',async()=>{
-      const operations=edits.filter(e=>e.include.checked).map(e=>{const op=e.op;if(e.title)op.data.title=e.title.value;for(const k of ['date_start','date_end'])if(e[k])op.data[k]=e[k].value||null;if(e.hidden)op.hidden=e.hidden.checked;if(e.status)op.data.status_id=e.status.value||null;return op;});
+      const operations=edits.filter(e=>e.include.checked).map(e=>{
+        const op=e.op;
+        if(e.title)op.data.title=e.title.value;
+        for(const k of ['date_start','date_end'])if(e[k]){
+          const date=parseDateInput(e[k].value);
+          if(date===null)throw Error('Укажите дату в формате ДД.ММ.ГГГГ.');
+          op.data[k]=date||null;
+        }
+        if(e.hidden)op.hidden=e.hidden.checked;
+        if(e.status)op.data.status_id=e.status.value||null;
+        return op;
+      });
       if(!operations.length)throw new Error('Оставьте хотя бы одно изменение или отмените предложение.');
       const saved=await call('proposal_save',{id:proposal.id,version:proposal.version,title:title.value,operations,uncertainties:input.uncertainties});
       set(saved);set(await call('proposal_preview',{id:saved.id,version:saved.version}));

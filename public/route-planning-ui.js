@@ -1,26 +1,41 @@
-import {changeSummary} from './route-change-summary.js';
+import {newRequestId,fileHash} from './browser-crypto.js';
+import {installSwipeGesture} from './swipe-gesture.js';
+import {changeSummary,routeCompositionSummary} from './route-change-summary.js';
+import {mountPdfPreview} from './route-pdf-preview.js';
 import {routeIcon as icon,entityHeading,iconBadge,disclosure,pill} from './route-ui.js';
 import {createPreparationEditors} from './route-preparation-editors.js';
 import {preparationPreview,preparationImpact} from './route-preparation-view.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {installDialogBackdrop} from './dialogs.js';
-import {installSwipeGesture} from './swipe-gesture.js';
+import {installRouteCalendarNavigation,installRouteOptionNavigation} from './planning-navigation.js';
 import {installSheetSwipe} from './sheet-swipe.js';
-import {routeHtml,preparationHtml,btn,link,section,issuesHtml} from './route-planning-view.js';
-import {byId,activeRows,viewedModel,commandVersionTarget} from './route-planning-model.js';
+import {installSidebarWidthResize} from './sidebar-resize.js';
+import {installRouteCalendarResize,installRouteCalendarTooltip} from './route-planning-calendar.js';
+import {calendar as routeCalendar,routeHtml,preparationHtml,btn,link,section,issuesHtml} from './route-planning-view.js';
+import {byId,activeRows,viewedModel,commandVersionTarget,excludedRoutePlacements} from './route-planning-model.js';
 import {detail,registry} from './route-planning-details.js';
+import {createRouteChoiceEditor} from './route-choice-editor.js';
 import {createRouteEditors} from './route-planning-editors.js';
-import {presentChanges,sourceLabels,labelFor,when,issueText,issueRefs,collectionLabels} from './planning-presentation.js';
+import {presentChanges,visibleChangeField,sourceLabels,labelFor,when,issueText,issueRefs,collectionLabels} from './planning-presentation.js';
 import {reminderCard} from './planning-reminders-ui.js';
 import {createTimeReview} from './planning-time-ui.js';
 import {derivePlanning} from './planning-projection.js';
-import {addDays} from './planning-model.js';
-import {values} from './route-planning-forms.js';
+import {form,values} from './route-planning-forms.js';
+import {createRoutePlanningDrag} from './route-planning-drag.js';
+import {routeDropClock} from './route-drop-plan.js';
+import {moveRouteCommands} from './route-choice-actions.js';
+import {ticketTimeReviewFields,ticketTimeCommands,initTicketTimeReview} from './route-ticket-timing.js';
+import {compactWhen as dropWhen} from './route-time.js';
 
 // One snapshot and one command path for every structural writer in this screen.
-export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications,openSettings,onRefresh,onDay,onMonth,toast,onState}){
+export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications,openSettings,onRefresh,toast,onState}){
  let model=null,allowed=false,display={},choices={},prepMode='trip',busy=false,dirty=false,current=null,stack=[],draft=null,epoch=0,reminder=null,refreshTimer=null;
- const savedScroll={month:0,list:0},fileNames=new Map();
+ const fileNames=new Map(),compact=window.matchMedia('(max-width:1000px)');
+ const widthOwner=canvas.closest('.planner')||canvas;
+ let divider;
+ let stopSidebarResize;
+ let stopCalendar;
+ let calendarRowAdjustment=0;
  const makeDialog=(id,title)=>{const d=document.createElement('dialog');d.id=id;d.className='ui-panel ui-overlay ui-sheet route-sheet';d.setAttribute('aria-labelledby',id+'-title');d.innerHTML=`<header class="ui-overlay-heading"><div class="route-dialog-toolbar"><button type="button" class="ui-button ui-button--quiet route-button" data-route-back>${icon('back')}<span>Назад</span></button><button type="button" class="ui-button ui-button--quiet route-button" data-route-close aria-label="Закрыть">${icon('close')}</button></div><div class="route-dialog-identity">${entityHeading(title,{icon:icon('clipboard-check'),label:'Маршрут и подготовка'},{id:id+'-title'})}</div></header><div class="ui-overlay-body"><div data-route-content></div><p class="ui-error" data-route-error role="alert"></p></div>`;document.body.append(d);return d;};
  const dialog=makeDialog('route-planning-dialog','Маршрут и подготовка'),preview=makeDialog('route-planning-preview','Предпросмотр изменений'),content=dialog.querySelector('[data-route-content]'),error=dialog.querySelector('[data-route-error]'),body=dialog.querySelector('.ui-overlay-body'),previewContent=preview.querySelector('[data-route-content]'),previewError=preview.querySelector('[data-route-error]');
  const headingState=new WeakMap();
@@ -30,13 +45,73 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
  };
  const setBusy=v=>{busy=v;onState?.({busy,dirty:dirty||stack.some(s=>s.dirty)});},setDirty=v=>{dirty=v;onState?.({busy,dirty:dirty||stack.some(s=>s.dirty)});};
  let discardAction=null;
+ const discard=document.createElement('dialog');
+ discard.className='ui-panel ui-overlay ui-dialog route-discard';
+ discard.setAttribute('role','alertdialog');
+ discard.setAttribute('aria-modal','true');
+ discard.setAttribute('aria-labelledby','route-discard-title');
+ discard.setAttribute('aria-describedby','route-discard-description');
+ discard.innerHTML=`<header class="ui-overlay-heading"><h2 class="ui-overlay-title" id="route-discard-title">Изменения не сохранены</h2></header>
+  <div class="ui-overlay-body"><p id="route-discard-description">Если уйти сейчас, введённые данные пропадут.</p>
+  <div class="route-actions"><button type="button" class="ui-button ui-button--primary route-button" data-keep autofocus>Продолжить редактирование</button>
+  <button type="button" class="ui-button ui-button--quiet route-button" data-discard>Уйти без сохранения</button></div></div>`;
+ document.body.append(discard);
+ installDialogBackdrop(discard);
+ discard.querySelector('[data-keep]').onclick=()=>discard.close();
+ discard.querySelector('[data-discard]').onclick=()=>{
+  const next=discardAction;discard.close();
+  if(current?.type==='completion')preparationEditors.discard(current.id);
+  if(next==='close')for(const f of stack)if(f.current?.type==='completion')preparationEditors.discard(f.current.id);
+  setDirty(false);
+  if(next==='back')back();else dialog.close();
+ };
  const canClose=(navigation='close')=>{
   if(busy)return false;
   if(!(dirty||(navigation==='close'&&stack.some(s=>s.dirty))))return true;
-  discardAction=navigation;error.innerHTML='Изменения не сохранены. '+btn('discard-form','','Закрыть без сохранения')+btn('keep-form','','Продолжить редактирование');error.scrollIntoView({block:'nearest'});return false;
+  discardAction=navigation;
+  if(!discard.open)discard.showModal();
+  return false;
  };
  const inspector=makeDialog('route-planning-inspector','Связанная запись'),inspectorContent=inspector.querySelector('[data-route-content]');
  inspector.querySelector('[data-route-close]').onclick=()=>inspector.close();inspector.querySelector('[data-route-back]').innerHTML=icon('back')+'<span>К предпросмотру</span>';inspector.querySelector('[data-route-back]').onclick=()=>inspector.close();installDialogBackdrop(inspector);
+ const filePreview=makeDialog('route-planning-file','Просмотр вложения');
+ const fileContent=filePreview.querySelector('[data-route-content]');
+ let fileUrl='',fileRequest=0,fileAbort;
+ filePreview.classList.add('route-file-preview');
+ filePreview.querySelector('[data-route-close]').onclick=()=>filePreview.close();
+ filePreview.querySelector('[data-route-back]').hidden=true;
+ installDialogBackdrop(filePreview);
+ filePreview.addEventListener('close',()=>{
+  fileRequest++;fileAbort?.abort();fileContent.replaceChildren();
+  if(fileUrl){const previous=fileUrl;fileUrl='';setTimeout(()=>URL.revokeObjectURL(previous),1000);}
+ });
+
+ async function viewFile(id){
+  const seq=++fileRequest,captured=epoch;
+  const row=byId(model.sources,'documents',id);
+  setHeading(filePreview,row?.title||'Вложение',{icon:icon('file'),label:'Просмотр вложения',tone:'accent'});
+  fileContent.innerHTML='<p role="status">Загружаем вложение…</p>';
+  if(!filePreview.open)filePreview.showModal();
+  filePreview.querySelector('h2').focus({preventScroll:true});
+  try{
+   const metadata=await api('/api/documents/'+id),doc=metadata.documents[0];
+   const mime=doc.asset?.detected_mime;
+   if(!['application/pdf','image/png','image/jpeg'].includes(mime))throw Error('Этот формат нельзя просмотреть в приложении.');
+   const blob=await api('/api/documents/'+id+'/content',{responseType:'blob'});
+   if(seq!==fileRequest||captured!==epoch||!filePreview.open)return;
+   fileUrl=URL.createObjectURL(blob.slice(0,blob.size,mime));
+   const name=doc.asset.original_name||doc.title;
+   const media=mime==='application/pdf'
+    ?'<div data-pdf-preview><p role="status">Готовим страницы PDF…</p></div>'
+    :`<img src="${esc(fileUrl)}" alt="${esc(doc.title)}">`;
+   fileContent.innerHTML=`<div class="route-actions"><a class="ui-button ui-button--quiet route-button" download="${esc(name)}" href="${esc(fileUrl)}">${icon('download')}<span>Скачать</span></a><a class="ui-button ui-button--quiet route-button" target="_blank" rel="noopener noreferrer" href="${esc(fileUrl)}">${icon('external')}<span>Открыть отдельно</span></a></div>${media}`;
+   if(mime==='application/pdf'){
+    fileAbort=new AbortController();
+    const mount=fileContent.querySelector('[data-pdf-preview]');
+    await mountPdfPreview(mount,blob,fileAbort.signal).catch(()=>{mount.textContent='PDF можно открыть отдельно или скачать.';});
+   }
+  }catch(error){if(seq===fileRequest&&filePreview.open)fileContent.innerHTML=`<p class="ui-error" role="alert">${esc(error.message)}</p>`;}
+ }
  function inspect(type,id){
   const sources=structuredClone(model.sources);
   for(const c of draft?.preview?.changes||[]){const rows=sources[c.collection],index=rows.findIndex(r=>r.id===c.id);if(index<0)rows.push(c.after);else rows[index]=c.after;}
@@ -56,17 +131,26 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
  function showForm(title,html,submit,options={}){
   if(!allowed)return;if(!options.appearance&&dialog.open)options={...options,appearance:headingState.get(dialog)};show(title,html,options);if(options.key?.type==='completion')history.replaceState(null,'','#item='+encodeURIComponent(options.key.id));const f=content.querySelector('form');f.addEventListener('input',()=>setDirty(true));f.addEventListener('change',()=>setDirty(true));
   f.onsubmit=async e=>{e.preventDefault();if(busy)return;const b=f.querySelector('[type=submit]');b.disabled=true;f.querySelector('[data-route-form-error]').textContent='';try{await submit(f);}catch(e){f.querySelector('[data-route-form-error]').textContent=e.message;}finally{b.disabled=false;}};
-  const showFields=(names,visible)=>{for(const name of names){const control=f.elements[name];if(control?.closest)control.closest('label').hidden=!visible;}};
+  const showFields=(names,visible,disableHidden=false)=>{for(const name of names){
+   const field=f.elements[name]?.closest?.('[data-route-date-field], label');
+   if(!field)continue;
+   field.hidden=!visible;
+   if(disableHidden||field.hasAttribute('data-route-date-field'))for(const control of field.querySelectorAll('input, select'))control.disabled=!visible;
+  }};
   const sync=()=>{
-   const v=values(f),hasSlot=Boolean(f.elements.precision),route=!['task','decision'].includes(v.kind),duration=v.operation==='duration';
+   const v=values(f),hasSlot=Boolean(f.elements.precision),route=v.kind!=='task',duration=v.operation==='duration';
    if(f.querySelector('[data-slot-stay-help]'))f.querySelector('[data-slot-stay-help]').hidden=v.kind!=='stay';
    if(f.querySelector('[data-slot-time-help]'))f.querySelector('[data-slot-time-help]').hidden=!['exact','approximate'].includes(v.precision);
    if(hasSlot){showFields(['precision'],route&&!duration);showFields(['date_start','date_end'],route&&!duration&&['day','part_of_day','approximate'].includes(v.precision));showFields(['starts_at','ends_at'],route&&!duration&&['exact','approximate'].includes(v.precision));showFields(['start_timezone','end_timezone'],route&&!duration&&v.precision!=='unscheduled');showFields(['part_of_day'],route&&!duration&&v.precision==='part_of_day');}
-   if(f.elements.operation){showFields(['duration'],duration);showFields(['reason'],v.operation==='request');}
-   if(f.elements.external_url&&!f.hasAttribute('data-ticket-form')){showFields(['external_url'],v.kind==='link');showFields(['file'],v.kind==='file');}
+   if(f.elements.ticket_count&&f.elements.kind){
+    const ticket=['admission','transport'].includes(v.kind);
+    showFields(['ticket_count'],ticket,true);
+    showFields(['required_units','unit_type'],!ticket,true);
+   }
+   if(f.elements.operation)showFields(['duration'],duration);
    if(f.elements.anchor_placement_id){showFields(['anchor_placement_id','anchor','offset_unit','offset_value'],v.mode==='relative');showFields(['at','local_date'],v.mode!=='relative');}
    if(f.elements.split_date){showFields(['split_date'],v.mode==='nights');showFields(['first_units'],v.mode==='capacity');showFields(['connection_arrival','connection_departure','connection_timezone','connection_place'],v.mode==='segments');}
-   if(f.elements.validity){showFields(['starts_at'],['exact_start','exact_interval','open_window'].includes(v.validity));showFields(['ends_at'],['exact_interval','open_window'].includes(v.validity));showFields(['date_start','date_end'],v.validity==='date_range');showFields(['hold_expires'],v.state==='held');}
+   if(f.elements.validity){showFields(['starts_at'],['exact_start','exact_interval','open_window'].includes(v.validity));showFields(['ends_at'],['exact_interval','open_window'].includes(v.validity)||(v.kind==='transport'&&v.validity==='exact_start'));showFields(['date_start','date_end'],v.validity==='date_range');showFields(['hold_expires'],v.state==='held');}
   };f.addEventListener('change',sync);sync();return f;
  }
  function open(type,id,{push=true}={}){
@@ -74,15 +158,147 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
   if(push&&current?.type===type&&current?.id===id)return;
   if(type==='task')type='item';if(type==='place'){location.href='./#place='+encodeURIComponent(id);return;}
   // Route cards refer to the viewed placement, while readiness remains an explicit projection.
-  const visible=type==='placement'?viewedModel(model,choices):model,card=detail(visible,type,id,allowed);
+  const visible=['placement','placement-preparation'].includes(type)?viewedModel(model,choices):model,card=detail(visible,type,id,allowed);
   show(card.title,card.html,{push,key:{type,id},appearance:card.appearance});history.replaceState(null,'','#'+type+'='+encodeURIComponent(id));
   if(card.reminder)reminder=reminderCard({mount:content.querySelector('[data-route-reminder]'),item:card.reminder,plan:getZone(),notifications:notifications(),api,esc,review,setDirty,setBusy,toast,openSettings});
  }
- function render(options=display){
-  if(!model)return;const old=canvas.querySelector('[data-planning-scroller]');if(old)savedScroll[display.view||'month']=old.scrollTop;
-  if(display.focusDay!==options.focusDay)savedScroll.month=0;
-  display=options;canvas.innerHTML=routeHtml(model,{...display,choices,prepMode,allowed});canvas.classList.add('route-canvas');
-  canvas.querySelector('[data-planning-scroller]').scrollTop=savedScroll[display.view]||0;
+ function syncOptionTabFade(strip){
+  strip.toggleAttribute('data-scroll-before',strip.scrollLeft>1);
+  strip.toggleAttribute('data-scroll-after',strip.scrollLeft+strip.clientWidth<strip.scrollWidth-1);
+ }
+ function render(options={}){
+  if(!model)return;
+  const scroller=canvas.querySelector('[data-planning-scroller]'),preparation=canvas.querySelector('.route-prep-scroll');
+  const top=scroller?.scrollTop||0,sideTop=preparation?.scrollTop||0,active=document.activeElement;
+  const focus=canvas.contains(active)?active.dataset:null;
+  const selection=focus?.routeFilter==='search'?[active.selectionStart,active.selectionEnd]:null;
+  const today=options.today||display.today||new Date().toISOString().slice(0,10);
+  const start=model.trip.start_date,end=model.trip.end_date;
+  const focusDay=options.focusDay||display.focusDay||(start&&(today<start||end&&today>end)?start:today);
+  display={kind:'',state:'active',search:'',calendarOpen:false,filtersOpen:false,...display,...options,today,focusDay};
+  display.calendarMonth=options.calendarMonth||(options.focusDay?focusDay.slice(0,7):display.calendarMonth)||focusDay.slice(0,7);
+  stopSidebarResize?.();
+  stopCalendar?.();
+  divider?.remove();
+  manualMove.beforeRender();
+  canvas.innerHTML=routeHtml(model,{...display,choices,prepMode,allowed});
+  canvas.classList.add('route-canvas');
+  divider=canvas.querySelector('#route-sidebar-divider');
+  const panel=divider.parentElement;
+  if(widthOwner!==canvas)widthOwner.append(divider);
+  stopSidebarResize=installSidebarWidthResize({panel,divider,widthOwner});
+  const heightDivider=panel.querySelector('#route-calendar-divider');
+  bindCalendar(panel);
+  manualMove.sync();
+  canvas.querySelector('[data-planning-scroller]').scrollTop=top;
+  canvas.querySelector('.route-prep-scroll').scrollTop=sideTop;
+  for(const tab of canvas.querySelectorAll('.route-option-tabs [aria-selected=true]')){
+   const strip=tab.parentElement,tabBounds=tab.getBoundingClientRect(),stripBounds=strip.getBoundingClientRect();
+   strip.scrollLeft+=tabBounds.left<stripBounds.left?tabBounds.left-stripBounds.left:Math.max(0,tabBounds.right-stripBounds.right);
+   syncOptionTabFade(strip);
+  }
+  let control;
+  if(focus?.routeFilter)control=canvas.querySelector(`[data-route-filter="${CSS.escape(focus.routeFilter)}"]`);
+  else if(focus?.routePrepFilter!==undefined)control=canvas.querySelector('[data-route-prep-filter]');
+  else if(focus?.routeAction)control=[...canvas.querySelectorAll('[data-route-action]')].find(button=>
+   button.dataset.routeAction===focus.routeAction&&button.dataset.id===focus.id);
+  else if(active?.matches('.route-date')){
+   const date=active.closest('[data-route-date]').dataset.routeDate;
+   control=canvas.querySelector(`[data-route-date="${CSS.escape(date)}"] .route-date`);
+  }
+  if(!control&&(active?.matches('.route-month-heading h2')||options.calendarMonth&&focus?.routeAction==='day'))control=canvas.querySelector('.route-month-heading h2');
+  if(active?.id===divider.id)control=divider;
+  if(active?.id===heightDivider.id)control=heightDivider;
+  control?.focus({preventScroll:true});
+  if(control&&selection)control.setSelectionRange(...selection);
+ }
+ function bindCalendar(panel){
+  const calendar=panel.querySelector('#route-calendar'),divider=panel.querySelector('#route-calendar-divider');
+  const stopResize=installRouteCalendarResize({panel,calendar,divider,compact,rowAdjustment:calendarRowAdjustment,onResize:value=>{calendarRowAdjustment=value;}});
+  const stopTooltip=installRouteCalendarTooltip(calendar);
+  stopCalendar=()=>{stopResize();stopTooltip();};
+ }
+ function redrawMoveCalendar(){
+  const node=canvas.querySelector('#route-calendar');
+  if(!node)return;
+  const panel=node.parentElement;
+  stopCalendar?.();
+  node.outerHTML=routeCalendar(model,display);
+  bindCalendar(panel);
+  manualMove.sync();
+ }
+ function moveCalendarDay(day){
+  if(display.focusDay===day)return;
+  display={...display,focusDay:day,calendarMonth:day.slice(0,7)};
+  const date=CSS.escape(day),agenda=canvas.querySelector('.route-agenda');
+  if(!agenda.querySelector(`[data-route-date="${date}"],[data-route-branch-date="${date}"]`)){
+   const template=document.createElement('template');
+   template.innerHTML=routeHtml(model,{...display,choices,prepMode,allowed});
+   const entry=template.content.querySelector(`[data-route-date="${date}"]`);
+   if(entry)agenda.insertBefore(entry,[...agenda.children].find(s=>s.dataset.routeDate>day)||null);
+  }
+  for(const section of agenda.querySelectorAll('[data-route-date],[data-route-branch-date]')){
+   if((section.dataset.routeDate||section.dataset.routeBranchDate)===day)section.dataset.selected='true';
+   else section.removeAttribute('data-selected');
+  }
+  redrawMoveCalendar();
+  scrollToDay();
+ }
+ function scrollToAgenda(target){
+  if(compact.matches){
+   const topbar=document.querySelector('.topbar')?.getBoundingClientRect().height||0;
+   const sidebarHeight=canvas.querySelector('.route-sidebar').getBoundingClientRect().height;
+   window.scrollBy({top:target.getBoundingClientRect().top-topbar-sidebarHeight-12,behavior:'instant'});
+  }else{
+   const area=canvas.querySelector('[data-planning-scroller]'),header=area.querySelector('.route-agenda-controls');
+   area.scrollTop+=target.getBoundingClientRect().top-area.getBoundingClientRect().top-header.offsetHeight-12;
+  }
+ }
+ function scrollToDay({focus=false}={}){
+  const day=display.focusDay;
+  const selected=CSS.escape(day);
+  const target=canvas.querySelector(`[data-route-date="${selected}"]`)||
+   canvas.querySelector(`[data-route-branch-date="${selected}"]`)||
+   [...canvas.querySelectorAll('.route-option-date [data-route-start]')].find(card=>
+    day>=card.dataset.routeStart&&(card.dataset.kind==='stay'?day<card.dataset.routeEnd:day<=card.dataset.routeEnd));
+  if(!target)return;
+  scrollToAgenda(target);
+  if(focus)target.querySelector('.route-date,.route-card-open')?.focus({preventScroll:true});
+ }
+ const decisionCard=id=>canvas.querySelector(`[data-decision-id="${CSS.escape(id)}"]`);
+ function browseOption(decision,option,trigger){
+  if(!option)return;
+  const previous=decisionCard(decision),top=previous?.getBoundingClientRect().top;
+  const selected=card=>card?.querySelector(':scope>header .route-option-tabs [aria-selected=true]');
+  if(selected(previous)?.dataset.id===decision+':'+option)return;
+  const keyboard=trigger?.matches(':focus-visible');
+  const direction=keyboard?trigger.dataset.optionDirection:null, fromTab=keyboard&&trigger.matches('[role=tab]');
+  if(byId(model.sources,'decisions',decision)?.working_option_id===option)delete choices[decision];
+  else choices[decision]=option;
+  render();
+  const card=decisionCard(decision);
+  if(!card||top===undefined)return;
+  const scroller=compact.matches?document.scrollingElement:canvas.querySelector('[data-planning-scroller]');
+  scroller.scrollTop+=card.getBoundingClientRect().top-top;
+  if(direction){
+   const control=card.querySelector(`:scope>header [data-option-direction="${direction}"]:not(:disabled)`)||
+    card.querySelector(':scope>header [data-option-direction]:not(:disabled)')||selected(card);
+   control?.focus({preventScroll:true});
+  }
+  if(fromTab)selected(card)?.focus({preventScroll:true});
+ }
+ function pickDay(focusDay,{gesture=manualMove.moving}={}){
+  if(!focusDay)return;
+  if(gesture)return moveCalendarDay(focusDay);
+  render({focusDay,calendarOpen:compact.matches?false:display.calendarOpen});
+  scrollToDay({focus:compact.matches});
+ }
+ function moveMonth(direction,{gesture=manualMove.moving}={}){
+  const next=new Date(display.calendarMonth+'-01T12:00:00Z');
+  next.setUTCMonth(next.getUTCMonth()+direction);
+  const calendarMonth=next.toISOString().slice(0,7);
+  if(gesture){display={...display,calendarMonth};redrawMoveCalendar();}
+  else render({calendarMonth});
  }
  function update(next,write){
   model=next;allowed=write;
@@ -90,32 +306,71 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
   clearTimeout(refreshTimer);if(next.next_evaluation_at){const captured=epoch;refreshTimer=setTimeout(async()=>{if(captured!==epoch||!model)return;try{const fresh=await api('/api/planning?model=3');if(captured!==epoch)return;update(fresh,allowed);render();if(current&&current.type!=='completion'&&!dirty&&!busy&&!preview.open)open(current.type,current.id,{push:false});}catch(e){toast(e.message);}},Math.min(2147483647,Math.max(500,next.next_evaluation_at-Date.now()+50)));}
  }
  const post=(path,value)=>api(path,{method:'POST',body:JSON.stringify(value)});
- async function stage(commands,title,after=null){
+ async function stage(commands,title,after=null,{direct=false,notice=null}={}){
   if(!allowed||busy)return;const captured=epoch;setBusy(true);
-  try{const d=await post('/api/planning/changesets',{version:3,commands});if(captured!==epoch)return;draft={...d,title,after,idempotency_key:crypto.randomUUID()};await prepare();}
+  try{
+   const d=await post('/api/planning/changesets',{version:3,commands});
+   if(captured!==epoch)return;
+   draft={...d,title,after,notice,idempotency_key:newRequestId()};
+   await prepare({direct});
+  }
   finally{setBusy(false);}
  }
- async function prepare(){
-  const d=await post('/api/planning/changesets/'+draft.id+'/preview',{version:draft.version});draft={...draft,...d};drawPreview();
+ async function prepare({direct=false}={}){
+  const d=await post('/api/planning/changesets/'+draft.id+'/preview',{version:draft.version});draft={...draft,...d};
+  if(direct&&draft.preview.can_apply&&!draft.preview.allowed_acknowledgements.length){
+   setBusy(false);
+   await apply({direct:true});
+  }else drawPreview();
  }
  function drawPreview(extra=''){
   const p=draft.preview,s=structuredClone(model.sources);for(const c of p.changes){const rows=s[c.collection],i=rows.findIndex(r=>r.id===c.id);if(i<0)rows.push(c.after);else rows[i]=c.after;}
+  const decisionPreview=draft.commands.length===1&&['choose_working','accept_decision','reopen_decision','archive_option'].includes(draft.commands[0].type);
+  previewContent.classList.toggle('route-decision-preview',decisionPreview);
+  const applyLabel=draft.commands.length===1&&draft.commands[0].type==='accept_decision'?'Утвердить вариант':'Применить изменения';
   const preparationOnly=draft.commands.every(c=>['complete_preparation_task','change_preparation_link','resolve_legacy_decision','set_task_state'].includes(c.type)),affected=new Set(p.changes.map(c=>c.id)),visibleIssues=p.issues.filter(i=>i.blocking||p.allowed_acknowledgements.includes(i.key)||!['TRANSITION_ESTIMATE','DISTANCE_UNKNOWN_DEFAULT','DISTANCE_INCOMPLETE'].includes(i.code)&&(issueRefs(i).some(r=>affected.has(r.id))||!(p.before_derived?.issues||[]).some(old=>JSON.stringify(old)===JSON.stringify(i)))),otherIssues=p.issues.filter(i=>!visibleIssues.includes(i));
   const changes=presentChanges(p.changes.filter(c=>c.collection!=='task_completion_exceptions'&&!(preparationOnly&&['preparation_links','task_prerequisites','decision_prerequisites'].includes(c.collection))),s),labels=sourceLabels(s),format=(v,key,row={})=>{if(v==null)return '—';if(['completed_at','archived_at'].includes(key)&&typeof v==='number')return new Date(v).toLocaleString('ru');if(key==='asset_id')return fileNames.get(v)||'Загруженный файл';if(['starts_at','ends_at','at'].includes(key)&&typeof v==='string')return when({at:v,timezone:row[key==='ends_at'?'end_timezone':'start_timezone']||row.timezone||row.event_timezone});if(typeof v==='boolean')return v?'Да':'Нет';if(key.endsWith('_json')){try{return format(JSON.parse(v),'');}catch{return String(v);}}if(Array.isArray(v))return v.map(x=>format(x,'')).join(', ')||'—';if(typeof v==='object')return Object.entries(v).filter(([k])=>k!=='schema_version').map(([k,v])=>(fieldNames[k]||k)+': '+format(v,k)).join('; ');return labels[v]||valueNames[v]||String(v);};
-  const summary=changeSummary(p,s),fieldDiff=changes.map(c=>`<section class="route-change"><h3>${esc(c.name)} <small>${esc(collectionLabels[c.entity]||'Связь')}</small></h3><dl>${c.fields.map(k=>`<dt>${esc(fieldNames[k]||k.replaceAll('_',' '))}</dt><dd>${c.before?esc(format(c.before[k],k,c.before))+' → ':''}${esc(format(c.after?.[k],k,c.after))}</dd>`).join('')}</dl></section>`).join('')||'<p>Изменений нет.</p>';
+  const summary=(decisionPreview?routeCompositionSummary(draft.commands[0],model.sources,s):'')+changeSummary(p,s),fieldDiff=changes.map(c=>`<section class="route-change"><h3>${esc(c.name)} <small>${esc(collectionLabels[c.entity]||'Связь')}</small></h3><dl>${c.fields.map(k=>`<dt>${esc(fieldNames[k]||k.replaceAll('_',' '))}</dt><dd>${c.before?esc(format(c.before[k],k,c.before))+' → ':''}${esc(format(c.after?.[k],k,c.after))}</dd>`).join('')}</dl></section>`).join('')||'<p>Изменений нет.</p>';
+  const changeList=decisionPreview?`<div class="route-preview-changes">${fieldDiff}</div>`:fieldDiff;
+  const acknowledgements=p.allowed_acknowledgements.map((key,i)=>`<label class="route-ack"><input type="checkbox" data-route-ack="${i}"><span>Я учитываю: ${esc(issueText(p.issues.find(i=>i.key===key)||{code:key}))}</span></label>`).join('');
+  const acknowledgementGroup=decisionPreview&&acknowledgements?`<fieldset class="route-preview-acknowledgements"><legend>Подтверждения</legend>${acknowledgements}</fieldset>`:acknowledgements;
   setHeading(preview,draft.title,{icon:icon(p.can_apply?'check':'alert'),label:'Предпросмотр изменений',tone:p.can_apply?'accent':'warning'});preview.querySelector('[data-route-back]').hidden=true;
-  previewContent.innerHTML=`${extra}${!p.can_apply?pill('Сначала устраните конфликт','danger','lock'):''}<p>Проверьте результат перед сохранением. Брони у поставщиков не меняются автоматически.</p>${preparationPreview(draft.commands,model.sources)}${preparationOnly?preparationImpact(p,s):''}${(p.decision_effects||[]).map(d=>`<section class="preparation-section"><h3>Связанные места</h3>${d.effects.map(e=>`<p><strong>${esc(e.name)}</strong> · ${e.before.hidden!==e.after.hidden?(e.after.hidden?'Будет скрыто':'Вернётся на карту'):'Видимость сохранена'}${e.before.status_id!==e.after.status_id?' · Статус: '+esc(({want:'Хотим посетить',maybe:'Под вопросом',visited:'Посетили'})[e.after.status_id]||'Без статуса'):''}</p>`).join('')}${d.warnings.map(w=>`<p class="route-issue">${esc(w)}</p>`).join('')}</section>`).join('')}${summary}${summary||preparationOnly?disclosure('Все изменения',fieldDiff,{count:changes.length}):fieldDiff}${visibleIssues.length?section('Проверки и ограничения',issuesHtml(visibleIssues,s)):''}${otherIssues.length?disclosure('Другие предупреждения маршрута',issuesHtml(otherIssues,s),{count:otherIssues.length}):''}${p.route_impact?.bookings?.length?section('Реальные брони сохраняются',p.route_impact.bookings.map(b=>`<p>${esc(labelFor(s,'service',b.service_id))}${b.lost_nights.length?' · Не используются ночи: '+esc(b.lost_nights.join(', ')):''}</p>`).join('')):''}${(p.groups||[]).filter(g=>g.nearest_start).map(g=>`<p>Ближайшее начало с учётом закрепления: ${esc(when({at:g.nearest_start,timezone:byId(model.sources,'placements',g.placement_id)?.start_timezone}))} ${btn('group-suggestion',g.placement_id,'Проверить этот перенос')}</p>`).join('')}${p.groups?.length?'<p class="muted">Групповой перенос учитывает примерный запас по прямой дистанции. Проверьте маршрут.</p>':''}${p.reminder_impact?.mine?.length||p.reminder_impact?.others_count?'<p>Будут пересчитаны связанные личные напоминания. Отправленные повторно не отправляются.</p>':''}${p.allowed_acknowledgements.map((key,i)=>`<label class="route-ack"><input type="checkbox" data-route-ack="${i}"><span>Я учитываю: ${esc(issueText(p.issues.find(i=>i.key===key)||{code:key}))}</span></label>`).join('')}<div class="route-actions"><button type="button" class="ui-button ui-button--primary route-button" data-route-apply>${icon('check')}<span>Применить изменения</span></button>${btn('refresh-preview','','Обновить предпросмотр')}</div>`;
+  previewContent.innerHTML=`${extra}${!p.can_apply?pill('Сначала устраните конфликт','danger','lock'):''}<p>Проверьте результат перед сохранением. Брони у поставщиков не меняются автоматически.</p>${preparationPreview(draft.commands,model.sources)}${preparationOnly?preparationImpact(p,s):''}${(p.decision_effects||[]).map(d=>`<section class="preparation-section"><h3>Связанные места</h3>${d.effects.map(e=>`<p><strong>${esc(e.name)}</strong> · ${e.before.hidden!==e.after.hidden?(e.after.hidden?'Будет скрыто':'Вернётся на карту'):'Видимость сохранена'}${e.before.status_id!==e.after.status_id?' · Статус: '+esc(({want:'Хотим посетить',maybe:'Под вопросом',visited:'Посетили'})[e.after.status_id]||'Без статуса'):''}</p>`).join('')}${d.warnings.map(w=>`<p class="route-issue">${esc(w)}</p>`).join('')}</section>`).join('')}${summary}${summary||decisionPreview||preparationOnly?disclosure('Все изменения',changeList,{count:changes.length}):changeList}${visibleIssues.length?section('Проверки и ограничения',issuesHtml(visibleIssues,s)):''}${otherIssues.length?disclosure('Другие предупреждения маршрута',issuesHtml(otherIssues,s),{count:otherIssues.length}):''}${p.route_impact?.bookings?.length?section('Реальные брони сохраняются',p.route_impact.bookings.map(b=>`<p>${esc(labelFor(s,'service',b.service_id))}${b.lost_nights.length?' · Не используются ночи: '+esc(b.lost_nights.join(', ')):''}</p>`).join('')):''}${(p.groups||[]).filter(g=>g.nearest_start).map(g=>`<p>Ближайшее начало с учётом закрепления: ${esc(when({at:g.nearest_start,timezone:byId(model.sources,'placements',g.placement_id)?.start_timezone}))} ${btn('group-suggestion',g.placement_id,'Проверить этот перенос')}</p>`).join('')}${p.groups?.length?'<p class="muted">Групповой перенос учитывает примерный запас по прямой дистанции. Проверьте маршрут.</p>':''}${p.reminder_impact?.mine?.length||p.reminder_impact?.others_count?'<p>Будут пересчитаны связанные личные напоминания. Отправленные повторно не отправляются.</p>':''}${acknowledgementGroup}<div class="route-actions"><button type="button" class="ui-button ui-button--primary route-button" data-route-apply>${icon('check')}<span>${applyLabel}</span></button>${btn('refresh-preview','','Обновить предпросмотр')}</div>`;
   previewError.textContent='';if(!preview.open)preview.showModal();preview.querySelector('.ui-overlay-body').scrollTop=0;preview.querySelector('h2').focus({preventScroll:true});
   const b=previewContent.querySelector('[data-route-apply]'),sync=()=>{b.disabled=!p.can_apply||previewContent.querySelectorAll('[data-route-ack]:checked').length!==p.allowed_acknowledgements.length;};sync();previewContent.querySelectorAll('[data-route-ack]').forEach(x=>x.onchange=sync);b.onclick=apply;
  }
- async function apply(){
-  if(busy||!draft?.preview.can_apply)return;const acknowledgements=[...previewContent.querySelectorAll('[data-route-ack]:checked')].map(x=>draft.preview.allowed_acknowledgements[Number(x.dataset.routeAck)]);if(acknowledgements.length!==draft.preview.allowed_acknowledgements.length)return;
-  setBusy(true);const b=previewContent.querySelector('[data-route-apply]');b.disabled=true;
+ async function apply({direct=false}={}){
+  if(busy||!draft?.preview.can_apply)return;const acknowledgements=(direct?[]:[...previewContent.querySelectorAll('[data-route-ack]:checked')]).map(x=>draft.preview.allowed_acknowledgements[Number(x.dataset.routeAck)]);if(acknowledgements.length!==draft.preview.allowed_acknowledgements.length)return;
+  setBusy(true);const b=previewContent.querySelector('[data-route-apply]');if(b)b.disabled=true;
   try{
    let receipt;try{receipt=await post('/api/planning/changesets/'+draft.id+'/apply',{version:draft.version,fingerprint:draft.preview.fingerprint,idempotency_key:draft.idempotency_key,acknowledgements});}catch(e){if(!e.status||e.status>=500){const status=await api('/api/planning/changesets/'+draft.id);if(status.result)receipt=status.result;else throw e;}else throw e;}
    if(!receipt?.operation_id)throw Error('Результат пока не подтверждён. Обновите предпросмотр, чтобы проверить сохранение.');
-   const after=draft.after,resumeIndex=stack.findLastIndex(s=>s.current?.type==='completion'),resume=resumeIndex>=0?stack[resumeIndex].current:null,parents=resume?stack.slice(0,resumeIndex):[];preparationEditors.applied(draft.commands);preview.close();setDirty(false);stack=[];setBusy(false);await onRefresh();toast('Изменения сохранены.');if(resume){stack=parents;preparationEditors.handle('complete-preparation',resume.id,{resume:true});setDirty(true);}else if(after){const [type,id]=after.split(':');open(type,id,{push:false});}else if(dialog.open)dialog.close();draft=null;
-  }catch(e){previewError.textContent=e.message+(e.status===409?' Ваш ввод сохранён. Обновите предпросмотр и сверьте новые данные.':'');b.disabled=true;}
+   const after=draft.after,resumeIndex=stack.findLastIndex(s=>s.current?.type==='completion'),resume=resumeIndex>=0?stack[resumeIndex].current:null,parents=resume?stack.slice(0,resumeIndex):[];
+   const notice=draft.notice;
+   preparationEditors.applied(draft.commands);preview.close();setDirty(false);stack=[];setBusy(false);
+   if(notice?.day)display={...display,focusDay:notice.day,calendarMonth:notice.day.slice(0,7)};
+   await onRefresh();
+   if(notice?.day)scrollToDay();
+   if(notice)toast(notice.message,'neutral',notice.action);
+   else toast('Изменения сохранены.');
+   if(resume){stack=parents;preparationEditors.handle('complete-preparation',resume.id,{resume:true});setDirty(true);}
+   else if(after){
+    const [type,id]=after.split(':');
+    if(type==='route-decision'){
+     if(dialog.open)dialog.close();
+     const header=decisionCard(id)?.querySelector(':scope>header');
+     const focusTarget=header?.querySelector('.route-option-action .route-button')||
+      header?.querySelector('[role=tab][aria-selected=true]')||header?.querySelector('h4');
+     focusTarget?.focus({preventScroll:true});
+    }else open(type,id,{push:false});
+   }else if(dialog.open)dialog.close();
+   draft=null;
+  }catch(e){
+   if(direct&&!preview.open)drawPreview();
+   previewError.textContent=e.message+(e.status===409?' Ваш ввод сохранён. Обновите предпросмотр и сверьте новые данные.':'');
+   const applyButton=previewContent.querySelector('[data-route-apply]');
+   if(applyButton)applyButton.disabled=true;
+  }
   finally{setBusy(false);}
  }
  async function refreshPreview(){
@@ -126,50 +381,168 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
    for(const c of commands){const target=commandVersionTarget(c,old.sources);if(!target||!c.expected_version)continue;const previous=byId(old.sources,target.collection,target.id),current=byId(fresh.sources,target.collection,target.id);if(current&&current.version!==c.expected_version){if(!changed.some(r=>r.collection===target.collection&&r.id===target.id))changed.push({...target,before:previous||{},after:current});c.expected_version=current.version;}}
    update(fresh,allowed);render();
    const completion=commands.find(c=>c.type==='complete_preparation_task');if(completion){setBusy(false);preview.close();preparationEditors.handle('complete-preparation',completion.id,{resume:true});setDirty(true);return;}
+   if(changed.length&&commands.some(c=>c.type==='replace_document'||c.type==='edit_document'||c.expected_document_version!==undefined)){
+    previewError.textContent='Связи вложения изменились. Закройте предпросмотр и снова выберите действие из строки вложения.';
+    return;
+   }
    if(changed.length){setBusy(false);showConflict(changed,commands);return;}
    draft={...draft,...status};await prepare();
   }catch(e){previewError.textContent=e.message;}finally{setBusy(false);}
  }
  function showConflict(changed,commands){
-  previewContent.innerHTML='<p class="route-issue">Эти записи изменились после открытия формы. Сверьте чужие правки. Ваш ввод сохранён в форме за этим окном.</p>'+changed.map(c=>`<section><h3>${esc(labelFor(model.sources,c.collection,c.id))}</h3><p>${esc(when(c.before))} → ${esc(when(c.after))}</p>${['title','description','note','state','label','provider_name','reference'].filter(k=>c.before[k]!==c.after[k]).map(k=>`<p>${esc(fieldNames[k]||k)}: ${esc(c.before[k]||'—')} → ${esc(c.after[k]||'—')}</p>`).join('')}</section>`).join('')+btn('rebase-preview','','Сверил: проверить мой вариант заново','primary');
+  previewContent.innerHTML='<p class="route-issue">Эти записи изменились после открытия формы. Сверьте чужие правки. Ваш ввод сохранён в форме за этим окном.</p>'+changed.map(c=>`<section><h3>${esc(labelFor(model.sources,c.collection,c.id))}</h3><p>${esc(when(c.before))} → ${esc(when(c.after))}</p>${['title','description','note','state','label','provider_name','reference'].filter(k=>c.before[k]!==c.after[k]&&visibleChangeField(model.sources,c.collection,c.after,k)).map(k=>`<p>${esc(fieldNames[k]||k)}: ${esc(c.before[k]||'—')} → ${esc(c.after[k]||'—')}</p>`).join('')}</section>`).join('')+btn('rebase-preview','','Сверил: проверить мой вариант заново','primary');
   previewContent.querySelector('[data-route-action=rebase-preview]').onclick=async()=>{if(busy)return;setBusy(true);try{const d=await api('/api/planning/changesets/'+draft.id,{method:'PUT',body:JSON.stringify({version:3,expected_version:draft.version,commands})});draft={...draft,...d};await prepare();}catch(e){previewError.textContent=e.message;}finally{setBusy(false);}};
  }
  async function upload(file){
   if(file.size>20*1024*1024||!['application/pdf','image/png','image/jpeg'].includes(file.type))throw Error('Нужен PDF, PNG или JPEG размером до 20 МБ.');
-  const captured=epoch;setBusy(true);try{const bytes=await file.arrayBuffer(),sha256=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join(''),u=await post('/api/documents/uploads',{original_name:file.name,byte_size:file.size,sha256,mime:file.type});await api('/api/documents/uploads/'+u.id+'/content',{method:'POST',body:file,headers:{'Content-Type':file.type}});const result=await post('/api/documents/uploads/'+u.id+'/finalize',{});if(captured!==epoch)throw Error('Сессия изменилась.');fileNames.set(result.asset.id,file.name);return result.asset.id;}finally{setBusy(false);}
+  const captured=epoch;setBusy(true);try{const bytes=await file.arrayBuffer(),sha256=await fileHash(bytes),u=await post('/api/documents/uploads',{original_name:file.name,byte_size:file.size,sha256,mime:file.type});await api('/api/documents/uploads/'+u.id+'/content',{method:'POST',body:file,headers:{'Content-Type':file.type}});const result=await post('/api/documents/uploads/'+u.id+'/finalize',{});if(captured!==epoch)throw Error('Сессия изменилась.');fileNames.set(result.asset.id,file.name);return result.asset.id;}finally{setBusy(false);}
  }
  async function download(id){const metadata=await api('/api/documents/'+id),d=metadata.documents[0],captured=epoch,blob=await api('/api/documents/'+id+'/content',{responseType:'blob'});if(captured!==epoch)return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=d.asset?.original_name||d.title;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ let selectedStayDay=null;
+ const choiceEditor=createRouteChoiceEditor({show,showForm,stage,getModel:()=>model,
+  getDay:()=>selectedStayDay||display.focusDay,getViewedOption:id=>choices[id],getReturn:()=>current?current.type+':'+current.id:null});
  const preparationEditors=createPreparationEditors({showForm,stage,getModel:()=>model});
- const editors=createRouteEditors({showForm,stage,getModel:()=>model,getUsers,upload});
- async function action(name,id){
+ const editors=createRouteEditors({showForm,stage,getModel:()=>model,getUsers,upload,
+  getReturn:()=>['placement-preparation','purchase','item'].includes(current?.type)?current.type+':'+current.id:null});
+ async function commitManualMove(p,fit){
+  const snapshot=model,s=snapshot.sources,title=byId(s,'items',p.item_id).title;
+  const noticeFor=slot=>{
+   const oldDecision=fit.sourceDecision,newDecision=fit.options.decisionId||null;
+   const movedOut=oldDecision&&!newDecision;
+   const changedChoice=Boolean(oldDecision!==newDecision||fit.options.createWith?.length);
+   const label=movedOut?'в общий маршрут':newDecision||fit.options.createWith?.length?
+    (oldDecision!==newDecision&&oldDecision?'в другой выбор':'в выбор маршрута'):'';
+   const difference=p.date_start!==slot.date_start||routeDropClock(p)!==routeDropClock(slot);
+   const text=title+' — '+(changedChoice&&label?'перенос '+label:'перенос сохранён');
+   return {day:slot.date_start,message:difference?text+' · '+dropWhen(p)+' → '+dropWhen(slot):text,
+    action:{label:'Изменить время',run:()=>{void action('edit-slot',p.id);}}};
+  };
+  const save=async(slot,review,answers={})=>{
+   let commands=moveRouteCommands(snapshot,p,slot,fit.options);
+   if(review)commands=commands.flatMap(c=>c.type==='upsert_placement'?ticketTimeCommands(s,p,slot,review.tickets,answers,
+    review.purchases,{placementId:c.id,expectedVersion:c.expected_version,manualRoute:true,key:c.key}):[c]);
+   await stage(commands,fit.options.createWith?.length?'Создать выбор':'Перенести пункт',null,
+    {direct:!fit.options.createWith?.length&&slot.date_start===slot.date_end,notice:noticeFor(slot)});
+  };
+  const short=fit.status==='short',review=short?null:ticketTimeReviewFields(snapshot,p,fit.preview);
+  if(!short&&!review)return save(fit.preview,null);
+  const duration=short?`<div class="route-short-window"><label for="route-move-duration">Длительность, мин</label>
+   <input id="route-move-duration" class="ui-field" name="route_move_duration" type="number" min="${fit.minimum}" max="${fit.available}" step="1" value="${fit.duration}" required>
+   <button type="button" class="ui-button ui-button--quiet route-button" data-route-use-duration>Подставить ${fit.available} мин</button>
+   ${fit.reason?`<p class="route-caption">${esc(fit.reason)}</p>`:''}</div>`:'';
+  const summary=`<p class="route-caption" data-manual-move-time>${esc(dropWhen(fit.preview,{year:true}))}</p>`;
+  const f=showForm(short?'Сократить длительность':'Билеты при переносе',
+   form(duration+summary+`<div data-manual-ticket-review>${review?.html||''}</div>`,fit.options.createWith?.length?'Создать выбор':'Перенести',{cancel:true}),
+   async f=>{
+    const slot=short?fit.slot(f.elements.route_move_duration.valueAsNumber):fit.preview;
+    await save(slot,ticketTimeReviewFields(snapshot,p,slot),values(f));
+   });
+  initTicketTimeReview(f);
+  if(short){
+   const input=f.elements.route_move_duration,reviewBox=f.querySelector('[data-manual-ticket-review]');
+   const update=()=>{
+    const valid=input.validity.valid,slot=valid?fit.slot(input.valueAsNumber):null;
+    f.querySelector('[type=submit]').disabled=!valid;
+    f.querySelector('[data-manual-move-time]').textContent=slot?dropWhen(slot,{year:true}):'';
+    reviewBox.innerHTML=slot?ticketTimeReviewFields(snapshot,p,slot)?.html||'':'';
+    for(const field of reviewBox.querySelectorAll('select[name^="purchase_"]'))field.required=true;
+   };
+   f.querySelector('[data-route-use-duration]').onclick=()=>{input.value=String(fit.available);input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();};
+   input.addEventListener('input',update);update();
+  }
+ }
+ const manualMove=createRoutePlanningDrag({canvas,getModel:()=>model,getDay:()=>display.focusDay,getZone,editable:()=>allowed,
+  enabled:()=>Boolean(model)&&allowed&&!busy&&!document.querySelector('dialog[open]'),
+  pickDay,moveMonth,commit:commitManualMove,toast,editStay:(id,day)=>{selectedStayDay=day;return action('edit-slot',id);}});
+ async function action(name,id,trigger){
   if(busy||!model)return;
-  if(name==='open'){const [type,value]=id.split(':');if(preview.open||inspector.open)inspect(type,value);else open(type,value);return;}
-  if(name==='keep-form'){discardAction=null;error.textContent='';return;}
-  if(name==='discard-form'){if(current?.type==='completion')preparationEditors.discard(current.id);if(discardAction==='close')for(const f of stack)if(f.current?.type==='completion')preparationEditors.discard(f.current.id);const action=discardAction;discardAction=null;error.textContent='';setDirty(false);if(action==='back')return back();dialog.close();return;}
+  if(name==='open'){if(trigger?.dataset.stayDay)selectedStayDay=trigger.dataset.stayDay;const [type,value]=id.split(':');if(preview.open||inspector.open)inspect(type,value);else open(type,value);return;}
   if(name==='back')return back();
-  if(name==='day')return onDay(id);
-  if(name==='jump-segment'){const el=canvas.querySelector('[data-decision-id="'+CSS.escape(id)+'"]');el?.scrollIntoView({block:'start',behavior:'instant'});el?.querySelector('button')?.focus({preventScroll:true});return;}
-  if(name==='view-option'){const [decision,option]=id.split(':');if(!option)return;if(model.sources.decisions.find(d=>d.id===decision)?.working_option_id===option)delete choices[decision];else choices[decision]=option;render();return;}
-  if(name==='reset-view'){choices={};render();return;}
-  if(name==='preparation')return show('Подготовка',preparationHtml(model,{modal:true,mode:prepMode,day:display.focusDay,search:display.search,state:display.state}));
-  if(name==='excluded')return show('Исключённые пункты',activeRows(model.sources,'placements').filter(p=>p.participation==='excluded').map(p=>`<p>${link('placement',p.id,labelFor(model.sources,'placement',p.id))} · ${esc(when(p))}</p>`).join('')||'<p>Исключённых пунктов нет.</p>');
+  if(name==='day')return pickDay(id);
+  if(name==='month')return moveMonth(Number(id));
+  if(name==='calendar')return render({calendarOpen:!display.calendarOpen});
+  if(name==='filters')return render({filtersOpen:!display.filtersOpen});
+  if(name==='clear-kind')return render({kind:''});
+  if(name==='clear-state')return render({state:'active'});
+  if(name==='clear-filters')return render({kind:'',state:'active',search:''});
+  if(name==='view-option'){
+   const [decision,option]=id.split(':');
+   return browseOption(decision,option,trigger);
+  }
+  if(name==='reset-view'){choices={};render();canvas.querySelector('.route-more summary')?.focus({preventScroll:true});return;}
+  if(name==='preparation')return show('Подготовка',preparationHtml(model,{modal:true,mode:prepMode,day:display.focusDay,search:display.search,state:display.state,allowed}));
+  if(name==='excluded'){
+   const rows=excludedRoutePlacements(model.sources);
+   return show('Исключённые пункты',rows.length?'<div class="route-composition-list">'+rows.map(p=>
+    `<div class="route-composition-row"><div><strong>${link('placement',p.id,labelFor(model.sources,'placement',p.id))}</strong>
+    <small>${esc(dropWhen(p))}</small></div>${allowed?btn('include-placement',p.id,'Вернуть в маршрут','quiet','undo'):''}</div>`).join('')+'</div>':
+    '<p class="route-caption">Исключённых пунктов нет.</p>');
+  }
   if(name==='registry')return show('Билеты и брони',(allowed?btn('new-booking','','＋ Бронь'):'')+registry(model));
   if(name==='download')return download(id);
-  if(name==='document-history'){const ids=new Set(model.sources.booking_documents.filter(l=>l.booking_id===id).map(l=>l.document_id));return show('История документов',model.sources.documents.filter(d=>ids.has(d.id)).map(d=>`<p>${link('document',d.id,d.title)} · ${d.archived_at?'Архив / предыдущая версия':'Текущая версия'}</p>`).join('')||'<p>Документов нет.</p>');}
-  if(name==='document-events'){const d=await api('/api/documents/'+id+'/events');return show('История изменений',d.events.map(e=>`<p>${esc(new Date(e.created_at).toLocaleString('ru'))} · ${esc(getUsers().find(u=>u.id===e.actor_id)?.name||'Участник')} · ${esc(e.action)}</p>`).join('')||'<p>История пуста.</p>');}
+  if(name==='view-file')return viewFile(id);
   if(name==='refresh-preview')return refreshPreview();
   if(name==='group-suggestion'&&allowed){const group=draft?.preview.groups.find(g=>g.placement_id===id);if(!group?.nearest_start)return;const commands=structuredClone(draft.commands),c=commands.find(c=>c.type==='apply_group_shift'&&c.id===id);if(c){c.data.starts_at=group.nearest_start;return stage(commands,'Проверить предложенный перенос',draft.after);}}
   if(!allowed)return;
   if(name==='refresh-completion'){update(await api('/api/planning?model=3'),allowed);render();preparationEditors.handle('complete-preparation',id,{resume:true});setDirty(true);return;}
+  if(name==='stay-result'){
+   const [itemId,result]=id.split(':'),item=model.sources.items.find(i=>i.id===itemId);
+   if(!item||!['sent','cancelled','impossible'].includes(result))return;
+   return stage([{key:'outcome',type:'set_task_state',id:itemId,expected_version:item.version,state:result==='sent'?'in_progress':'done',...(result==='sent'?{}:{stay_outcome:result})}],'Обновить бронь','item:'+itemId);
+  }
+  if(name==='visit-result'){
+   const [itemId,state]=id.split(':'),item=model.sources.items.find(i=>i.id===itemId);
+   if(!item||item.kind!=='visit'||!['done','cancelled'].includes(state)||item.state===state)return;
+   return stage([{key:'result',type:'set_route_state',id:itemId,expected_version:item.version,state}],state==='done'?'Состоялось':'Пропущено',null,{direct:true});
+  }
+  const choiceAction=choiceEditor.handle(name,id);
+  if(choiceAction!==false)return choiceAction;
   if(preparationEditors.handle(name,id))return;
   return editors.handle(name,id);
  }
- const click=e=>{const b=e.target.closest('[data-route-action]');if(!b)return;e.preventDefault();void Promise.resolve(action(b.dataset.routeAction,b.dataset.id||'')).catch(e=>{if(dialog.open)error.textContent=e.message;else toast(e.message);});};
+ const click=e=>{const b=e.target.closest('[data-route-action]');if(!b)return;e.preventDefault();void Promise.resolve(action(b.dataset.routeAction,b.dataset.id||'',b)).catch(e=>{if(dialog.open)error.textContent=e.message;else toast(e.message);});};
  for(const el of [canvas,content,previewContent,inspectorContent,error])el.addEventListener('click',click);
- const change=e=>{if(e.target.matches('[data-route-prep-filter]')){prepMode=e.target.value;render();if(dialog.open&&!current&&!content.querySelector('form')){content.innerHTML=preparationHtml(model,{modal:true,mode:prepMode,day:display.focusDay,search:display.search,state:display.state});}}};canvas.addEventListener('change',change);content.addEventListener('change',change);
- const optionSwipe=installSwipeGesture({surface:canvas,axis:'x',pointer:true,enabled:target=>Boolean(model)&&!busy&&Boolean(target.closest('[data-route-swipe]')),canStart:e=>!e.target.closest('input,textarea,select,a'),onFinish:({dx,dy,target})=>{if(Math.abs(dx)<55||Math.abs(dx)<Math.abs(dy)*1.4)return;const el=target.closest('[data-route-swipe]'),option=dx<0?el.dataset.next:el.dataset.prev;if(option)void action('view-option',el.dataset.routeSwipe+':'+option);}});
- const dateSwipe=installSwipeGesture({surface:canvas,axis:'x',pointer:true,enabled:target=>Boolean(model)&&display.view==='month'&&!busy&&!document.querySelector('dialog[open]')&&!target.closest('[data-route-swipe]')&&Boolean(target.closest('.route-month')||window.matchMedia('(max-width:720px)').matches&&target.closest('.route-main')),canStart:e=>!e.target.closest('input,textarea,select,a'),onFinish:({dx,dy,target})=>{if(Math.abs(dx)<55||Math.abs(dx)<Math.abs(dy)*1.4)return;const direction=dx<0?1:-1;if(target.closest('.route-month'))onMonth(direction);else onDay(addDays(display.focusDay,direction));}});
- return {update,render,open,edit:()=>editors.handle('new',''),canLeave:canClose,get active(){return Boolean(model)},get blocked(){return busy||dirty||dialog.open||preview.open},refreshDevices:()=>reminder?.updateDevices(),openHash(){const p=new URLSearchParams(location.hash.slice(1));for(const type of ['item','placement','need','booking','service','decision','option','document','deadline'])if(p.has(type)){open(type,p.get(type));break;}},reset(){epoch++;optionSwipe.cancel();dateSwipe.cancel();clearTimeout(refreshTimer);model=null;choices={};draft=null;preparationEditors.reset();fileNames.clear();stack=[];setDirty(false);setBusy(false);preview.close();inspector.close();dialog.close();canvas.classList.remove('route-canvas');}};
+ const change=e=>{
+  if(e.target.matches('[data-route-prep-filter]')){
+   prepMode=e.target.value;
+   render();
+   if(dialog.open&&!current&&!content.querySelector('form')){
+    content.innerHTML=preparationHtml(model,{modal:true,mode:prepMode,day:display.focusDay,search:display.search,state:display.state,allowed});
+    content.querySelector('[data-route-prep-filter]')?.focus({preventScroll:true});
+   }
+  }else if(e.target.matches('select[data-route-filter]'))render({[e.target.dataset.routeFilter]:e.target.value});
+ };
+ canvas.addEventListener('change',change);content.addEventListener('change',change);
+ const search=e=>{if(e.target.matches('input[data-route-filter="search"]')&&!e.isComposing&&e.target.value!==display.search)render({search:e.target.value});};
+ canvas.addEventListener('scroll',e=>{if(e.target.matches?.('.route-option-tabs'))syncOptionTabFade(e.target);},true);
+ canvas.addEventListener('input',search);
+ canvas.addEventListener('compositionend',search);
+ canvas.addEventListener('keydown',e=>{
+  const tab=e.target.closest('.route-option-tabs [role=tab]');
+  if(tab&&!busy&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){
+   const tabs=[...tab.parentElement.children],index=tabs.indexOf(tab),last=tabs.length-1;
+   const next={ArrowLeft:(index+last)%tabs.length,ArrowRight:(index+1)%tabs.length,Home:0,End:last}[e.key];
+   e.preventDefault();
+   const [decision,option]=tabs[next].dataset.id.split(':');
+   browseOption(decision,option,tab);
+   return;
+  }
+  if(e.key==='Escape'&&display.filtersOpen&&e.target.closest('.route-agenda-controls')){
+   render({filtersOpen:false});canvas.querySelector('[data-route-action="filters"]')?.focus({preventScroll:true});
+  }
+ });
+ const visitSwipe=installSwipeGesture({surface:canvas,axis:'x',pointer:false,
+  enabled:target=>Boolean(allowed&&model&&!manualMove.moving&&!busy&&!dialog.open&&target.closest('.route-card[data-kind="visit"]')?.querySelector('.route-visit-actions')),
+  canStart:e=>!e.target.closest('.route-decision,.route-readiness,.route-visit-actions'),
+  onFinish:({dx,target})=>{if(Math.abs(dx)<42)return;const actions=target.closest('.route-card')?.querySelector('.route-visit-actions');if(actions)actions.hidden=dx>0;}
+ });
+ const optionSwipe=installRouteOptionNavigation({canvas,
+  enabled:()=>Boolean(model)&&!manualMove.moving&&!busy&&!document.querySelector('dialog[open]'),
+  navigateOption:browseOption});
+ const dateSwipe=installRouteCalendarNavigation({canvas,
+  enabled:()=>Boolean(model)&&!manualMove.moving&&!busy&&!document.querySelector('dialog[open]'),
+  navigateMonth:moveMonth});
+ return {update,render,open,edit:()=>editors.handle('new',''),canLeave:canClose,get active(){return Boolean(model)},get blocked(){return busy||dirty||dialog.open||preview.open},refreshDevices:()=>reminder?.updateDevices(),openHash(){const p=new URLSearchParams(location.hash.slice(1));for(const type of ['item','placement','placement-preparation','purchase','need','booking','service','decision','option','document','deadline'])if(p.has(type)){open(type,p.get(type));break;}},reset(){epoch++;stopSidebarResize?.();stopSidebarResize=null;stopCalendar?.();stopCalendar=null;calendarRowAdjustment=0;divider?.remove();divider=null;widthOwner.style.removeProperty('--sidebar-width-factor');visitSwipe.cancel();optionSwipe.cancel();dateSwipe.cancel();manualMove.reset();clearTimeout(refreshTimer);model=null;display={};choices={};prepMode='trip';draft=null;preparationEditors.reset();fileNames.clear();stack=[];setDirty(false);setBusy(false);discard.close();filePreview.close();preview.close();inspector.close();dialog.close();canvas.classList.remove('route-canvas');}};
 }
 const fieldNames={previous_item_id:'Предыдущий шаг',next_item_id:'Зависимая задача',selected_option_id:'Выбранный вариант',title:'Название',description:'Описание',note:'Заметка',state:'Состояние',label:'Название',kind:'Тип',priority:'Приоритет',assignee_id:'Ответственный',date_start:'Дата начала',date_end:'Дата окончания',starts_at:'Начало',ends_at:'Окончание',start_timezone:'Пояс начала',end_timezone:'Пояс окончания',precision:'Точность',part_of_day:'Часть дня',intended_duration_minutes:'Длительность, мин',order_key:'Порядок',commitment:'Утверждение времени',participation:'Участие',item_id:'Запись',placement_id:'Пункт',need_id:'Потребность',task_id:'Задача',service_id:'Услуга',booking_id:'Бронь',document_id:'Документ',option_id:'Вариант',decision_id:'Решение',working_option_id:'Рабочий вариант',accepted_option_id:'Принятый вариант',resolution:'Решение',provider_name:'Поставщик',reference:'Номер брони',category:'Категория',source_urls:'Источники',source_url:'Источник',validity:'Условия времени',capacity_units:'Количество',required_units:'Требуется единиц',allocated_units:'Используется единиц',unit_type:'Единицы',terms_json:'Условия',criteria_json:'Условия готовности',scope_id:'Участок',activation_scope_id:'Область подготовки',task_activation:'Применимость задачи',owner_scope_id:'Общий участок',owner_decision_id:'Владелец вариантов',archived_at:'Архивировано',completed_at:'Выполнено',at:'Момент',local_date:'Дата',timezone:'Часовой пояс',mode:'Способ',origin:'Источник срока',selection:'Выбор',role:'Роль места',place_id:'Место',label_snapshot:'Название места',expected_version:'Версия',relation:'Связь',required_task_id:'Блокирующая задача',required_option_id:'Необходимый вариант',other_option_id:'Другой вариант',reason:'Причина',external_url:'Ссылка',replaces_document_id:'Предыдущая версия',replaces_service_id:'Предыдущая услуга',asset_id:'Загруженный файл',hold_expires_at:'Временная бронь до',arrival_lead_minutes:'Прибыть заранее, мин',exit_allowance_minutes:'После окончания, мин',use_mode:'Использование',context_note:'Пояснение',lifecycle:'Актуальность',minimum_minutes:'Минимальный интервал',minutes:'Минуты',route_checked:'Маршрут проверен',from_placement_id:'От пункта',to_placement_id:'До пункта',action:'Действие',cancellation_policy:'Отмена',change_policy:'Изменения',notes:'Условия',min_duration_minutes:'Минимальная длительность',max_duration_minutes:'Максимальная длительность'};
 const valueNames={order:'Связь по порядку',required:'Обязательная задача',file:'Файл',link:'Внешняя ссылка',open:'Открыто',in_progress:'В работе',done:'Выполнено',cancelled:'Отменено',confirmed:'Подтверждено',held:'Временная бронь',pending:'Ожидает подтверждения',used:'Использовано',superseded:'Заменено',tentative:'Предварительно',approved:'Утверждено',included:'Включено',excluded:'Исключено',exact:'Точное',approximate:'Примерное',day:'Дата',unscheduled:'Без даты',exact_start:'Фиксировано начало',exact_interval:'Фиксирован интервал',date_range:'Диапазон дат',open_window:'Допустимое окно',unknown:'Неизвестно',active:'Требуется',retired:'Больше не требуется',waived:'Отказались',visit:'Посещение',task:'Подготовка',stay:'Проживание',transport:'Транспорт',decision:'Решение',accepted:'Принято',normal:'Обычный',person:'Человек',room:'Номер',group:'Группа',unspecified:'Не указаны',admission:'Вход',accommodation:'Проживание',exclusive:'Одно использование',shared:'Многоразовое',chosen:'Выбрано',candidate:'Кандидат',allowed:'Разрешено',forbidden:'Запрещено'};
