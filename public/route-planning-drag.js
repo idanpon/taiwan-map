@@ -1,6 +1,7 @@
 import {installPlanningDrag} from './planning-drag.js';
+import {planningScrollArea,planningScrollBounds} from './planning-scroll.js';
 import {byId} from './route-planning-model.js';
-import {routeDropGhost,routeDropMarker} from './route-drop-target.js';
+import {routeDropGhost,routeDropMarker,routeDropTimeOffset} from './route-drop-target.js';
 import {planRouteDrop,routeDropClock} from './route-drop-plan.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {itemAppearance,routeIcon as icon} from './route-ui.js';
@@ -52,9 +53,11 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
   if(!visible)return;
   const {fit}=record;
   marker.innerHTML=(empty?'<strong>Перенести на этот день</strong>':'')+routeDropMarker({
-   layout:'line',title:selectedName(),status:fit.status,
+   layout:empty?'day':'line',title:selectedName(),status:fit.status,
    label:fit.status==='blocked'?fit.reason:'',value:fit.status==='blocked'?'Перенос недоступен':fit.status==='short'?'Доступно '+fit.available+' мин':routeDropClock(fit.preview)
   });
+  record.timeSlot=marker.querySelector('.route-drop-time-slot');
+  record.scrollArea=planningScrollArea(node,window);
  }
  function runSource(id){
   source=byId(sources(),'placements',id);
@@ -166,7 +169,7 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
    if(!source)return;
    const button=hit?.closest('.route-month [data-route-action]');
    if(button&&canvas.contains(button)){
-    clearHover();ghost.classList.remove('over-insertion-time');
+    clearHover();
     if(button.dataset.routeAction==='month'){
      const direction=Number(button.dataset.id);released=null;
      hoverCalendar('month:'+direction,()=>moveMonth(direction,{gesture:true}),true);
@@ -198,13 +201,13 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
     }else if(record&&!record.fit.noChange){active=record;paint(record,true);}
    }
    released=active;
-   const time=active?.node.querySelector('.route-drop-time')?.getBoundingClientRect(),rect=ghost.getBoundingClientRect();
-   const covers=time&&rect.top<time.bottom&&rect.bottom>time.top&&rect.left<time.right&&rect.right>time.left;
-   ghost.classList.toggle('over-insertion-time',Boolean(covers));
-   if(covers){
-    ghost.style.setProperty('--drop-cutout-position',`${time.left-rect.left-4}px ${time.top-rect.top-4}px`);
-    ghost.style.setProperty('--drop-cutout-size',`${time.width+8}px ${time.height+8}px`);
-   }
+   const slot=active?.timeSlot;
+   if(!slot)return;
+   const lane=active.empty?slot.parentElement:active.node;
+   const {dx,dy}=routeDropTimeOffset(slot.getBoundingClientRect(),ghost.getBoundingClientRect(),
+    lane.getBoundingClientRect(),planningScrollBounds(active.scrollArea,window));
+   const time=slot.firstElementChild,translate=dx||dy?`${dx}px ${dy}px`:'';
+   if(time.style.translate!==translate)time.style.translate=translate;
   },
   onDragEnd(){if(released)released={...released,placement:source};clear();},
   onDrop(){

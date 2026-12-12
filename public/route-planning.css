@@ -160,10 +160,10 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
  border-end-start-radius:calc(var(--ui-radius-panel) - 1px);
  border-end-end-radius:calc(var(--ui-radius-panel) - 1px);
 }
-.route-option-date { display:grid; min-width:0; gap:var(--ui-space-2); }
+.route-option-date { --route-card-gap:var(--ui-space-2); display:grid; min-width:0; gap:var(--route-card-gap); }
 .route-option-date>.route-date { padding:0; color:var(--ui-route-choice-ink); font-size:var(--ui-text-body); }
 .route-option-viewport>.route-caption:only-child,.route-decision-empty { margin:0; }
-.route-list-day { display:grid; gap:12px; min-width:0; }
+.route-list-day { --route-card-gap:var(--ui-space-3); display:grid; gap:var(--route-card-gap); min-width:0; }
 .route-date { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:16px; line-height:1.5; margin:0; padding:4px 0; }
 :is(.route-list-day,.route-option-date)[data-selected=true]>.route-date { color:var(--ui-accent); }
 .route-month { touch-action:pan-y pinch-zoom; overscroll-behavior-x:none; user-select:none; }

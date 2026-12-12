@@ -173,8 +173,8 @@
 }
 .route-drop-lane { gap:0; }
 .route-drop-lane>.route-date { margin-block-end:var(--ui-space-1); }
-.route-drop-lane>:is(.route-card,.route-decision)+:is(.route-card,.route-decision) {
- margin-block-start:var(--ui-space-3);
+.route-drop-lane>:is(.route-card,.route-decision)+:is(.route-card,.route-decision,.route-drop-empty) {
+ margin-block-start:var(--route-card-gap,var(--ui-space-3));
 }
 .route-drop-gap { position:relative; min-block-size:var(--ui-space-3); }
 .route-drop-gap[data-active-drop] { min-block-size:44px; }
@@ -193,6 +193,7 @@
 .planning-dragging .route-drop-place {
  position:absolute;
  inset:0;
+ z-index:1;
  inline-size:100%;
  pointer-events:none;
 }
@@ -240,8 +241,11 @@
  --route-drop-fill:var(--ui-surface-selected);
  font-variant-numeric:tabular-nums;
 }
+.route-drop-marker[data-layout=day] { min-height:0; max-inline-size:100%; padding:0; }
 .route-drop-summary { display:flex; align-items:center; gap:var(--ui-space-2); min-inline-size:0; }
 .route-drop-title { flex:1; min-inline-size:0; overflow-wrap:anywhere; }
+.route-drop-time-slot { display:inline-flex; min-inline-size:0; }
+.route-drop-marker[data-status=fits] .route-drop-time-slot { flex:none; white-space:nowrap; }
 .route-drop-time {
  display:inline-flex;
  align-items:center;
