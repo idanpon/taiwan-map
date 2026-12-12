@@ -93,6 +93,7 @@ export function preparationHtml(model,filters){
 const monthLabel=new Intl.DateTimeFormat('ru',{month:'long',year:'numeric',timeZone:'UTC'});
 const shortDate=new Intl.DateTimeFormat('ru',{day:'numeric',month:'short',timeZone:'UTC'});
 const noon=day=>new Date(day+'T12:00:00Z');
+export const routeDayLabel=day=>shortDate.format(noon(day));
 function navButton(action,id,symbol,label,attributes=''){
  return `<button type="button" class="ui-button ui-button--quiet route-button route-nav-button" data-route-action="${action}" data-id="${esc(id)}" aria-label="${esc(label)}" ${attributes}>${icon(symbol)}</button>`;
 }
@@ -113,7 +114,8 @@ const routeStates={active:'Активные','':'Все',done:'Выполнен�
 function filtersHtml({kind,state,search,filtersOpen,comparing}){
  const count=Number(Boolean(kind))+Number(state!=='active');
  const fields=(field,label,options,value)=>`<label>${label}<select class="ui-field" data-route-filter="${field}">${Object.entries(options).map(([key,name])=>`<option value="${key}" ${key===value?'selected':''}>${name}</option>`).join('')}</select></label>`;
- return `<div class="route-search-controls"><label class="planner-search ui-field-group">${icon('search')}<input type="search" data-route-filter="search" placeholder="Найти в плане" aria-label="Поиск по плану" value="${esc(search)}"></label><button type="button" class="ui-button ui-button--soft route-button" data-route-action="filters" aria-controls="route-filter-panel" aria-expanded="${filtersOpen}">${icon('sliders')}<span>Фильтры${count?' · '+count:''}</span></button><details class="route-more"><summary class="ui-button ui-button--quiet ui-button--icon route-button" aria-label="Ещё" title="Ещё">${icon('ellipsis')}</summary><div>${btn('registry','','Билеты и брони','quiet')}${btn('excluded','','Исключённые пункты','quiet')}${comparing?btn('reset-view','','Вернуться к рабочему маршруту','quiet'):''}</div></details></div>
+ return `<div class="route-search-controls"><label class="planner-search ui-field-group">${icon('search')}<input type="search" data-route-filter="search" placeholder="Найти в плане" aria-label="Поиск по плану" value="${esc(search)}"></label>
+ <div class="route-search-actions"><button type="button" class="ui-button ui-button--soft route-button" data-route-action="filters" aria-controls="route-filter-panel" aria-expanded="${filtersOpen}">${icon('sliders')}<span>Фильтры${count?' · '+count:''}</span></button><details class="route-more"><summary class="ui-button ui-button--quiet ui-button--icon route-button" aria-label="Ещё" title="Ещё">${icon('ellipsis')}</summary><div>${btn('registry','','Билеты и брони','quiet')}${btn('excluded','','Исключённые пункты','quiet')}${comparing?btn('reset-view','','Вернуться к рабочему маршруту','quiet'):''}</div></details></div></div>
  <div id="route-filter-panel" class="route-filter-panel" ${filtersOpen?'':'hidden'}>${fields('kind','Тип маршрута',routeKinds,kind)}${fields('state','Состояние',routeStates,state)}${btn('clear-filters','','Сбросить','quiet')}</div>
  ${count?`<div class="route-active-filters">${kind?btn('clear-kind','',esc(routeKinds[kind])+icon('close'),'quiet'):''}${state!=='active'?btn('clear-state','',esc(routeStates[state])+icon('close'),'quiet'):''}</div>`:''}`;
 }
@@ -154,7 +156,7 @@ function routeDecisionCard(s,{row,options,option,branch},{focusDay,filtered,allo
  </header>${panel}</section>`;
 }
 
-export function routeHtml(model,{focusDay,today,calendarMonth=focusDay.slice(0,7),kind='',state='active',search='',choices={},prepMode='trip',allowed=false,calendarOpen=false,filtersOpen=false}){
+export function routeHtml(model,{focusDay,visibleDay=focusDay,today,calendarMonth=focusDay.slice(0,7),kind='',state='active',search='',choices={},prepMode='trip',allowed=false,calendarOpen=false,filtersOpen=false}){
  const viewed=viewedModel(model,choices),s=viewed.sources,root=s.scopes.find(sc=>!sc.parent_scope_id&&live(sc));
  const filters={kind,state,search};
  const hasFilters=Boolean(kind||search.trim()||state!=='active');
@@ -170,7 +172,8 @@ export function routeHtml(model,{focusDay,today,calendarMonth=focusDay.slice(0,7
    `<div class="route-empty"><p>${filtered?'На эту дату нет совпадений.':'На этот день планов нет'}</p>${filtered?btn('clear-filters','','Сбросить фильтры','quiet'):''}</div>`}</section>`;
  }).join('');
  const toolbar=`<div class="route-agenda-controls">${filtersHtml({kind,state,search,filtersOpen,comparing:Object.keys(choices).length>0})}</div>`;
- return `<div class="route-workspace workspace"><aside id="route-sidebar" class="sidebar route-sidebar" aria-label="Календарь и подготовка" data-calendar-open="${calendarOpen}"><div class="route-mobile-tools"><button type="button" class="ui-button ui-button--soft route-button" data-route-action="calendar" aria-label="Календарь, выбрано ${esc(shortDate.format(noon(focusDay)))}" aria-expanded="${calendarOpen}" aria-controls="route-calendar">${icon('calendar')}<span>${esc(shortDate.format(noon(focusDay)))}</span>${icon('chevron')}</button>
+ const visibleLabel=esc(routeDayLabel(visibleDay));
+ return `<div class="route-workspace workspace"><aside id="route-sidebar" class="sidebar route-sidebar" aria-label="Календарь и подготовка" data-calendar-open="${calendarOpen}"><div class="route-mobile-tools"><button type="button" class="ui-button ui-button--soft route-button" data-route-action="calendar" aria-label="Календарь, день в ленте ${visibleLabel}" aria-expanded="${calendarOpen}" aria-controls="route-calendar">${icon('calendar')}<span>${visibleLabel}</span>${icon('chevron')}</button>
  ${btn('preparation','','Подготовка · '+taskCount,'soft')}</div>${calendar(model,{focusDay,today,calendarMonth,...filters})}
  <div class="route-calendar-boundary">${sidebarHeightDivider({id:'route-calendar-divider',panelId:'route-calendar',label:'Высота календаря'})}</div>${preparationHtml(model,prep)}
  ${sidebarWidthDivider({id:'route-sidebar-divider',panelId:'route-sidebar',label:'Ширина панели календаря и подготовки'})}</aside>

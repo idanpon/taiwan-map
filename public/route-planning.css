@@ -17,6 +17,7 @@
 .route-more>div { position:absolute; z-index:2; right:0; top:100%; width:max-content; display:grid; padding:4px; border:1px solid var(--ui-border-panel); border-radius:var(--ui-radius-panel); background:var(--ui-surface-panel); box-shadow:var(--ui-shadow-panel); }
 .route-more>div .route-button { justify-content:flex-start; }
 .route-search-controls { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:8px; }
+.route-search-actions { display:contents; }
 .route-search-controls .planner-search { display:flex; align-items:center; padding-inline:12px; gap:8px; min-height:38px; margin:0; }
 .route-search-controls .planner-search svg { width:16px; height:16px; flex:none; color:var(--ui-text-muted); }
 .route-search-controls .planner-search input { color:var(--ui-text); width:100%; min-width:0; font-size:var(--ui-text-body); }
@@ -338,7 +339,16 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
  html:has(.planning-model-3.app-active) { scrollbar-width:none; }
  html:has(.planning-model-3.app-active)::-webkit-scrollbar { display:none; }
  .planning-model-3 #application { height:auto; min-height:100dvh; }
- .planning-model-3 .planner { display:block; }
+ .planning-model-3 .planner {
+  --route-list-inset:var(--ui-space-6);
+  --route-list-inset-left:max(var(--route-list-inset),env(safe-area-inset-left,0px));
+  --route-list-inset-right:max(var(--route-list-inset),env(safe-area-inset-right,0px));
+  --route-controls-inset-left:max(var(--ui-space-4),var(--route-list-inset-left));
+  --route-controls-inset-right:max(var(--ui-space-4),var(--route-list-inset-right));
+  display:block;
+  padding-left:var(--route-list-inset-left);
+  padding-right:var(--route-list-inset-right);
+ }
  .planning-model-3 .planner-heading { grid-template-columns:minmax(0,1fr) auto; }
  .planning-model-3 .planner-heading h1 { grid-column:1; grid-row:1; }
  .planning-model-3 #planning-new { grid-column:2; grid-row:1; justify-self:end; }
@@ -346,16 +356,30 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
  .planning-model-3 #planning-zone-disclosure { grid-column:2; grid-row:2; justify-self:end; }
  .route-canvas,#planning-canvas.route-canvas { overflow:visible; }
  .route-workspace { display:block; height:auto; padding:4px 0 24px; }
- .route-sidebar.sidebar { display:block; position:sticky; top:calc(var(--topbar-height) + env(safe-area-inset-top)); inset-inline:auto; bottom:auto; z-index:4; padding:0 0 var(--ui-space-2); overflow:visible; }
+ .route-sidebar.sidebar {
+  display:block; position:sticky; top:calc(var(--topbar-height) + env(safe-area-inset-top));
+  inset-inline:auto; bottom:auto; z-index:4; width:auto; overflow:visible;
+  margin-left:calc(-1 * var(--route-list-inset-left));
+  margin-right:calc(-1 * var(--route-list-inset-right));
+  padding:var(--ui-space-2) var(--route-controls-inset-right) var(--ui-space-2) var(--route-controls-inset-left);
+  border-bottom:1px solid var(--ui-border-panel);
+ }
+ .route-sidebar.sidebar[data-calendar-open=true] { padding-bottom:0; border-bottom:0; }
  .route-main-scroll { overflow:visible; padding-inline:0; }
- .route-mobile-tools { display:grid; grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr); gap:8px; }
- .route-mobile-tools>.route-button { justify-content:center; min-width:0; white-space:nowrap; }
+ .route-mobile-tools,.route-search-controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--ui-space-2); }
+ .route-mobile-tools>.route-button { justify-content:center; gap:var(--ui-space-1); min-width:0; min-height:44px; padding-inline:var(--ui-space-2); white-space:nowrap; }
+ .route-mobile-tools>.route-button>span { overflow:hidden; text-overflow:ellipsis; }
  .route-mobile-tools>[aria-expanded=true] svg:last-child { transform:rotate(180deg); }
- .route-sidebar>.route-month { --route-calendar-min-row:44px; --route-calendar-default-row:44px; max-width:440px; width:100%; max-height:calc(100dvh - var(--topbar-height) - env(safe-area-inset-top) - 60px); margin:var(--ui-space-2) auto; }
+ .route-sidebar>.route-month { --route-calendar-min-row:36px; --route-calendar-default-row:36px; max-width:440px; width:100%; max-height:calc(100dvh - var(--topbar-height) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 76px); margin:var(--ui-space-2) auto; }
+ .route-month-day { padding:0; }
+ .route-month-day .planning-day-dots { position:absolute; bottom:2px; }
  .route-sidebar[data-calendar-open=false] :is(.route-month,.route-calendar-boundary),.route-prep-heading,.route-prep-scroll { display:none; }
- .route-calendar-boundary>.sidebar-divider--height { display:grid; top:-12px; height:24px; }
+ .route-calendar-boundary { margin-left:calc(-1 * var(--route-controls-inset-left)); margin-right:calc(-1 * var(--route-controls-inset-right)); }
+ .route-calendar-boundary>.sidebar-divider--height { display:grid; top:-22px; height:24px; }
  .route-agenda-controls { position:relative; z-index:1; top:auto; }
- .route-search-controls .planner-search { min-height:44px; }
+ .route-search-controls .planner-search { min-width:0; min-height:44px; gap:var(--ui-space-1); padding-inline:var(--ui-space-2); }
+ .route-search-actions { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:var(--ui-space-2); min-width:0; }
+ .route-search-actions>[data-route-action=filters] { min-width:0; min-height:44px; justify-content:center; gap:var(--ui-space-1); padding-inline:var(--ui-space-1); }
  .route-search-controls .planner-search input,.route-filter-panel select { font-size:16px; }
  .route-filter-panel:not([hidden]) { grid-template-columns:repeat(2,minmax(0,1fr)); }
  .route-filter-panel .route-button { grid-column:1/-1; justify-self:start; }
@@ -363,20 +387,12 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
  .route-month :is(.route-month-heading .route-nav-button,.route-month-actions>.route-button),.route-more>summary { min-height:44px; }
 }
 @media(max-width:720px) {
- .planning-model-3 .planner {
-  --route-list-inset-left: max(var(--ui-space-2), env(safe-area-inset-left, 0px));
-  --route-list-inset-right: max(var(--ui-space-2), env(safe-area-inset-right, 0px));
-  --route-controls-offset-left: max(0px, calc(var(--ui-space-4) - var(--route-list-inset-left)));
-  --route-controls-offset-right: max(0px, calc(var(--ui-space-4) - var(--route-list-inset-right)));
-  padding-left:var(--route-list-inset-left);
-  padding-right:var(--route-list-inset-right);
- }
+ .planning-model-3 .planner { --route-list-inset:var(--ui-space-2); }
  .planning-model-3 :is(.planner-heading,#planning-push-invite,#planning-error),
- .route-canvas :is(.route-sidebar,.route-agenda-controls,.route-list-day>.route-date,.route-main>.route-button) {
-  margin-left:var(--route-controls-offset-left);
-  margin-right:var(--route-controls-offset-right);
+ .route-canvas :is(.route-agenda-controls,.route-list-day>.route-date,.route-main>.route-button) {
+  margin-left:calc(var(--route-controls-inset-left) - var(--route-list-inset-left));
+  margin-right:calc(var(--route-controls-inset-right) - var(--route-list-inset-right));
  }
- .route-sidebar.sidebar { width:auto; }
  .route-button { min-height:44px; }
  .route-card-open { padding:14px; gap:10px; }
  .route-card-name { font-size:14px; }
@@ -388,6 +404,9 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
  .route-sheet .ui-button { white-space:normal; }
  .route-dialog-toolbar .route-button { min-height:44px; }
  .route-dialog-toolbar [data-route-close] { width:44px; height:44px; }
+}
+@media(max-width:359px) {
+ .route-search-actions>[data-route-action=filters]>svg { display:none; }
 }
 @media(pointer:coarse) {
  .route-option-navigation .route-nav-button { min-width:44px; min-height:44px; }

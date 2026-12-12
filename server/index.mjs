@@ -16,7 +16,8 @@ import {createDocumentStorage} from './document-storage.mjs';
 import {backupDocuments} from './document-backup.mjs';
 import {collectDocumentGarbage} from '../src/documents.mjs';
 import {pdfAssetResponse} from '../src/pdf-preview-assets.mjs';
-import {assertTestStandStorage,testStandPage} from './test-stand.mjs';
+import {assertTestStandStorage,testStandManifest,testStandPage} from './test-stand.mjs';
+import {testStandFavicon,testStandStrokes} from '../src/brand.mjs';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 
 const origin=new URL(process.env.APP_ORIGIN||'http://localhost:8080');
@@ -83,9 +84,17 @@ const server=http.createServer(async(req,res)=>{
   else if(url.pathname==='/'){response=renderPage(page)}
   else if(url.pathname==='/planning.html'){response=renderPage(planningPage)}
   else if(url.pathname==='/assistant.html'&&!testStand){response=renderPage(assistantPage)}
-  else if(/^\/icon-(192|512)\.png$/.test(url.pathname)){
-   const size=Number(url.pathname.match(/\d+/)[0]);if(!generatedIcons.has(size))generatedIcons.set(size,appIcon(size));
-   response=new Response(generatedIcons.get(size),{headers:{'Content-Type':mime['.png'],'Cache-Control':'public, max-age=86400'}});
+  else if(/^\/icon-(192|512)\.png$/.test(url.pathname)||testStand&&url.pathname==='/apple-touch-icon.png'){
+   const size=url.pathname==='/apple-touch-icon.png'?180:Number(url.pathname.match(/\d+/)[0]);
+   if(!generatedIcons.has(size))generatedIcons.set(size,appIcon(size,testStand?testStandStrokes:undefined));
+   response=new Response(generatedIcons.get(size),{headers:{'Content-Type':mime['.png'],'Cache-Control':testStand?'no-store':'public, max-age=86400'}});
+  }
+  else if(testStand&&url.pathname==='/favicon.svg'){
+   response=new Response(testStandFavicon,{headers:{'Content-Type':mime['.svg'],'Cache-Control':'no-store'}});
+  }
+  else if(testStand&&url.pathname==='/manifest.webmanifest'){
+   const manifest=JSON.parse(readFileSync(resolve(root,'public/manifest.webmanifest'),'utf8'));
+   response=new Response(JSON.stringify(testStandManifest(manifest)),{headers:{'Content-Type':mime['.webmanifest'],'Cache-Control':'no-store'}});
   }
   else if(url.pathname==='/config.js'){response=new Response('window.TAIWAN_CONFIG = Object.freeze('+JSON.stringify({apiBase:'',requiresApi:false,authMode,...(testStand?{testStand}: {})})+');',{headers:{'Content-Type':mime['.js'],'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})}
   else{

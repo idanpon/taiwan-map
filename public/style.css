@@ -18,7 +18,7 @@ a { color: var(--ui-accent); text-decoration: none; }
 .brand span { font-size: 15px; letter-spacing: 2.5px; font-weight: 700; }
 .brand small { display: block; font-size: 8px; letter-spacing: 2px; margin-top: 5px; }
 .test-stand-label { display: inline-block; padding: var(--ui-space-1) var(--ui-space-2); border-radius: var(--ui-radius-control); color: var(--ui-warning); background: var(--ui-warning-surface); font-size: var(--ui-text-caption); font-weight: 600; line-height: 1.25; }
-.topbar .test-stand-label { margin-inline-end: auto; }
+.topbar .test-stand-label { flex: none; margin-inline-end: auto; white-space: nowrap; }
 .login-copy .test-stand-label { margin-block-end: var(--ui-space-3); }
 .login-screen { min-height: 100dvh; display: grid; place-items: center; padding: max(32px, env(safe-area-inset-top)) 24px max(32px, env(safe-area-inset-bottom)); }
 .login-panel { width: 100%; max-width: 400px; }

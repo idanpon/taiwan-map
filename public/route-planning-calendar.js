@@ -1,6 +1,6 @@
 import {installSidebarHeightResize} from './sidebar-resize.js';
 
-export function installRouteCalendarResize({panel,calendar,divider,compact,rowAdjustment,onResize}){
+export function installRouteCalendarResize({panel,calendar,divider,compact,rowAdjustment,onResize,onClose}){
  const grid=calendar.querySelector('.route-month-grid');
  const day=grid.querySelector('.route-month-day');
  const list=panel.querySelector('.route-prep-scroll');
@@ -17,11 +17,12 @@ export function installRouteCalendarResize({panel,calendar,divider,compact,rowAd
   const rowExpansion=height(day)-rowMin;
   const naturalHeight=calendar.scrollHeight+calendar.offsetHeight-calendar.clientHeight;
   const min=Math.round(naturalHeight-weeks*rowExpansion);
-  const defaultHeight=min+(defaultRow-rowMin)*weeks+5;
+  const defaultHeight=min+(defaultRow-rowMin)*weeks+(compact.matches?0:5);
   const margin=pixels(style.marginBottom);
   const midpointLimit=panel.clientHeight/2-calendar.offsetTop-margin;
   const preparationLimit=panel.clientHeight-heading.offsetHeight-boundary.offsetHeight-pixels(getComputedStyle(list).minHeight)-margin;
-  const limit=compact.matches?pixels(style.maxHeight):Math.max(0,Math.floor(Math.min(midpointLimit,preparationLimit)));
+  const limit=compact.matches?Math.min(pixels(style.maxHeight),Math.round(defaultHeight*1.3)):
+   Math.max(0,Math.floor(Math.min(midpointLimit,preparationLimit)));
   return {size:calendar.offsetHeight,unit:1,min,limit,rowMin,dotsMin,defaultHeight};
  };
  const setHeight=(adjustment,bounds,persist)=>{
@@ -43,6 +44,7 @@ export function installRouteCalendarResize({panel,calendar,divider,compact,rowAd
    setHeight((size-bounds.defaultHeight)/weeks,bounds,true);
   },
   reset:()=>setHeight(0,measure(),true),
+  onBelowMinimum:distance=>{if(compact.matches&&distance>=24)onClose();},
   observe:[calendar,heading,list,boundary],
  });
  fit();

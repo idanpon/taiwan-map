@@ -6,7 +6,7 @@ export function sidebarHeightDivider({ id, panelId, label, min = 0, max = 100, v
   return `<div id="${id}" class="sidebar-divider sidebar-divider--height" role="separator" tabindex="0" aria-label="${label}" aria-orientation="horizontal" aria-controls="${panelId}" aria-valuemin="${min}" aria-valuemax="${max}" aria-valuenow="${value}"></div>`;
 }
 
-function bindDivider(divider, { measure, apply, reset, coordinate, decrease, increase }) {
+function bindDivider(divider, { measure, apply, reset, coordinate, decrease, increase, onBelowMinimum }) {
   const minimum = Number(divider.getAttribute('aria-valuemin'));
   const maximum = Number(divider.getAttribute('aria-valuemax'));
   let drag;
@@ -34,6 +34,12 @@ function bindDivider(divider, { measure, apply, reset, coordinate, decrease, inc
     if (drag?.id !== event.pointerId) return;
     const value = drag.value + (event[coordinate] - drag.start) / drag.unit;
     apply(clamp(value, drag));
+  });
+
+  if (onBelowMinimum) divider.addEventListener('pointerup', event => {
+    if (drag?.id !== event.pointerId) return;
+    const distance = (drag.min - drag.value) * drag.unit - (event[coordinate] - drag.start);
+    if (distance > 0) onBelowMinimum(distance);
   });
 
   divider.addEventListener('lostpointercapture', event => {
@@ -93,9 +99,9 @@ export function installSidebarWidthResize({ panel, divider, widthOwner = panel }
   return () => observer.disconnect();
 }
 
-export function installSidebarHeightResize({ divider, measure, apply, reset, observe }) {
+export function installSidebarHeightResize({ divider, measure, apply, reset, observe, onBelowMinimum }) {
   const update = bindDivider(divider, {
-    measure, apply, reset,
+    measure, apply, reset, onBelowMinimum,
     coordinate: 'clientY',
     decrease: 'ArrowUp',
     increase: 'ArrowDown',

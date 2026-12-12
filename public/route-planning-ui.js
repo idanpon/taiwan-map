@@ -11,7 +11,7 @@ import {installRouteCalendarNavigation,installRouteOptionNavigation} from './pla
 import {installSheetSwipe} from './sheet-swipe.js';
 import {installSidebarWidthResize} from './sidebar-resize.js';
 import {installRouteCalendarResize,installRouteCalendarTooltip} from './route-planning-calendar.js';
-import {calendar as routeCalendar,routeHtml,preparationHtml,btn,link,section,issuesHtml} from './route-planning-view.js';
+import {calendar as routeCalendar,routeDayLabel,routeHtml,preparationHtml,btn,link,section,issuesHtml} from './route-planning-view.js';
 import {byId,activeRows,viewedModel,commandVersionTarget,excludedRoutePlacements} from './route-planning-model.js';
 import {detail,registry} from './route-planning-details.js';
 import {createRouteChoiceEditor} from './route-choice-editor.js';
@@ -36,6 +36,7 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
  let stopSidebarResize;
  let stopCalendar;
  let calendarRowAdjustment=0;
+ let visibleDayFrame=0;
  const makeDialog=(id,title)=>{const d=document.createElement('dialog');d.id=id;d.className='ui-panel ui-overlay ui-sheet route-sheet';d.setAttribute('aria-labelledby',id+'-title');d.innerHTML=`<header class="ui-overlay-heading"><div class="route-dialog-toolbar"><button type="button" class="ui-button ui-button--quiet route-button" data-route-back>${icon('back')}<span>Назад</span></button><button type="button" class="ui-button ui-button--quiet route-button" data-route-close aria-label="Закрыть">${icon('close')}</button></div><div class="route-dialog-identity">${entityHeading(title,{icon:icon('clipboard-check'),label:'Маршрут и подготовка'},{id:id+'-title'})}</div></header><div class="ui-overlay-body"><div data-route-content></div><p class="ui-error" data-route-error role="alert"></p></div>`;document.body.append(d);return d;};
  const dialog=makeDialog('route-planning-dialog','Маршрут и подготовка'),preview=makeDialog('route-planning-preview','Предпросмотр изменений'),content=dialog.querySelector('[data-route-content]'),error=dialog.querySelector('[data-route-error]'),body=dialog.querySelector('.ui-overlay-body'),previewContent=preview.querySelector('[data-route-content]'),previewError=preview.querySelector('[data-route-error]');
  const headingState=new WeakMap();
@@ -166,6 +167,31 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
   strip.toggleAttribute('data-scroll-before',strip.scrollLeft>1);
   strip.toggleAttribute('data-scroll-after',strip.scrollLeft+strip.clientWidth<strip.scrollWidth-1);
  }
+ function syncVisibleDay(){
+  visibleDayFrame=0;
+  if(!model||!compact.matches||display.calendarOpen)return;
+  const sidebar=canvas.querySelector('.route-sidebar'),button=sidebar?.querySelector('[data-route-action=calendar]');
+  if(!button)return;
+  const cutoff=sidebar.getBoundingClientRect().bottom+16;
+  let day;
+  for(const heading of canvas.querySelectorAll('.route-agenda .route-date')){
+   const date=heading.parentElement.dataset.routeBranchDate||heading.parentElement.dataset.routeDate;
+   if(!date||date==='9999')continue;
+   day??=date;
+   if(heading.getBoundingClientRect().top>cutoff)break;
+   day=date;
+  }
+  if(!day||display.visibleDay===day)return;
+  display.visibleDay=day;
+  const label=routeDayLabel(day);
+  button.querySelector('span').textContent=label;
+  button.setAttribute('aria-label','Календарь, день в ленте '+label);
+ }
+ function queueVisibleDay(){
+  if(!visibleDayFrame&&model&&compact.matches&&!display.calendarOpen)visibleDayFrame=window.requestAnimationFrame(syncVisibleDay);
+ }
+ window.addEventListener('scroll',queueVisibleDay,{passive:true});
+ window.addEventListener('resize',queueVisibleDay);
  function render(options={}){
   if(!model)return;
   const scroller=canvas.querySelector('[data-planning-scroller]'),preparation=canvas.querySelector('.route-prep-scroll');
@@ -175,7 +201,8 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
   const today=options.today||display.today||new Date().toISOString().slice(0,10);
   const start=model.trip.start_date,end=model.trip.end_date;
   const focusDay=options.focusDay||display.focusDay||(start&&(today<start||end&&today>end)?start:today);
-  display={kind:'',state:'active',search:'',calendarOpen:false,filtersOpen:false,...display,...options,today,focusDay};
+  display={kind:'',state:'active',search:'',calendarOpen:false,filtersOpen:false,...display,...options,today,focusDay,
+   visibleDay:options.focusDay||display.visibleDay||focusDay};
   display.calendarMonth=options.calendarMonth||(options.focusDay?focusDay.slice(0,7):display.calendarMonth)||focusDay.slice(0,7);
   stopSidebarResize?.();
   stopCalendar?.();
@@ -211,10 +238,12 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
   if(active?.id===heightDivider.id)control=heightDivider;
   control?.focus({preventScroll:true});
   if(control&&selection)control.setSelectionRange(...selection);
+  queueVisibleDay();
  }
  function bindCalendar(panel){
   const calendar=panel.querySelector('#route-calendar'),divider=panel.querySelector('#route-calendar-divider');
-  const stopResize=installRouteCalendarResize({panel,calendar,divider,compact,rowAdjustment:calendarRowAdjustment,onResize:value=>{calendarRowAdjustment=value;}});
+  const stopResize=installRouteCalendarResize({panel,calendar,divider,compact,rowAdjustment:calendarRowAdjustment,
+   onResize:value=>{calendarRowAdjustment=value;},onClose:()=>render({calendarOpen:false})});
   const stopTooltip=installRouteCalendarTooltip(calendar);
   stopCalendar=()=>{stopResize();stopTooltip();};
  }
@@ -460,7 +489,10 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
   if(name==='back')return back();
   if(name==='day')return pickDay(id);
   if(name==='month')return moveMonth(Number(id));
-  if(name==='calendar')return render({calendarOpen:!display.calendarOpen});
+  if(name==='calendar'){
+   if(display.calendarOpen)return render({calendarOpen:false});
+   return render({calendarOpen:true,calendarMonth:display.visibleDay.slice(0,7)});
+  }
   if(name==='filters')return render({filtersOpen:!display.filtersOpen});
   if(name==='clear-kind')return render({kind:''});
   if(name==='clear-state')return render({state:'active'});
