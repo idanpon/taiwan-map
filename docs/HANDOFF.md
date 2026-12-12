@@ -115,7 +115,8 @@
 Физический iPhone/PWA, полная проверка клавиатуры и скринридера, live Push/MCP smoke
 остаются отдельными проверками. Полная матрица — [visual parity spec](../specs/2026-11-15-planning-visual-parity.md).
 
-Постоянный закрытый стенд подготавливается отдельно в `codex/permanent-test-stand`.
+Закрытый стенд сборки `df6b808eb2a2` работает на
+[taiwan-test.svobodadlaseti.beer](https://taiwan-test.svobodadlaseti.beer/).
 См. [статус развёртывания](../specs/2026-11-25-permanent-test-stand.md) и
 [инструкцию оператора](TEST_STAND.md). Первый шаг приёмки — жильё на 4–9 января 2035.
 

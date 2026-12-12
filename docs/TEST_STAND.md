@@ -7,16 +7,32 @@
 0600. Владелец читает файл в своём SSH-терминале или передаёт реквизиты через
 менеджер паролей. Стенд создаёт пароль при первоначальной установке.
 
+## Действующее размещение
+
+25 ноября 2026 года опубликована сборка `df6b808eb2a2`. Служба
+`taiwan-map-test.service` включена в автозапуск и слушает
+`127.0.0.1:18081`. Node берётся из
+`/opt/node-v24.22.0-linux-x64/bin/node`. Исходный bundle демопоездки хранится
+в `/var/backups/taiwan-map-test/original`, а копии конфигурации до подключения
+домена — в `/var/backups/taiwan-map-test/ingress-original`.
+
+Nginx принимает публичный TLS на порту 443 и маршрутизирует
+`taiwan-test.svobodadlaseti.beer` по SNI на `127.0.0.1:8444`.
+Caddy импортирует `/etc/caddy/taiwan-map-test.caddy` из основного Caddyfile.
+Он выпускает сертификат через HTTP-01 на порту 80 и проксирует HTTPS к службе
+стенда. Для очередного выпуска приложения достаточно переключить его ревизию
+и перезапустить тестовую службу.
+
 ## Ревизия и пакет
 
 Сборка запускается через `server/index.mjs` и отдаёт статику и API с одного
 origin. Пакет собирается из проверенного коммита ветки
-`codex/permanent-test-stand` с зафиксированным lockfile. На Mac в дереве стенда
-задайте проверенную ревизию. Команды создают архив и контрольную сумму в
-текущем каталоге.
+`codex/permanent-test-stand` с зафиксированным lockfile. Команды создают
+архив действующей сборки и контрольную сумму в текущем каталоге. Для нового
+выпуска укажите его проверенный коммит.
 
 ```sh
-rev=$(git rev-parse HEAD)
+rev=$(git rev-parse df6b808eb2a2)
 archive=taiwan-map-test-$rev.tar.gz
 git archive --format=tar --prefix="taiwan-map-test-$rev/" "$rev" | gzip -n > "$archive"
 shasum -a 256 "$archive" > "$archive.sha256"
@@ -26,10 +42,10 @@ shasum -a 256 "$archive" > "$archive.sha256"
 
 DNS для `taiwan-test` — A на `203.0.113.10` в режиме DNS only у Cloudflare.
 Оператор проверяет ресурсы VPS, свободный loopback-порт 18081, Node 24+ и
-действующую схему подключения Caddy. У unit задан лимит памяти 192 MiB по
-шаблону рабочей службы. Если путь к Node отличается, укажите его в unit и
-командах ниже. Для другого согласованного домена обновите `APP_ORIGIN` в
-окружении и имя сайта в файле Caddy.
+действующую схему подключения Caddy. У unit задан лимит памяти 192 МиБ по
+шаблону рабочей службы. В командах ниже указан путь Node на текущем VPS.
+Для другого согласованного домена обновите `APP_ORIGIN` в окружении и имя
+сайта в прокси.
 
 В привилегированной оболочке VPS перейдите в каталог с архивом и контрольной
 суммой. Вставьте полную ревизию из имени проверенного архива.
@@ -43,23 +59,27 @@ release=$app/releases/$rev
 state=/var/lib/taiwan-map-test
 trip=$state/trip
 backups=/var/backups/taiwan-map-test
+node=/opt/node-v24.22.0-linux-x64/bin/node
+npm=$(dirname "$node")/npm
+export PATH="$(dirname "$node"):$PATH"
 sha256sum -c "$archive.sha256"
 install -d -m 0755 "$app/releases"
 mkdir -m 0755 "$release"
 tar -xzf "$archive" --strip-components=1 -C "$release"
-(cd "$release" && npm ci --ignore-scripts)
+(cd "$release" && "$npm" ci --ignore-scripts)
 
-getent passwd taiwan-map-test >/dev/null || useradd --system --user-group --shell /usr/sbin/nologin taiwan-map-test
+getent passwd taiwan-map-test >/dev/null || useradd --system --user-group --home-dir "$state" --no-create-home --shell /usr/sbin/nologin taiwan-map-test
 install -d -m 0700 -o taiwan-map-test -g taiwan-map-test "$state"
 install -d -m 0700 "$backups"
-runuser -u taiwan-map-test -- /usr/bin/node "$release/scripts/init-test-stand.mjs" "$trip"
+runuser -u taiwan-map-test -- "$node" "$release/scripts/init-test-stand.mjs" "$trip"
 install -m 0600 "$trip/access.txt" /etc/taiwan-map-test.access
 rm "$trip/access.txt"
-/usr/bin/node "$release/server/document-backup.mjs" backup "$trip/database.sqlite" "$trip/documents" "$backups/original"
+"$node" "$release/server/document-backup.mjs" backup "$trip/database.sqlite" "$trip/documents" "$backups/original"
 
 ln -s "releases/$rev" "$app/current"
 install -m 0600 "$release/server/test-stand/taiwan-map-test.env.example" /etc/taiwan-map-test.env
-install -m 0644 "$release/server/test-stand/taiwan-map-test.service" /etc/systemd/system/taiwan-map-test.service
+sed "s|^ExecStart=/usr/bin/node |ExecStart=$node |" "$release/server/test-stand/taiwan-map-test.service" > /etc/systemd/system/taiwan-map-test.service
+chmod 0644 /etc/systemd/system/taiwan-map-test.service
 systemd-analyze verify /etc/systemd/system/taiwan-map-test.service
 systemctl daemon-reload
 systemctl enable --now taiwan-map-test.service
@@ -68,16 +88,25 @@ curl -fsS --retry 4 --retry-connrefused http://127.0.0.1:18081/api/health
 
 Перед подключением HTTPS проверьте ответ `401` без cookie на
 `/api/public/data`, `/api/data`, `/api/planning?model=3` и `/api/export`.
-Проверьте действующие `import` в Caddyfile и сохраните его резервную копию.
+Сохраните резервные копии Caddyfile и `/etc/nginx/nginx.conf`.
 У общего Caddy согласуйте время reload с оператором. При выгрузке прежней
 конфигурации Caddy по умолчанию закрывает её открытые WebSocket-соединения.
 [Документация Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#streaming).
-Подключите [виртуальный хост стенда](../server/test-stand/taiwan-map-test.caddy)
-через существующий каталог сайтов либо отдельным `import` в действующем
-Caddyfile. Выполните `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`
-для полной конфигурации, затем `systemctl reload caddy`. При сбое верните
-прежний Caddyfile или уберите отдельный импорт и снова проверьте конфигурацию.
-Проверьте публичный TLS с обычной проверкой сертификата и затем рабочие
+Возьмите [шаблон хоста](../server/test-stand/taiwan-map-test.caddy). На текущем
+VPS HTTPS-блок имеет адрес `https://taiwan-test.svobodadlaseti.beer:8444`,
+`bind 127.0.0.1` и политику `issuer acme` с
+`disable_tlsalpn_challenge`. HTTP-блок перенаправляет запросы на
+`https://taiwan-test.svobodadlaseti.beer{uri}`. Подключите фрагмент через
+`import /etc/caddy/taiwan-map-test.caddy`. Добавьте в существующий
+`map $ssl_preread_server_name` строку
+`taiwan-test.svobodadlaseti.beer 127.0.0.1:8444;`.
+
+Проверьте полную конфигурацию Caddy через `caddy validate` и конфигурацию
+Nginx через `nginx -t`. Выполните `systemctl reload caddy`, дождитесь ответа
+`200` через TLS на `127.0.0.1:8444` с именем тестового домена и выполните
+`systemctl reload nginx`. При сбое восстановите конфигурацию затронутого
+прокси из резервной копии, проверьте и перечитайте её. После публикации
+проверьте TLS с обычной проверкой сертификата и рабочие
 [карту](https://idanpon.github.io/taiwan-map/) и
 [health API](https://taiwan.svobodadlaseti.beer/api/health).
 
@@ -104,7 +133,9 @@ Caddyfile. Выполните `caddy validate --config /etc/caddy/Caddyfile --ad
 каталог позволяет вернуть состояние до сброса.
 
 ```sh
-/usr/bin/node "$app/current/server/document-backup.mjs" restore "$backups/original" "$state/trip-next"
+node=/opt/node-v24.22.0-linux-x64/bin/node
+release=$(readlink -f "$app/current")
+"$node" "$release/server/document-backup.mjs" restore "$backups/original" "$state/trip-next"
 chown -R taiwan-map-test:taiwan-map-test "$state/trip-next"
 ```
 
@@ -115,4 +146,6 @@ chown -R taiwan-map-test:taiwan-map-test "$state/trip-next"
 с теми же реквизитами, прочитайте тестовую правку и скачайте тестовое вложение.
 Повторите чтение после перезапуска службы. В приватном окне проверьте форму
 входа и `401` напрямую, в том числе на URL скачивания известного файла.
+Для сверки опубликованного стенда в «Подготовке» оставлена отдельная задача
+«Проверка стенда · тестовый PDF» с вложением «Проверочный PDF».
 Первый этап пользовательской приёмки — жильё на 4–9 января 2035 года.
