@@ -216,6 +216,50 @@ test('a slow horizontal stroke claims the pending hold and can catch a partially
  assert.equal(card.panel.inert,true);
 });
 
+test('visit actions resist overpull and settle at the ordinary open position',()=>{
+ const f=visitSwipeFixture(),card=f.card(),width=card.panel.offsetWidth;
+ const offset=()=>Number.parseFloat(card.styles.get('--route-visit-offset'));
+ f.swipe('touchstart',0,0,0,card.face);
+ f.swipe('touchmove',-width,0,20,card.face);
+ assert.equal(offset(),-width);
+ f.swipe('touchmove',-width-16,0,80,card.face);
+ const first=-width-offset();
+ f.swipe('touchmove',-width-32,0,160,card.face);
+ const second=-width-offset();
+ assert.ok(first>0&&first<16);
+ assert.ok(second>first&&second-first<first);
+ f.swipe('touchmove',-width-120,0,240,card.face);
+ assert.ok(-width-offset()<16);
+ f.swipe('touchmove',-width-16,0,300,card.face);
+ assert.equal(offset(),-width-first);
+ assert.equal(card.panel.inert,true);
+ f.swipe('touchend',-width-16,0,400,card.face);
+ assert.deepEqual([...card.attributes],['data-visit-open']);
+ assert.equal(card.styles.size,0);
+ assert.equal(card.panel.inert,false);
+});
+
+test('catching the visit card during motion continues smoothly from its visible position',()=>{
+ const f=visitSwipeFixture(),card=f.card();
+ const offset=()=>Number.parseFloat(card.styles.get('--route-visit-offset'));
+ card.track.getBoundingClientRect=()=>({left:8-110});
+ f.swipe('touchstart',0,0,0,card.face);
+ f.swipe('touchmove',-22,0,60,card.face);
+ assert.ok(offset()<-120);
+ f.swipe('touchend',-22,0,100,card.face);
+ assert.equal(card.attributes.has('data-visit-open'),true);
+
+ card.track.getBoundingClientRect=()=>({left:8-132});
+ f.swipe('touchstart',0,0,160,card.face);
+ f.swipe('touchmove',-6,0,220,card.face);
+ assert.ok(offset()<-132&&offset()>-136);
+ f.swipe('touchmove',12,0,250,card.face);
+ assert.equal(offset(),-120);
+ f.swipe('touchcancel',12,0,300,card.face);
+ assert.deepEqual([...card.attributes],['data-visit-open']);
+ assert.equal(card.styles.size,0);
+});
+
 test('visit action reveal leaves vertical scroll, option cards and an active drag available',()=>{
  const f=visitSwipeFixture(),row=f.card(),branch=f.card(false);
  for(const [node,dx,dy] of [[row.face,-4,65],[branch.face,-90,0]]){

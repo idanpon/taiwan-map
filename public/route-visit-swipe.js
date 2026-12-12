@@ -5,6 +5,7 @@ const cardFor=target=>target.closest?.('.route-card-open')?.closest('.route-visi
 
 export function installRouteVisitSwipe({canvas,document,enabled,onClaim}){
  const threshold=42;
+ const overpullLimit=16;
  let opened=null,moving=null,width=0,startOffset=0;
  function reveal(card){
   if(card===opened)return;
@@ -32,11 +33,20 @@ export function installRouteVisitSwipe({canvas,document,enabled,onClaim}){
     card.setAttribute('data-visit-swiping','');
     onClaim?.();
    }
-   card.style.setProperty('--route-visit-offset',Math.max(-width,Math.min(0,startOffset+dx))+'px');
+   let offset=Math.min(0,startOffset+dx);
+   // When caught during rebound, start resisting from the card's current position.
+   const edge=Math.min(-width,startOffset);
+   if(offset<edge){
+    const extra=edge-offset;
+    const remaining=Math.max(0,overpullLimit+width+edge);
+    offset=edge-remaining*extra/(remaining+extra);
+   }
+   card.style.setProperty('--route-visit-offset',offset+'px');
   },
   onFinish({dx,target}){
    const card=cardFor(target);
-   if(dx<=-threshold)reveal(card);
+   const fullyRevealed=moving===card&&startOffset+dx<=-width;
+   if(dx<=-threshold||fullyRevealed)reveal(card);
    else if(dx>=threshold&&opened===card)reveal(null);
    resetMotion();
   },
