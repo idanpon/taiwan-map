@@ -1,6 +1,6 @@
 import {escapeHtml as esc} from './client-runtime.js';
 import {btn} from './route-planning-view.js';
-import {byId,activeRows,instantInput,localInput,slotInput} from './route-planning-model.js';
+import {byId,activeRows,instantInput,localInput,slotInput,routeDateSource} from './route-planning-model.js';
 import {routeOptionName,routeOptions} from './planning-presentation.js';
 import {routeIssueList} from './route-ui.js';
 import {input,form,values,check,formPreview} from './route-planning-forms.js';
@@ -41,7 +41,7 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
   return {...slotInput({precision:p.precision==='approximate'?'approximate':'exact',starts_at:v.day+'T'+v.start,
    start_timezone:zone,end_timezone:endZone}),ends_at,date_end:civil(ends_at,endZone).day,intended_duration_minutes:duration};
  }
- function openTime(p,mode){
+ function openTime(p,mode,{sourceVariant,sourceWorking}){
   const model=getModel(),s=model.sources,item=routeItem(s,p),from=localInput(p.starts_at,p.start_timezone).split('T');
   const duration=hasTimes(p)?Math.round((Date.parse(p.ends_at)-Date.parse(p.starts_at))/60000):p.intended_duration_minutes||60;
   const name=mode==='copy'?'Добавить в другие варианты':mode==='restore'?'Вернуть в маршрут':'Изменить время';
@@ -52,7 +52,8 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
   const common=original.owner?.sharedIds.has(p.item_id)||!original.owner&&original.target&&contains(original.target.range,original.range)&&!original.options.some(o=>o.conflict);
   const originalChoiceId=(original.owner||original.target)?.decision.id;
   let currentContext,chosen=new Set(),selectionKey='',selectionInitialized=false,added=false,detach=false,detachSet=false,create=false,all=Boolean(common);
-  const renderFields=`<div class="form-columns">${input('day','Дата',from[0]||p.date_start,'date')}${input('start','Начало',from[1]||'09:00','text','inputmode="numeric" placeholder="ЧЧ:ММ" required')}</div>
+  const dateSource=sourceVariant?`<p class="route-caption">Дата и время из ${sourceWorking?'рабочего ':''}варианта ${sourceVariant}</p>`:'';
+  const renderFields=`${dateSource}<div class="form-columns">${input('day','Дата',from[0]||p.date_start,'date')}${input('start','Начало',from[1]||'09:00','text','inputmode="numeric" placeholder="ЧЧ:ММ" required')}</div>
    ${input('duration','Длительность, мин',duration,'number','min="1" max="1440" required')}
    ${common&&mode==='move'?check('all_variants','Перенести во всех вариантах',true):''}<div data-route-choice-fit></div><div data-route-choice-tickets></div>
    ${mode==='move'?'<div class="route-actions">'+btn('edit-advanced-slot',p.id,'Другие настройки времени','quiet','clock')+'</div>':''}`;
@@ -181,7 +182,7 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
   initTicketTimeReview(f);
   sync();
  }
- function handle(action,id){
+ function handle(action,id,routeContext={}){
   const model=getModel(),s=model.sources,p=byId(s,'placements',id);
   if(action==='route-composition'){optionsView(id);return true;}
   if(action==='add-route-option'){
@@ -203,8 +204,11 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
     empty?'Оставить время свободным':'Сделать рабочим','route-decision:'+decision);
   }
   if(!p||!isEditable(routeItem(s,p)))return false;
+  const openPlacement=()=>routeDateSource(s,p,routeContext);
   if(routeItem(s,p).kind==='stay'&&['copy-route-placement','include-placement','edit-slot'].includes(action)){
-   openStayEditor({getModel,showForm,stage,getViewedOption,getDay},p,action==='copy-route-placement'?'copy':action==='include-placement'?'restore':'move');return true;
+   const {placement,sourceVariant,sourceWorking}=openPlacement();
+   const stayContext={...routeContext,sourceVariant,sourceWorking};
+   openStayEditor({getModel,showForm,stage,getViewedOption,getDay,stayContext},placement,action==='copy-route-placement'?'copy':action==='include-placement'?'restore':'move');return true;
   }
   if(action==='new-route-choice')return stage(newChoiceCommands(model,p),'Создать выбор');
   if(action==='remove-route-placement'){
@@ -212,7 +216,8 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
     'Убрать из варианта');
   }
   if(action==='copy-route-placement'||action==='include-placement'||action==='edit-slot'&&hasTimes(p)){
-   openTime(p,action==='copy-route-placement'?'copy':action==='include-placement'?'restore':'move');return true;
+   const {placement,sourceVariant,sourceWorking}=openPlacement();
+   openTime(placement,action==='copy-route-placement'?'copy':action==='include-placement'?'restore':'move',{sourceVariant,sourceWorking});return true;
   }
   return false;
  }

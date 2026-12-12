@@ -10,7 +10,7 @@ import {routeIcon as icon,pill,pills,statePill,readinessPill,itemAppearance,icon
 import {dateLabel,monthDays} from './planning-model.js';
 import {live} from './planning-readiness.js';
 import {decisionActive} from './planning-scopes.js';
-import {byId,viewedModel,preparationRows,calendarFacts,placementPreparation,bookingServices,ticketRequirements,routeDayGroups,groupRouteEntries} from './route-planning-model.js';
+import {byId,viewedModel,preparationRows,calendarFacts,placementPreparation,bookingServices,ticketRequirements,routeDayGroups,groupRouteEntries,routeDateSource} from './route-planning-model.js';
 import {softRow} from './soft-row.js';
 import {serviceStateLabels,when,labelFor,issueText,issueRefs,routeDecisionTitle,routeOptionName} from './planning-presentation.js';
 export const btn=actionButton;
@@ -58,7 +58,7 @@ function readinessRow(model,p,{status,scheduleIssues}){
 }
 const stayTransferPath='M12 5v14M7.333 14.333 12 19l4.667-4.667';
 const stayTransferArrow=`<svg class="route-icon route-stay-transfer-arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="route-stay-transfer-outline" d="${stayTransferPath}"/><path d="${stayTransferPath}"/></svg>`;
-export function placementCard(model,p,{compact=false,shared=false,stayPhase='',day='',allowed=false,afterCheckout=false}={}){
+export function placementCard(model,p,{compact=false,shared=false,stayPhase='',day='',allowed=false,afterCheckout=false,fromCommon=false}={}){
  const s=model.sources,i=byId(s,'items',p.item_id),readiness=placementStatus(model,p);
  const places=s.placement_places.filter(l=>live(l)&&l.placement_id===p.id);
  const appearance=itemAppearance(s,i,p);
@@ -73,7 +73,7 @@ export function placementCard(model,p,{compact=false,shared=false,stayPhase='',d
  const face=`<button type="button" class="route-card-open" data-route-action="open" data-id="placement:${esc(p.id)}"${context}>${iconBadge(appearance)}<span class="route-card-copy">${timing}<strong class="route-card-name">${esc(i.title)}</strong>${shared?sharedOptionLabel():''}${places.length&&i.kind!=='stay'?`<span class="route-caption">${places.map(l=>esc(byId(s,'places',l.place_id)?.name||l.label_snapshot||'Место уточняется')).join(' / ')}</span>`:''}${!compact&&i.kind==='visit'&&i.note?`<span class="route-note">${esc(i.note)}</span>`:''}</span></button>${readinessRow(model,p,readiness)}`;
  const content=actions?`<div class="route-visit-clip"><div class="route-visit-track"><div class="route-visit-frame">${face}</div>${actions}</div></div>`:
   afterCheckout?`<div class="route-stay-transfer-body">${face}</div>${stayTransferArrow}`:face;
- return `<article class="route-card${actions?' route-visit-row':''}" data-kind="${esc(i.kind)}" data-placement="${esc(p.id)}"${context}${period}>${content}</article>`;
+ return `<article class="route-card${actions?' route-visit-row':''}" data-kind="${esc(i.kind)}" data-placement="${esc(p.id)}"${fromCommon?' data-route-common':''}${context}${period}>${content}</article>`;
 }
 export function taskCard(t,model){
  const s=model.sources,deadline=model.derived.deadlines.find(d=>d.task_id===t.id),assignee=s.users.find(u=>u.id===t.assignee_id);
@@ -181,7 +181,10 @@ export function routeHtml(model,{focusDay,visibleDay=focusDay,today,calendarMont
   return entries.map((entry,index)=>{
    if(entry.type!=='placement')return routeDecisionCard(model.sources,entry,{focusDay,filtered:hasFilters,allowed,renderEntries});
    const afterCheckout=transfer&&entry===checkin&&entries[index-1]===checkout;
-   return placementCard(viewed,entry.row,{compact,shared:entry.shared,stayPhase:entry.stayPhase,day:entry.date,allowed,afterCheckout});
+   const fromCommon=!compact||Boolean(entry.choiceEdge);
+   const source=fromCommon?routeDateSource(model.sources,entry.row,{fromCommon}):null;
+   return placementCard(source?.sourceWorking?model:viewed,source?.placement||entry.row,
+    {compact,shared:entry.shared,stayPhase:entry.stayPhase,day:entry.date,allowed,afterCheckout,fromCommon});
   }).join('');
  };
  const prep={mode:prepMode,day:focusDay,search,state,allowed};

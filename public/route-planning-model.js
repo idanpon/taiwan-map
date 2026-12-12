@@ -124,6 +124,18 @@ export function calendarFacts(model,day,filters={}){
 }
 const placementDate=p=>p.date_start||p.date_end;
 const includedPlacement=p=>live(p)&&p.participation==='included';
+export function routeDateSource(s,placement,{fromCommon=false}={}){
+ const option=byId(s,'options',byId(s,'scopes',placement.scope_id)?.option_id);
+ const decision=option&&byId(s,'decisions',option.item_id);
+ if(!decision)return {placement,sourceVariant:null,sourceWorking:false};
+ const options=routeOptions(s,decision.id);
+ const working=options.find(o=>o.id===decision.working_option_id);
+ const preferred=fromCommon&&decision.resolution!=='accepted'&&includedPlacement(placement)?(working||options[0]):option;
+ const scope=preferred&&preferred.id!==option.id&&s.scopes.find(sc=>live(sc)&&sc.option_id===preferred.id);
+ const source=scope&&s.placements.find(p=>p.item_id===placement.item_id&&p.scope_id===scope.id&&includedPlacement(p));
+ const selected=source?preferred:option;
+ return {placement:source||placement,sourceVariant:options.findIndex(o=>o.id===selected.id)+1||null,sourceWorking:selected.id===working?.id};
+}
 export function excludedRoutePlacements(s){
  const groups=Map.groupBy(activeRows(s,'placements').filter(p=>live(byId(s,'items',p.item_id))),p=>p.item_id);
  return [...groups.values()].flatMap(rows=>{

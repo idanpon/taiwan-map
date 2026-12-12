@@ -218,7 +218,7 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
  }
  const gesture=installPlanningDrag({surface:canvas,document,window,enabled,dropOutsideCalendar:true,
   scrollEdges,scrollAnchor,
-  onBlocked(id,card){toast('Даты проживания меняются в карточке','neutral',{label:'Изменить даты',run:()=>editStay(id,card.dataset.stayDay)});},
+  onBlocked(id,card){toast('Даты проживания меняются в карточке','neutral',{label:'Изменить даты',run:()=>editStay(id,card)});},
   makePreview(id){
    onStart?.();
    clear();released=null;runSource(id);

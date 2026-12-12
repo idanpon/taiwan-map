@@ -1,6 +1,6 @@
 import {live,matchPlace} from './planning-readiness.js';
 import {plannedNights,nights,nightRanges,nightLabel,stayDateFields,setStayDates,bookedNights} from './planning-stay-nights.js';
-import {choiceRanges,draftRouteOption,moveRouteCommands,routeInterval} from './route-choice-actions.js';
+import {choiceRanges,draftRouteOption,moveRouteCommands,routeInterval,sameRoutePlaces} from './route-choice-actions.js';
 import {choiceWindows} from './planning-choice-windows.js';
 import {byId,ref} from './route-planning-model.js';
 import {civilDayStart} from './trip-timezones.js';
@@ -18,7 +18,7 @@ const covered=(days,subset)=>subset.length&&subset.every(day=>days.includes(day)
 const same=(a,b)=>a.length===b.length&&a.every((value,index)=>value===b[index]);
 
 // Recompute just this choice using the same placements the editor will save.
-function newlySharedRows(s,choice,updates,draft,common){
+function changedSharedRows(s,choice,updates,draft,common){
  const {decision,range:before}=choice;
  const copies=[...updates.values()].flat();
  let {options,scopes}=s;
@@ -39,24 +39,24 @@ function newlySharedRows(s,choice,updates,draft,common){
   for(const link of places.get(source.id)||[])placement_places.push({...link,placement_id:id});
  }
  const [after]=choiceWindows({...s,decisions:[decision],options,scopes,placements,placement_places});
- if(!after||includes(before,after))return [];
  const inWindow=(window,at)=>window&&window.start<=at&&at<window.end;
- return common.flatMap(q=>{
+ const changes=(from,to)=>!to||includes(from,to)?[]:common.flatMap(q=>{
   const item=byId(s,'items',q.item_id);
   if(item.kind==='stay'){
-   const entering=plannedNights(q).filter(day=>{
+   const days=plannedNights(q).filter(day=>{
     const morning=civilDayStart(day,q.start_timezone||'Asia/Taipei');
-    return inWindow(after,morning)&&!inWindow(before,morning);
+    return inWindow(to,morning)&&!inWindow(from,morning);
    });
-   return rangeRows(entering,item.title);
+   return rangeRows(days,item.title);
   }
   const interval=routeInterval(q,item.kind);
-  return includes(after,interval)&&!includes(before,interval)?[{title:item.title,when:compactWhen(q)}]:[];
+  return includes(to,interval)&&!includes(from,interval)?[{title:item.title,when:compactWhen(q)}]:[];
  });
+ return {entering:changes(before,after),leaving:changes(after,before)};
 }
 
 // Plan nights in each option; the commands only change itinerary placements.
-export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=false,commonEnd=false,detach=false,replace=false,add=false,viewed}){
+export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=false,commonEnd=false,detach=false,replace=false,add=false,viewed,fromCommon=false}){
  const s=model.sources,item=byId(s,'items',p.item_id),zone=p.start_timezone||model.trip.timezone||'Asia/Taipei';
  const slice=nights(start,end),original=plannedNights(p),old=segment?nights(segment.start,segment.end):original;
  if(!slice.length)return {invalid:'Выезд должен быть позже заселения'};
@@ -75,6 +75,7 @@ export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=fal
  const rootStay=placements.filter(q=>q.scope_id===root.id&&byId(s,'items',q.item_id).kind==='stay'&&q.item_id!==item.id);
  const stayConflict=(q,ds)=>plannedNights(q).filter(day=>ds.includes(day));
  const commonAcross=Boolean(target&&old.length&&(owner?target.options.every(o=>target.members.some(q=>q.item_id===item.id&&q.scope_id===o.scope&&covered(plannedNights(q),old))):old.some(day=>overlap(single(day),target.range))));
+ const shortenCommon=Boolean(fromCommon&&owner&&opened&&mode==='move'&&removed.length&&!affected.length);
  const extension=Boolean(owner&&mode==='move'&&old.some(day=>slice.includes(day))&&affected.some(day=>!overlap(single(day),owner.range)));
  const external=extension?affected.filter(day=>!overlap(single(day),owner.range)):[];
  const takeCommon=extension&&commonEnd;
@@ -88,7 +89,7 @@ export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=fal
  // A common hotel is evaluated in each affected option even when it remains in the main timeline.
  const ownConflict=owner?otherRoot.filter(q=>stayConflict(q,affected).length):[];
  const replacement=Boolean(owner&&mode==='move'&&!takeCommon&&!(commonAcross&&all)&&ownConflict.length&&!detach);
- const showTargets=Boolean(target&&(mode!=='move'||!owner&&!commonAcross||commonAcross&&!all)&&!(canDetach&&detach));
+ const showTargets=Boolean(!shortenCommon&&target&&(mode!=='move'||!owner&&!commonAcross||commonAcross&&!all)&&!(canDetach&&detach));
  const multiple=targets.length>1;
  const inWindow=target?slice.filter(day=>overlap(single(day),target.range)):slice;
  const options=(target?.options||[]).map((o,index)=>{
@@ -102,20 +103,20 @@ export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=fal
  const available=options.filter(o=>!o.conflict&&!o.existing);
  const defaults=commonAcross&&!all&&mode==='move'?available.filter(o=>o.id===opened?.id):replacement?[]:available;
  const marked=selected===undefined?new Set(defaults.map(o=>o.id)):new Set(available.filter(o=>selected.has(o.id)).map(o=>o.id));
- const allMode=commonAcross&&all&&mode==='move';
+ const allMode=commonAcross&&all&&mode==='move'&&!shortenCommon;
  const ids=showTargets?marked:allMode?new Set(options.map(o=>o.id)):new Set(opened?[opened.id]:[]);
  const makeNew=showTargets&&mode!=='copy'&&options.length<10&&!multiple;
  if(add&&makeNew)ids.add('new');
  const allChecked=options.length>0&&options.every(o=>ids.has(o.id));
  const passive=Boolean(!owner&&mode==='move'&&allChecked&&!add&&(!multiple||!commonAcross||all));
  let blockedChoices=[];
- if(multiple&&!passive&&!takeCommon&&!allMode)blockedChoices=targets;
- else if(owner&&mode==='move'&&!detach&&!takeCommon&&!allMode&&owner.range){
+ if(!shortenCommon&&multiple&&!passive&&!takeCommon&&!allMode)blockedChoices=targets;
+ else if(!shortenCommon&&owner&&mode==='move'&&!detach&&!takeCommon&&!allMode&&owner.range){
   const proposed=nowRange(next),newRange={start:Math.min(owner.range.start,proposed.start),end:Math.max(owner.range.end,proposed.end)};
   const neighbours=choices.filter(c=>c!==owner&&overlap(c.range,newRange));
   if(neighbours.length)blockedChoices=[owner,...neighbours];
  }
- if(commonAcross&&mode==='move')controls.push(check('all','Перенести во всех вариантах',all));
+ if(!shortenCommon&&commonAcross&&mode==='move')controls.push(check('all','Перенести во всех вариантах',all));
  if(extension)controls.push(check('common_end','Продлить в общей ленте',commonEnd));
  if(canDetach)controls.push(check('detach','Вынести из выбора',detach));
  if(blockedChoices.length){
@@ -124,14 +125,14 @@ export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=fal
  }
  const foreign=targets.filter(c=>c!==target);
  for(const c of foreign){
-  if(!all&&!commonEnd&&(owner||mode!=='move'))continue;
+  if(shortenCommon||!all&&!commonEnd&&(owner||mode!=='move'))continue;
   for(const q of c.members.filter(q=>q.item_id!==item.id&&byId(s,'items',q.item_id).kind==='stay')){
    warn('На эти ночи уже есть жильё',conflictRows([q],slice),'Занятые ночи входят в другой выбор',true);
   }
  }
  if(showTargets&&!multiple)controls.push(variantTargetList(options,new Set([...marked,...(add?['new']:[])]),'Выберите варианты для указанных ночей',{restore:mode==='restore',create:mode==='copy'?null:{reason:options.length>=10?'Достигнут предел в 10 вариантов':null,option:add&&makeNew?{id:'new',number:options.length+1,draft:true}:null}}));
  if(showTargets&&!ids.size&&!passive)blocking.push('Выберите хотя бы один доступный вариант');
- const targetedConflict=options.filter(o=>o.conflict&&(ids.has(o.id)||takeCommon&&target.members.some(q=>q.scope_id===o.scope&&q.item_id!==item.id&&byId(s,'items',q.item_id).kind==='stay'&&stayConflict(q,external).length)));
+ const targetedConflict=shortenCommon?[]:options.filter(o=>o.conflict&&(ids.has(o.id)||takeCommon&&target.members.some(q=>q.scope_id===o.scope&&q.item_id!==item.id&&byId(s,'items',q.item_id).kind==='stay'&&stayConflict(q,external).length)));
  warn('Ночи уже заняты в варианте',targetedConflict.map(o=>({title:o.conflict.title,when:o.conflict.range,note:'Вариант '+o.number})),'',true);
  const replaceKey=JSON.stringify([ownConflict.map(q=>[q.id,stayConflict(q,slice)]),[...ids]]);
  if(replacement){
@@ -210,7 +211,23 @@ export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=fal
   }
  };
  if(!blocking.length){
-  if(canDetach&&detach||!target||passive){
+  if(shortenCommon){
+   const stays=options.map(o=>target.members.find(q=>q.item_id===item.id&&q.scope_id===o.scope));
+   const before=stays.map(plannedNights);
+   const shared=removed.filter(day=>stays.every((q,i)=>before[i].includes(day)&&sameRoutePlaces(s,p,q)));
+   const allocation=new Map(),removedRows=[],remainingRows=[];
+   for(const [i,o] of options.entries()){
+    const cut=o.id===opened.id?removed:shared;
+    const kept=before[i].filter(day=>!cut.includes(day));
+    allocation.set(o.id,kept);
+    const variant='Вариант '+o.number;
+    removedRows.push(...rangeRows(before[i].filter(day=>cut.includes(day)),item.title,kept.length?variant:variant+' · проживание исчезнет'));
+    remainingRows.push(...rangeRows(kept,item.title,variant));
+   }
+   warn('Ночи будут убраны',removedRows);
+   warn('Ночи останутся',remainingRows);
+   assign(p,allocation);
+  }else if(canDetach&&detach||!target||passive){
    if(mode==='restore'||canDetach&&detach)commands.push(...moveRouteCommands(model,p,stayDateFields(next),{detach:Boolean(owner),restore:mode==='restore'}));
    else update(p.id,p.version,next);
    recordAdded(next,p.participation==='included'?original:[]);
@@ -237,7 +254,9 @@ export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=fal
  }
  if(updatedStays.size&&commands.length){
   const common=placements.filter(q=>q.scope_id===target.decision.scope_id&&!updatedStays.has(q.item_id));
-  warn('Войдут во все варианты',newlySharedRows(s,target,updatedStays,draft,common));
+  const {entering,leaving}=changedSharedRows(s,target,updatedStays,draft,common);
+  warn('Войдут во все варианты',entering);
+  if(shortenCommon)warn('Вернутся в общую ленту',leaving);
  }
  if(addedNights.size||removed.length){
   const needIds=new Set(s.need_targets.filter(l=>live(l)&&s.placements.some(q=>q.id===l.placement_id&&q.item_id===item.id)).map(l=>l.need_id));
@@ -263,15 +282,17 @@ export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=fal
  return {controls:controls.join(''),messages:messages.join(''),blocking,commands,commonAcross,canDetach,originalConflict,marked,available:available.map(o=>o.id),optionKey:target?.decision.id||'',replaceKey,opened};
 }
 
-export function openStayEditor({getModel,showForm,stage,getViewedOption,getDay},p,mode){
+export function openStayEditor({getModel,showForm,stage,getViewedOption,getDay,stayContext},p,mode){
  const model=getModel();
- const day=getDay?.()||p.date_start;
+ const day=stayContext?.day||getDay?.()||p.date_start;
  const ranges=nightRanges(plannedNights(p));
  const segment=ranges.find(r=>r.start<=day&&day<r.end)||ranges.find(r=>r.end===day)||ranges[0];
  const title={move:'Изменить даты',copy:'Добавить в другие варианты',restore:'Вернуть в маршрут'}[mode];
  let selected,previousTarget,all,commonEnd=false,detach=false,manualDetach=false,replace=false,add=false,current,lastReplace;
- const options=()=>({start:values(f).date_start,end:values(f).date_end,segment,mode,selected,all,commonEnd,detach,replace,add,viewed:getViewedOption});
- const f=showForm(title,form(input('date_start','Заселение',segment?.start,'date')+input('date_end','Выезд',segment?.end,'date')+'<div data-stay-preview></div>','Применить',{cancel:true}),async()=>{
+ const options=()=>({start:values(f).date_start,end:values(f).date_end,segment,mode,selected,all,commonEnd,detach,replace,add,viewed:getViewedOption,fromCommon:stayContext?.fromCommon});
+ const source=stayContext?.sourceVariant?`Даты из ${stayContext.sourceWorking?'рабочего ':''}варианта ${stayContext.sourceVariant}`:stayContext?.fromCommon?'Даты из общей ленты':'';
+ const context=source?`<p class="route-caption">${source}</p>`:'';
+ const f=showForm(title,form(context+input('date_start','Заселение',segment?.start,'date')+input('date_end','Выезд',segment?.end,'date')+'<div data-stay-preview></div>','Применить',{cancel:true}),async()=>{
   sync();if(!current.commands?.length||current.blocking.length)throw Error(current.invalid||'Проверьте даты и варианты');
   await stage(current.commands,title,'placement:'+p.id,{direct:true});
  });

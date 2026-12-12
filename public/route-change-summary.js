@@ -11,13 +11,15 @@ function timeShiftTimes(before,after){
 
 const variantList=new Intl.ListFormat('ru');
 const shiftSection=(title,cards)=>cards.length?`<section class="route-section"><h3>${title}</h3><div class="route-shift-list">${cards.join('')}</div></section>`:'';
+const routedStay=p=>p.participation!=='excluded'&&p.archived_at==null;
 
 function stayDateShifts(changes,sources,items){
  const stays=new Map(),placementIds=new Set();
  for(const c of changes){
   const item=items.get(c.after.item_id);
   if(item?.kind!=='stay')continue;
-  const before=nightRanges(plannedNights(c.before)),after=nightRanges(plannedNights(c.after));
+  const before=routedStay(c.before)?nightRanges(plannedNights(c.before)):[];
+  const after=routedStay(c.after)?nightRanges(plannedNights(c.after)):[];
   const beforeKey=JSON.stringify(before),afterKey=JSON.stringify(after);
   if(beforeKey===afterKey)continue;
   placementIds.add(c.id);
@@ -37,9 +39,9 @@ function stayDateShifts(changes,sources,items){
   const rows=groups.map(({before,after,sample,variants})=>{
    const years=new Set([...before,...after].flatMap(({start,end})=>[start.slice(0,4),end.slice(0,4)]));
    const year=years.size>1;
-   const label=(ranges,row)=>ranges.length?ranges.map(({start,end})=>compactWhen({date_start:start,date_end:end},{year})).join(', '):compactWhen(row,{year});
+   const label=(ranges,row,empty)=>ranges.length?ranges.map(({start,end})=>compactWhen({date_start:start,date_end:end},{year})).join(', '):routedStay(row)?compactWhen(row,{year}):empty;
    const variant=variants.length?`<p class="route-caption">${variants.length===1?'Вариант':'Варианты'} ${esc(variantList.format(variants.map(String)))}</p>`:'';
-   return `<div class="route-stay-shift">${variant}${timeShiftTimes(label(before,sample.before),label(after,sample.after))}</div>`;
+   return `<div class="route-stay-shift">${variant}${timeShiftTimes(label(before,sample.before,'Жильё отсутствует'),label(after,sample.after,'Жильё убрано из варианта'))}</div>`;
   }).join('');
   return `<article class="route-shift"><header>${iconBadge(itemAppearance(sources,item,placement))}<h4>${esc(item.title)}</h4></header>${rows}</article>`;
  });

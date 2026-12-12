@@ -150,6 +150,33 @@ test('a new option inherits exactly the nights shared by all prior options',asyn
  const inherited=f.model().sources.placements.filter(q=>q.scope_id===added.scope);
  assert.deepEqual(inherited.map(q=>[q.item_id,plannedNights(q)]),[[p.item_id,[date(17)]]]);
 });
+test('shortening a common edge keeps private nights and removes an emptied alternative',async t=>{
+ const f=await routeFixture(t),ids=extendedStayScenario(f);
+ const source=()=>f.row('placements',ids.parkHotel.placement);
+ const initial={start:date(14),end:date(17)};
+ f.write(stayPlan(f.model(),source(),{start:date(16),end:date(17),segment:initial,mode:'copy',selected:new Set([ids.stayChoiceB.option])}).commands);
+ f.write(stayPlan(f.model(),source(),{...initial,end:date(18),segment:initial,commonEnd:true}).commands);
+ const shorten=(end,fromCommon=true)=>stayPlan(f.model(),source(),{...initial,end:date(end),segment:{...initial,end:date(18)},fromCommon});
+ assert.match(shorten(14).invalid,/позже заселения/);
+ assert.match(shorten(13).invalid,/позже заселения/);
+ assert.match(shorten(17,false).messages,/Войдут во все варианты[\s\S]*Обед у реки/);
+ const mixed=shorten(16);
+ assert.match(mixed.messages,/Ночи будут убраны[\s\S]*16–18 января[\s\S]*Ночи останутся[\s\S]*16–17 января[\s\S]*Вариант 2/);
+ const plan=shorten(17);
+ assert.deepEqual(plan.blocking,[]);
+ assert.match(plan.messages,/Ночи будут убраны[\s\S]*Вариант 3 · проживание исчезнет[\s\S]*Ночи останутся/);
+ assert.doesNotMatch(plan.messages,/Обед у реки/);
+ const result=f.preview(plan.commands);
+ assert(result.preview.can_apply);
+ const summary=changeSummary(result.preview,f.model().sources);
+ assert.match(summary.html,/Вариант 3[\s\S]*Жильё убрано из варианта/);
+ f.apply(result);
+ const m=f.model(),park=m.sources.placements.filter(p=>p.item_id===ids.parkHotel.item&&p.participation==='included');
+ assert.deepEqual(park.map(p=>plannedNights(p)).sort(),[[date(14),date(15),date(16)],[date(16)]]);
+ assert.deepEqual(bookedNights(f.row('services',ids.riverService.service)),[18,19,20,21,22].map(date));
+ const root=m.sources.scopes.find(scope=>!scope.parent_scope_id);
+ assert(routeDayGroups(m,root.id,{focusDay:date(17)}).some(([,entries])=>entries.some(e=>e.row.item_id===ids.sharedLunch.item)));
+});
 test('a shared hotel edits all options together and reports a conflict in an unselected tab',async t=>{
  const f=await routeFixture(t),ids=extendedStayScenario(f),p=f.row('placements',ids.riverHotel.placement);
  f.write([{key:'hotel',type:'create_item',scope_id:ids.lastChoiceB.scope,data:{kind:'stay',title:'Отель у вокзала'}},
