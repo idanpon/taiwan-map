@@ -1,5 +1,6 @@
 import {readClientConfiguration,sessionStores,trackTouchInput,escapeHtml as esc} from './client-runtime.js';
 import {planningPlaceSummary,planningConflictContent,hydratePlanningLinks} from './planning-links.js';
+import {googleMapsUrl} from './place-maps.js';
 import {copyTextControl,installPlaceCopy} from './copy-text.js';
 import {createPlaceTagControls} from './place-tag-controls.js';
 import {tagDefinitions,tagIcon,tagsHeading,tagsDetails,matchesTags} from './place-tags.js';
@@ -11,6 +12,7 @@ import {categoryIcon as icon} from './categories.js';
 import {createHelpUI} from './help.js';
 import {createThemeUI} from './theme.js';
 import {createMapView} from './map-view.js';
+import {installMapMarkerActions} from './map-marker-actions.js';
 import {createAuthStartup,createLoadingScreenUI} from './auth-startup.js';
 import {createPlaceLifecycleUI} from './place-lifecycle.js';
 import {installSheetSwipe} from './sheet-swipe.js';
@@ -35,6 +37,16 @@ async function api(path,options={}){if(configurationError)throw new Error(config
 async function exportData(event){event.preventDefault();try{const content=await api('/api/export');const blob=new Blob([JSON.stringify(content,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download='taiwan-map.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(e){toast(e.message)}}
 let accountUI,placeUI,startup;
 const canEdit=()=>['admin','editor'].includes(data?.user?.role);
+const compactMap=matchMedia('(max-width:1000px)');
+installMapMarkerActions($('map'),{
+ actionsFor(id){
+  if(!compactMap.matches||busy||$('application').inert||document.querySelector('dialog[open]'))return [];
+  const place=data?.places.find(value=>value.id===id);
+  if(!place)return [];
+  return canEdit()&&place.status_id!=='visited'?['maps','visited']:['maps'];
+ },
+ onAction:runMarkerAction
+});
 function showLogin(){
  notice.clear();
  $('auth-loading').hidden=true;$('auth-content').hidden=false;$('login').hidden=false;
@@ -77,7 +89,7 @@ function initMap(){
 }
 function fit(){map?.fit()}
 function detail(p){detailSwipe.cancel();resetDirty();tagControls=undefined;const c=getCategory(p),s=getStatus(p),links=p.links.filter(l=>/^https:\/\//.test(l.url));$('detail').style.setProperty('--category',c.color);
- $('detail').innerHTML=`<div class="ui-overlay-heading"><div><p class="eyebrow">${esc(p.city)} / ${esc(c.label)}</p><h2 id="detail-heading" class="ui-overlay-title" tabindex="-1" aria-label="${esc(p.name)}">${copyTextControl(p.name,'name',esc)}</h2></div><button type="button" class="ui-overlay-close ui-button ui-button--quiet ui-button--icon" id="detail-close" aria-label="Закрыть карточку">×</button></div><div class="ui-overlay-body"><div class="detail-tags" id="detail-tags">${tagsHeading(p.tags,esc)}</div>${p.local_name?`<p class="local-name">${copyTextControl(p.local_name,'local_name',esc)}</p>`:''}<p class="detail-summary">${esc(p.summary)}</p><div class="detail-info"><strong>Часы · Тайвань (UTC+8)</strong><p>${esc(p.hours.label)}</p>${p.hours.note?`<p class="hours-note">${esc(p.hours.note)}</p>`:''}<strong>Адрес</strong><p>${copyTextControl(p.address,'address',esc)}</p></div><div id="place-tag-details">${tagsDetails(p.tags,esc)}</div><p class="tip">${esc(p.tip)}</p><a class="google-link ui-button ui-button--block" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name+' '+p.address)}">Открыть в Google Maps ↗</a>${links.length?`<details class="place-links"><summary><span>Ссылки и источники</span>${tagIcon('chevron-down')}</summary><div class="detail-links">${links.map(l=>`<a target="_blank" rel="noopener noreferrer" href="${esc(l.url)}">${esc(l.label)} ↗</a>`).join('')}</div></details>`:''}<div id="place-planning-links">${planningPlaceSummary(planning,p.id,esc)}</div>${data.user?`<form id="state-form"><label for="place-status">Наш статус</label><select id="place-status" class="ui-field ui-field--soft"><option value="">Без статуса</option>${data.statuses.map(s=>`<option value="${esc(s.id)}" ${s.id===p.status_id?'selected':''}>${esc(s.label)}</option>`).join('')}</select><label for="place-note">Заметка к месту</label><textarea class="ui-field ui-field--soft" id="place-note" maxlength="2000" placeholder="Что попробовать или не забыть">${esc(p.note)}</textarea>${canEdit()?'<div id="place-tag-editor"></div>':''}<p id="place-save-error" class="ui-error" role="alert"></p><button type="submit" id="save-state" class="ui-button ui-button--primary ui-button--block">Сохранить</button></form>`:''}<p class="verification">${esc(hoursVerification(p.verified_at))}</p>${canEdit()?'<div class="place-actions"><button type="button" class="ui-button ui-button--quiet" data-place-action="hide">Скрыть место</button><button type="button" class="ui-button ui-button--quiet ui-button--danger" data-place-action="delete">Удалить</button></div>':''}</div>`;
+ $('detail').innerHTML=`<div class="ui-overlay-heading"><div><p class="eyebrow">${esc(p.city)} / ${esc(c.label)}</p><h2 id="detail-heading" class="ui-overlay-title" tabindex="-1" aria-label="${esc(p.name)}">${copyTextControl(p.name,'name',esc)}</h2></div><button type="button" class="ui-overlay-close ui-button ui-button--quiet ui-button--icon" id="detail-close" aria-label="Закрыть карточку">×</button></div><div class="ui-overlay-body"><div class="detail-tags" id="detail-tags">${tagsHeading(p.tags,esc)}</div>${p.local_name?`<p class="local-name">${copyTextControl(p.local_name,'local_name',esc)}</p>`:''}<p class="detail-summary">${esc(p.summary)}</p><div class="detail-info"><strong>Часы · Тайвань (UTC+8)</strong><p>${esc(p.hours.label)}</p>${p.hours.note?`<p class="hours-note">${esc(p.hours.note)}</p>`:''}<strong>Адрес</strong><p>${copyTextControl(p.address,'address',esc)}</p></div><div id="place-tag-details">${tagsDetails(p.tags,esc)}</div><p class="tip">${esc(p.tip)}</p><a class="google-link ui-button ui-button--block" target="_blank" rel="noopener noreferrer" href="${esc(googleMapsUrl(p))}">Открыть в Google Maps ↗</a>${links.length?`<details class="place-links"><summary><span>Ссылки и источники</span>${tagIcon('chevron-down')}</summary><div class="detail-links">${links.map(l=>`<a target="_blank" rel="noopener noreferrer" href="${esc(l.url)}">${esc(l.label)} ↗</a>`).join('')}</div></details>`:''}<div id="place-planning-links">${planningPlaceSummary(planning,p.id,esc)}</div>${data.user?`<form id="state-form"><label for="place-status">Наш статус</label><select id="place-status" class="ui-field ui-field--soft"><option value="">Без статуса</option>${data.statuses.map(s=>`<option value="${esc(s.id)}" ${s.id===p.status_id?'selected':''}>${esc(s.label)}</option>`).join('')}</select><label for="place-note">Заметка к месту</label><textarea class="ui-field ui-field--soft" id="place-note" maxlength="2000" placeholder="Что попробовать или не забыть">${esc(p.note)}</textarea>${canEdit()?'<div id="place-tag-editor"></div>':''}<p id="place-save-error" class="ui-error" role="alert"></p><button type="submit" id="save-state" class="ui-button ui-button--primary ui-button--block">Сохранить</button></form>`:''}<p class="verification">${esc(hoursVerification(p.verified_at))}</p>${canEdit()?'<div class="place-actions"><button type="button" class="ui-button ui-button--quiet" data-place-action="hide">Скрыть место</button><button type="button" class="ui-button ui-button--quiet ui-button--danger" data-place-action="delete">Удалить</button></div>':''}</div>`;
  const ratingSection=document.createElement('section');
  ratingSection.className='place-ratings';
  $('place-planning-links').after(ratingSection);
@@ -110,19 +122,72 @@ function openPlace(id,{keepMapCredits=false}={}){
 }
 
 function bindTagHints(){for(const button of $('detail').querySelectorAll('[data-tag-info]'))button.onclick=()=>toast(tagDefinitions.find(t=>t.id===button.dataset.tagInfo).tooltip)}
+
+async function writePlaceState(place,statusId,note,tags={}){
+ const payload={version:place.version,note,status_id:statusId,...tags};
+ const result=await api(`/api/places/${encodeURIComponent(place.id)}/state`,{method:'PUT',body:JSON.stringify(payload)});
+ Object.assign(place,{note,status_id:statusId,...result});
+}
+
+function showPlaceSaved(place,becameVisited){
+ if(!becameVisited||!placeRatings.offer([place]))toast('Изменения сохранены.','success');
+}
+
+function runMarkerAction(id,action){
+ if(dirty){toast('Сначала сохраните изменения в открытой карточке.');return}
+ const place=data.places.find(value=>value.id===id);
+ if(!place)return;
+ if(action==='maps'){
+  location.assign(googleMapsUrl(place));
+ }else if(canEdit()&&place.status_id!=='visited'){
+  void markPlaceVisited(place);
+ }
+}
+
+async function markPlaceVisited(place){
+ busy=true;
+ ++loadSequence;
+ try{
+  await writePlaceState(place,'visited',place.note);
+  render();
+  const statusField=$('place-status');
+  if(selected===place.id&&statusField&&!dirty){
+   statusField.value='visited';
+   document.querySelector('#detail .planning-status-conflict')?.remove();
+   placeRatings.refreshCard(place);
+  }
+  showPlaceSaved(place,true);
+ }catch(error){
+  if(error.details?.code==='planning_decision_required'){
+   const decision=error.details.decisions?.[0];
+   notice.show(error.message,{tone:'warning',action:decision&&{
+    label:'В План',
+    run:()=>location.assign('./planning.html#item='+encodeURIComponent(decision.id))
+   }});
+  }else if([404,409].includes(error.status)){
+   try{
+    if(!dirty)await load();
+    toast(error.message,'warning');
+   }catch(refreshError){toast(refreshError.message,'warning')}
+  }else toast(error.message,'warning');
+ }finally{
+  busy=false;
+ }
+}
+
 async function saveState(event,p){
  event.preventDefault();if(!canEdit()||busy)return;
  let patch;try{patch=tagControls?.patch()||{}}catch(error){toast(error.message);return}
  const note=$('place-note').value,statusId=$('place-status').value||null,tagDraft=tagDirty?tagControls?.snapshot():null;
  const becameVisited=statusId==='visited'&&p.status_id!=='visited';
- const payload={version:p.version,note,status_id:statusId,...(Object.keys(patch).length?{tags:patch,tags_version:p.tags_version}:{})};
+ const tagPayload=Object.keys(patch).length?{tags:patch,tags_version:p.tags_version}:{};
  busy=true;const form=$('state-form');form.setAttribute('aria-busy','true');$('place-save-error').textContent='';$('save-state').textContent='Сохраняем…';$('save-state').setAttribute('aria-busy','true');form.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=true);tagControls?.setBusy(true);
  try{
-  const result=await api(`/api/places/${encodeURIComponent(p.id)}/state`,{method:'PUT',body:JSON.stringify(payload)});
-  Object.assign(p,{note,status_id:statusId,...result});resetDirty();tagControls?.commit(p.tags);
+  await writePlaceState(p,statusId,note,tagPayload);
+  resetDirty();tagControls?.commit(p.tags);
   $('detail-tags').innerHTML=tagsHeading(p.tags,esc);$('place-tag-details').innerHTML=tagsDetails(p.tags,esc);bindTagHints();render();
   placeRatings.refreshCard(p);
-  if(!becameVisited||!placeRatings.offer([p]))toast('Изменения сохранены.','success');
+  showPlaceSaved(p,becameVisited);
  }catch(error){
   const errorElement=$('place-save-error');if(errorElement)errorElement.textContent=error.message;
   toast(error.message);
