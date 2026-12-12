@@ -158,14 +158,26 @@ function detailBody(model,type,id,allowed){
   const places=activeRows(s,'placement_places').filter(l=>l.placement_id===id);
   const choice=byId(s,'decisions',item.route_owner_decision_id),openChoice=choice&&choice.resolution!=='accepted'&&routeOptions(s,choice.id).length>1;
   const excluded=row.participation==='excluded'||excludedRoutePlacements(s).some(p=>p.id===id);
-  const placementActions=excluded?edit('include-placement','Вернуть в маршрут'):
-   openChoice?edit('copy-route-placement','Добавить в другие варианты')+edit('remove-route-placement','Убрать из варианта'):
-   edit('new-route-choice','Создать выбор')+edit('exclude-placement','Скрыть из маршрута');
+  const setting=(action,label)=>btn(action,id,label,'soft');
+  const placementActions=excluded?setting('include-placement','Вернуть в маршрут'):
+   openChoice?setting('copy-route-placement','Добавить в другие варианты')+setting('remove-route-placement','Убрать из варианта'):
+   setting('new-route-choice','Создать выбор')+setting('exclude-placement','Скрыть из маршрута');
+  const settings=allowed?disclosure('Настройки пункта',`<div class="route-item-settings">
+   <div class="route-item-settings-grid">
+    ${!['done','cancelled'].includes(item.state)?placementActions:''}
+    ${setting('time-constraint','Добавить условие времени')}
+    ${setting('time-link','Связать время пунктов')}
+   </div>
+   <div class="route-item-settings-grid">
+    ${needs.map(n=>btn('open','need:'+n.id,esc('Требование: '+n.label),'soft','clipboard-check')).join('')}
+    ${setting('new-need','Добавить требование')}
+   </div>
+  </div>`):'';
   return {title:item.title,reminder,html:(ticketNeeds.size&&status!=='needs_review'?'':readinessPill(status))+`<p class="route-detail-time">${icon('clock')}${esc(item.kind==='stay'?'По плану · '+(nightRanges(plannedNights(row)).map(nightLabel).join(', ')||'Даты не указаны'):compactWhen(row,{year:true}))}</p>`+description(item)+(item.kind==='stay'?'<p class="route-caption">Даты проживания меняются в карточке</p>':'')+`<div class="route-actions">${allowed?btn('edit-slot',id,item.kind==='stay'?'Изменить даты':'Изменить время','soft'):''}${allowed&&!openChoice&&!excluded&&item.kind==='visit'?btn('route-state',id,'Отметить посещение','soft'):''}${allowed?btn('edit-item',item.id,'Изменить запись'):''}</div>`+
    (item.kind==='stay'?supplierDates(services)+lodgingCoverage(id,needs):'')+preparationSection(id,needs)+preparationRelations(model,item.id,allowed)+
    (places.length?section('Места',`<div class="ui-soft-list">${places.map(l=>l.place_id?entityRow('place',l.place_id,l.selection==='chosen'?'Выбрано':'Кандидат',allowed?rowAction('unlink-place',l.id,'Убрать связь с местом'):''):`<p>${esc(l.label_snapshot)}${allowed?btn('unlink-place',l.id,'Убрать связь'):''}</p>`).join('')}</div>`):'')+(allowed?btn('link-place',id,'Связать место'):'')+
    visibleRelated+
-   (constraints.length||timeDetails?disclosure('Время и дорога',constraintDetails+timeDetails):'')+(allowed?disclosure('Настройки пункта',`<div class="route-actions">${!['done','cancelled'].includes(item.state)?placementActions:''}${edit('time-constraint','Добавить условие времени')}${edit('time-link','Связать время пунктов')}${needs.map(n=>link('need',n.id,'Требование: '+n.label)).join('')}${btn('new-need',id,'Добавить требование')}</div>`):'')+(reminder?'<section data-route-reminder></section>':'')};
+   (constraints.length||timeDetails?disclosure('Время и дорога',constraintDetails+timeDetails):'')+settings+(reminder?'<section data-route-reminder></section>':'')};
  }
  if(type==='item'){
   if(row.kind==='decision'){if(byId(s,'decisions',id))return detail(model,'decision',id,allowed);return {title,html:pills([statePill(row.state,'decision')])+description(row)+section('Варианты',lines(s.options.filter(o=>o.item_id===id&&live(o)).map(o=>`<div class="route-constraint"><strong>${esc(o.label)}</strong>${row.selected_option_id===o.id?pill('Выбрано','decision','check'):''}${o.description?'<p class="route-caption">'+esc(o.description)+'</p>':''}</div>`)))+`<div class="route-actions">${model.capabilities?.preparation_recovery?edit('legacy-decision',row.state==='done'?'Пересмотреть решение':'Выбрать вариант'):''}${edit('edit-item','Название и заметка')}</div>`+preparationRelations(model,id,allowed)};}

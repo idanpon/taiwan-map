@@ -329,6 +329,6 @@
 .route-canvas .route-drop-lane>.route-drop-gap:is(:first-child,:last-child):not([data-active-drop]) { min-block-size:0; }
 .planning-dragging .route-canvas .route-drop-gap[data-drop-previous]:last-child::before { inset-block-end:calc(-1 * var(--route-card-gap)); }
 @media(max-width:1000px) {
- html:has(.planning-model-3.planning-dragging) { overflow-anchor:none; overscroll-behavior-y:none; }
+ html:has(.planning-model-3.planning-dragging) { overflow-anchor:none; }
  .route-canvas .route-drop-empty { min-block-size:88px; }
 }

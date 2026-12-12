@@ -218,6 +218,10 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 @media(hover:hover) and (pointer:fine) { :where(:root:not([data-ui-touch])) :is(.route-disclosure,.preparation-next)>summary:hover { background:var(--ui-hover-layer); } }
 .route-disclosure-body { padding-top:8px; }
 .route-disclosure-body>.route-section:first-child { margin-top:8px; }
+.route-item-settings { display:grid; gap:var(--ui-space-4); }
+.route-item-settings-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap:var(--ui-space-2); }
+.route-item-settings-grid .route-button { min-height:var(--ui-control); justify-content:flex-start; text-align:start; }
+.route-item-settings-grid .route-button>svg { flex:none; }
 .preparation-flow { display:grid; grid-template-columns:minmax(0,1fr) 24px minmax(0,1fr); gap:12px; align-items:center; margin:20px 0; }
 .preparation-flow>div { border-radius:10px; padding:12px; background:var(--ui-surface-soft); min-width:0; }
 .preparation-flow small,.preparation-flow strong { display:block; overflow-wrap:anywhere; }
@@ -349,7 +353,7 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 }
 @media(max-width:1000px) {
  .planning-page.planning-model-3.app-active { overflow-x:hidden; overflow-y:auto; }
- html:has(.planning-model-3.app-active) { scrollbar-width:none; }
+ html:has(.planning-model-3.app-active) { scrollbar-width:none; overscroll-behavior-y:none; }
  html:has(.planning-model-3.app-active)::-webkit-scrollbar { display:none; }
  .planning-model-3 #application { height:auto; min-height:100dvh; }
  .planning-model-3 .planner {

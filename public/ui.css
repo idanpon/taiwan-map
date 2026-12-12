@@ -307,6 +307,15 @@ textarea.ui-field { min-height: 88px; resize: vertical; line-height: 1.6; }
 dialog.ui-overlay { position: fixed; }
 dialog.ui-overlay::backdrop { background: var(--ui-backdrop); }
 
+:root:has(dialog:modal, .login-overlay:not([hidden])) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+/* Keep the viewport as the scroll container for sticky headers during a modal. */
+:root:has(dialog:modal, .login-overlay:not([hidden])) > body.app-active {
+  overflow: clip;
+}
+
 .ui-dialog {
   --ui-dialog-top: max(var(--ui-space-4), env(safe-area-inset-top));
   --ui-dialog-bottom: max(var(--ui-space-4), env(safe-area-inset-bottom));
