@@ -28,7 +28,7 @@ import {ticketTimeReviewFields,ticketTimeCommands,initTicketTimeReview} from './
 import {compactWhen as dropWhen} from './route-time.js';
 
 // One snapshot and one command path for every structural writer in this screen.
-export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications,openSettings,onRefresh,toast,onState}){
+export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifications,openSettings,onRefresh,toast,onState}){
  let model=null,allowed=false,display={},choices={},prepMode='trip',busy=false,dirty=false,current=null,stack=[],draft=null,epoch=0,reminder=null,refreshTimer=null;
  const fileNames=new Map(),compact=window.matchMedia('(max-width:1000px)');
  const widthOwner=canvas.closest('.planner')||canvas;
@@ -244,6 +244,7 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
   if(active?.id===heightDivider.id)control=heightDivider;
   control?.focus({preventScroll:true});
   if(control&&selection)control.setSelectionRange(...selection);
+  layout?.refresh();
   queueVisibleDay();
  }
  function bindCalendar(panel){
@@ -334,6 +335,7 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
     day>=card.dataset.routeStart&&(card.dataset.kind==='stay'?day<card.dataset.routeEnd:day<=card.dataset.routeEnd));
   if(!target)return;
   scrollToAgenda(target);
+  layout?.hideTopButton();
   if(focus)target.querySelector('.route-date,.route-card-open')?.focus({preventScroll:true});
  }
  const decisionCard=id=>canvas.querySelector(`[data-decision-id="${CSS.escape(id)}"]`);
@@ -552,6 +554,7 @@ export function createRoutePlanningUI({canvas,api,getUsers,getZone,notifications
  }
  const manualMove=createRoutePlanningDrag({canvas,getModel:()=>model,getDay:()=>display.focusDay,getZone,editable:()=>allowed,
   enabled:()=>Boolean(model)&&allowed&&!busy&&!document.querySelector('dialog[open]'),
+  cancelZone:document.getElementById('planning-drop-cancel'),onEnd:layout?.resetScrollTracking,
   mobile:()=>compact.matches,calendarOpen:()=>display.calendarOpen,
   openCalendar:()=>setMobileCalendar(true,{drag:true}),closeCalendar:()=>setMobileCalendar(false),
   pickDay,moveMonth,commit:commitManualMove,toast,editStay:(id,day)=>{selectedStayDay=day;return action('edit-slot',id);}});

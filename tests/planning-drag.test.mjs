@@ -142,6 +142,9 @@ function mobileCalendarFixture(t){
  const sidebar={getBoundingClientRect:()=>box(56,116),hasAttribute:()=>calendarOpen};
  const opener={};
  const target=(selector,node)=>({closest:value=>value===selector?node:null});
+ const cancelHit={closest:()=>null};
+ const cancelZone={hidden:true,active:false,contains:node=>node===cancelHit,
+  toggleAttribute(_,value){this.active=value;},removeAttribute(){this.active=false;}};
  const gaps=[],destination={...card(museum.id),classList:classes(),append(){},removeAttribute(){}};
  const lane={dataset:{routeDate:fixture.day},classList:classes(),closest:()=>null,querySelectorAll:()=>[destination],
   insertBefore(node){gaps.push(node);}};
@@ -160,7 +163,7 @@ function mobileCalendarFixture(t){
   requestAnimationFrame:fn=>(frame=fn,1),cancelAnimationFrame(){}});
  Object.assign(globalThis,{document,window,CSS:{escape:String}});
  t.after(()=>{delete globalThis.document;delete globalThis.window;delete globalThis.CSS;});
- const drag=createRoutePlanningDrag({canvas,getModel:()=>fixture.model,getDay:()=>fixture.day,getZone:()=>zone,editable:()=>true,enabled:()=>true,mobile:()=>true,calendarOpen:()=>calendarOpen,
+ const drag=createRoutePlanningDrag({canvas,cancelZone,getModel:()=>fixture.model,getDay:()=>fixture.day,getZone:()=>zone,editable:()=>true,enabled:()=>true,mobile:()=>true,calendarOpen:()=>calendarOpen,
   openCalendar(){calendarOpen=true;navigation.push('open');},closeCalendar(){if(calendarOpen)navigation.push('close');calendarOpen=false;},
   moveMonth:direction=>navigation.push(direction),pickDay:day=>{navigation.push(day);calendarOpen=false;hit=null;},
   commit:(placement,fit)=>drops.push({id:placement.id,day:fit.preview.date_start,time:routeDropClock(fit.preview)}),
@@ -170,8 +173,9 @@ function mobileCalendarFixture(t){
   const event={target:origin,touches:name==='touchend'?[]:[point],changedTouches:[point],cancelable:true,preventDefault(){}};
   canvas.handlers[name](event);
  };
- return {drag,navigation,drops,gaps,window,touch,tickFrame:()=>frame(),get calendarOpen(){return calendarOpen;},
+ return {drag,navigation,drops,gaps,cancelZone,window,touch,tickFrame:()=>frame(),get calendarOpen(){return calendarOpen;},
   onButton(){hit=target('.route-mobile-tools [data-route-action=calendar]',opener);touch('touchmove',86);},
+  onCancel(){hit=cancelHit;touch('touchmove',675);},
   onGap(index,y){hit=target('.route-drop-gap,.route-drop-empty',gaps[index]);touch('touchmove',y);},
   onOutside(y){hit=null;touch('touchmove',y);},
   onCalendar(y){hit=target('.route-calendar-frame',{});touch('touchmove',y);},
@@ -206,6 +210,33 @@ test('lifting over an empty date after dwell saves the original hours',t=>{
  assert.deepEqual(f.drops,[]);
  f.touch('touchend',240);
  assert.deepEqual(f.drops,[{id:'Lunch',day:'2035-01-12',time:'13:00–14:00'}]);
+});
+
+test('dropping on the cancel zone clears insertion and pauses autoscroll without saving',t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const f=mobileCalendarFixture(t);
+ f.touch('touchstart',272);assert.equal(f.cancelZone.hidden,true);
+ t.mock.timers.tick(400);assert.equal(f.cancelZone.hidden,false);
+ f.onGap(1,360);t.mock.timers.tick(150);assert.equal(f.gaps[1].active,true);
+ f.onCancel();f.tickFrame();assert.equal(f.window.scrollY,0);
+ assert.equal(f.cancelZone.active,true);assert.equal(f.gaps[1].active,false);
+ f.onGap(0,320);t.mock.timers.tick(150);
+ assert.equal(f.cancelZone.active,false);assert.equal(f.gaps[0].active,true);
+ f.onCancel();f.touch('touchend',675);
+ assert.equal(f.cancelZone.hidden,true);assert.equal(f.cancelZone.active,false);
+ assert.equal(f.drag.moving,false);assert.deepEqual(f.drops,[]);
+});
+
+test('the cancel zone takes priority over a previously selected empty calendar date',t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const f=mobileCalendarFixture(t);
+ f.touch('touchstart',272);t.mock.timers.tick(400);
+ f.onButton();t.mock.timers.tick(450);
+ f.onDate('2035-01-12',675);t.mock.timers.tick(450);
+ f.onCancel();assert.equal(f.cancelZone.active,true);
+ f.touch('touchend',675);
+ assert.deepEqual(f.navigation,['open','2035-01-12']);
+ assert.deepEqual(f.drops,[]);
 });
 
 test('holding outside the calendar folds it without dropping or ending the drag',t=>{

@@ -27,16 +27,18 @@ export function scrollFade(top,height,total,size=16){
 }
 export function installPlanningLayout({canvas,topbar,topButton,window}){
  const desktop=window.matchMedia('(min-width:721px)');
+ const routeDesktop=window.matchMedia('(width > 1000px)');
  const topButtonDistance=360,revealDistance=48,hideDistance=24;
  let scroller=null,showTopButton=false,turningPoint=0;
+ const isWide=()=>scroller?.dataset.planningScroller==='unified'?routeDesktop.matches:desktop.matches;
  function updateScroll(trackDirection=false){
   if(!scroller){showTopButton=false;topButton.hidden=true;return}
-  const wide=desktop.matches;
+  const wide=isWide();
   const edge=wide?scrollFade(scroller.scrollTop,scroller.clientHeight,scroller.scrollHeight):{top:0,bottom:0};
   scroller.style.setProperty('--planning-fade-top',edge.top+'px');
   scroller.style.setProperty('--planning-fade-bottom',edge.bottom+'px');
   scroller.style.setProperty('--planning-scrollbar-size',Math.max(0,scroller.offsetWidth-scroller.clientWidth)+'px');
-  if(scroller.dataset.planningScroller!=='list'){showTopButton=false;topButton.hidden=true;return}
+  if(!['list','unified'].includes(scroller.dataset.planningScroller)){showTopButton=false;topButton.hidden=true;return}
 
   const area=wide?scroller:canvas.ownerDocument.scrollingElement;
   const rawPosition=wide?area.scrollTop:window.scrollY;
@@ -77,35 +79,37 @@ export function installPlanningLayout({canvas,topbar,topButton,window}){
  }
  function updateLayout(){updateSizes();updateScroll()}
  const observer=new window.ResizeObserver(updateLayout);
- function refresh({scrollTop,pageTop}){
+ function refresh({scrollTop,pageTop}={}){
   scroller?.removeEventListener('scroll',handleScroll);observer.disconnect();
+  const previous=scroller?.dataset.planningScroller;
   scroller=canvas.querySelector('[data-planning-scroller]');
+  if(previous!==scroller?.dataset.planningScroller)showTopButton=false;
   scroller?.addEventListener('scroll',handleScroll,{passive:true});
   observer.observe(canvas);observer.observe(topbar);
   if(scroller){observer.observe(scroller);for(const child of scroller.children)observer.observe(child)}
   const legend=canvas.querySelector('.planning-month-legend');if(legend)observer.observe(legend);
   updateSizes();
-  if(scroller)scroller.scrollTop=scrollTop;
-  window.scrollTo(0,pageTop);
+  if(scroller&&scrollTop!==undefined)scroller.scrollTop=scrollTop;
+  if(pageTop!==undefined)window.scrollTo(0,pageTop);
   updateScroll();
  }
+ function hideTopButton(){showTopButton=false;updateScroll()}
  function scrollListToToday(focus=false){
   const today=scroller?.querySelector('[data-list-today]');
   if(!today)return;
   today.scrollIntoView({block:'start',behavior:'instant'});
   if(focus)today.querySelector('.planning-day-date').focus({preventScroll:true});
-  showTopButton=false;
-  updateScroll();
+  hideTopButton();
  }
  function scrollListToStart(){
   showTopButton=true;
   updateScroll();
-  const area=desktop.matches?scroller:window;
+  const area=isWide()?scroller:window;
   const behavior=window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth';
   area?.scrollTo({top:0,behavior});
  }
  window.addEventListener('resize',updateLayout);
  window.addEventListener('scroll',handleScroll,{passive:true});
  topButton.addEventListener('blur',()=>{topButton.hidden=!showTopButton});
- return {refresh,scrollListToToday,scrollListToStart,resetScrollTracking:updateScroll};
+ return {refresh,hideTopButton,scrollListToToday,scrollListToStart,resetScrollTracking:updateScroll};
 }

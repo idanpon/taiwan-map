@@ -129,9 +129,11 @@
 }
 @keyframes planning-top-reveal { from { opacity: 0; } }
 @media (prefers-reduced-motion: no-preference) {
- .planning-top:not([hidden]) { animation: planning-top-reveal var(--ui-duration-feedback) var(--ui-ease); }
+ #planning-top:not([hidden]) { animation: planning-top-reveal var(--ui-duration-feedback) var(--ui-ease); }
 }
-.planning-dragging .planning-top { visibility: hidden; }
+.planning-dragging #planning-top { visibility: hidden; }
+.planning-drop-cancel.ui-button { width: max-content; border-style: dashed; white-space: normal; }
+.planning-drop-cancel[data-drop-active] { --ui-action-fill: var(--ui-surface-selected); border-color: var(--ui-accent); }
 .planning-day-group { display: grid; grid-template-columns: var(--planning-date-width) minmax(0,1fr); gap: var(--planning-list-gap); margin-bottom: var(--ui-space-4); min-width: 0; }
 .planning-day-stamp { padding-top: var(--ui-space-3); position: sticky; top: 88px; align-self: start; font-size: var(--ui-text-caption); color: var(--ui-text-muted); }
 .planning-day-date { margin: 0; font: inherit; }

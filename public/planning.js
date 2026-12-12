@@ -139,7 +139,7 @@ function render({keepAgenda=false}={}){
  $('planning-canvas').dataset.view=view;canvas.dataset.day=focusDay;
  document.body.classList.toggle('planning-model-3',Boolean(routeUI?.active));
  if(routeUI?.active){
-  $('planning-navigation').hidden=true;$('planning-list-actions').hidden=true;$('planning-top').hidden=true;
+  $('planning-navigation').hidden=true;$('planning-list-actions').hidden=true;
   canvas.dataset.view='unified';
   routeUI.render({today});return;
  }
@@ -416,7 +416,10 @@ $('planning-list-today').onclick=event=>{
 };
 $('planning-top').onclick=event=>{
  layout.scrollListToStart();
- if(event.detail===0)$('planning-views').querySelector('[data-view="list"]').focus({preventScroll:true});
+ if(event.detail===0){
+  const target=routeUI?.active?$('planning-canvas').querySelector('.route-agenda .route-date'):$('planning-views').querySelector('[data-view="list"]');
+  target?.focus({preventScroll:true});
+ }
 };
 $('planning-completed').onchange=()=>{state=$('planning-completed').checked?'':'active';$('planning-state').value=state;render()};
 $('planning-kind').onchange=e=>{kind=e.target.value;render()};$('planning-state').onchange=e=>{state=e.target.value;render()};$('planning-search').oninput=e=>{search=e.target.value.toLowerCase().trim();render()};
@@ -429,7 +432,7 @@ $('login-form').onsubmit=async e=>{e.preventDefault();const button=e.currentTarg
 const help=createHelpUI({$,getData:()=>data,esc});$('help-open').onclick=()=>help.open();
 accountUI=createAccountUI({api,$,esc,load:async()=>{await load();openHash()},toast,showLogin,getData:()=>data,canOpen:canLeave,onNotificationsChange:()=>{reminderUI?.updateDevices();routeUI?.refreshDevices()}});
 accountUI.notifications.calendar($('planning-push-invite'));
-routeUI=createRoutePlanningUI({canvas:$('planning-canvas'),api,getUsers:()=>plan?.users||[],getZone:()=>zone,notifications:()=>accountUI.notifications,openSettings:()=>accountUI.openNotifications(),onRefresh:()=>load(),toast,onState:state=>{busy=state.busy;dirty=state.dirty}});
+routeUI=createRoutePlanningUI({canvas:$('planning-canvas'),layout,api,getUsers:()=>plan?.users||[],getZone:()=>zone,notifications:()=>accountUI.notifications,openSettings:()=>accountUI.openNotifications(),onRefresh:()=>load(),toast,onState:state=>{busy=state.busy;dirty=state.dirty}});
 function openHash(){if(routeUI?.active){routeUI.openHash();return;}const id=new URLSearchParams(location.hash.slice(1)).get('item');if(id&&plan)openItem(id)}
 window.addEventListener('hashchange',openHash);window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
 document.addEventListener('visibilitychange',async()=>{if(document.hidden||!plan||dirty||busy||routeUI?.blocked||drag.active||dialog.open||previewDialog.open)return;try{await load()}catch(error){toast(error.message)}});

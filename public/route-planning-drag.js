@@ -12,7 +12,7 @@ const lanes='.route-list-day,.route-option-date';
 const cardSelector=':scope>.route-card,:scope>.route-decision';
 const insertionDelay=150;
 
-export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable,enabled,mobile,calendarOpen,openCalendar,closeCalendar,moveMonth,pickDay,commit,toast,editStay}){
+export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable,enabled,mobile,calendarOpen,openCalendar,closeCalendar,moveMonth,pickDay,commit,toast,editStay,cancelZone,onEnd}){
  const records=new Map(),decorated=new Map(),emptyBranches=new Set(),calendarTargets=new Map();
  let source=null,sourceContext=null,active=null,released=null,hover=null,hoverTimer=0,nav='',navTimer=0;
  let calendarOpenedForDrag=false,lastPoint=null,pickedAt=null,outsidePoint=null;
@@ -21,6 +21,7 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
  const appearance=()=>itemAppearance(sources(),byId(sources(),'items',source.item_id),source);
  const cardFor=id=>canvas.querySelector(`[data-placement="${CSS.escape(id)}"]`);
  const currentDay=()=>getDay()||source?.date_start;
+ const isCancelTarget=hit=>Boolean(cancelZone?.contains(hit));
 
  function sync(){
   for(const card of elements(canvas,'.route-agenda [data-placement]')){
@@ -136,6 +137,7 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
  function stopNavigation(){clearTimeout(navTimer);navTimer=0;nav='';outsidePoint=null;}
  function clear(){
   stopNavigation();clearHover();calendarTargets.clear();clean();
+  if(cancelZone){cancelZone.hidden=true;cancelZone.removeAttribute('data-drop-active');}
   if(calendarOpenedForDrag)closeCalendar();
   calendarOpenedForDrag=false;lastPoint=null;pickedAt=null;
   source=null;sourceContext=null;
@@ -184,7 +186,7 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
   return calendarTargets.get(date);
  }
  function scrollEdges({hit,area,y}){
-  if(pickedAt||hit?.closest('.route-sidebar,.route-agenda-controls,.topbar'))return null;
+  if(pickedAt||isCancelTarget(hit)||hit?.closest('.route-sidebar,.route-agenda-controls,.topbar'))return null;
   if(!mobile())return planningScrollBounds(area,window);
   const sidebar=canvas.querySelector('.route-sidebar');
   if(sidebar.hasAttribute('data-drag-calendar'))return null;
@@ -209,11 +211,15 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
   onBlocked(id,card){toast('Даты проживания меняются в карточке','neutral',{label:'Изменить даты',run:()=>editStay(id,card.dataset.stayDay)});},
   makePreview(id){
    clear();released=null;runSource(id);register();
+   if(cancelZone)cancelZone.hidden=false;
    return element(routeDropGhost({title:selectedName(),appearance:appearance()}));
   },
   onTarget(_day,_preview,{hit,x,y,scrolling}){
    if(!source)return;
    lastPoint={x,y};
+   const cancelling=isCancelTarget(hit);
+   cancelZone?.toggleAttribute('data-drop-active',cancelling);
+   if(cancelling){stopNavigation();clearHover();pickedAt=null;released=null;return;}
    if(pickedAt){
     if(Math.hypot(x-pickedAt.x,y-pickedAt.y)<6){released=pickedAt.target;return;}
     pickedAt=null;
@@ -268,7 +274,11 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
    if(hover&&!hover.cue&&!active&&(scrolling||!hoverTimer))showInsertionAfterPause(hover);
    released=active||(hover?.cue?null:hover);
   },
-  onDragEnd(){if(released)released={...released,placement:source};clear();},
+  onDragEnd(){
+   if(released)released={...released,placement:source};
+   clear();
+   if(onEnd)queueMicrotask(onEnd); // Read the scroll position after the gesture restores its anchor.
+  },
   onDrop(){
    const target=released;released=null;
    if(!target)return;
