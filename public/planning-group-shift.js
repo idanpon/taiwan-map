@@ -2,6 +2,7 @@ import { scheduleNodes, immovable, placementConstraints, scheduleIssue, exact, d
 import { transition } from './planning-transitions.js';
 import { live, activePlacement } from './planning-readiness.js';
 import { dayInZone } from './planning-model.js';
+import { resolveRoute, routeIssue } from './planning-scopes.js';
 
 const minute=60000;
 export function movedSlot(p,start,duration){
@@ -45,9 +46,9 @@ export function groupShift(s,pid,data,now,{suggest=true}={}){
     }
     if(result.issues.length)break;
     const delta=direction===1?Math.max(0,needed-next.start):Math.min(0,needed-next.end);
-    if(immovable(working,next,now)){
+    if(next.placement.scope_id!==anchor.placement.scope_id||immovable(working,next,now)){
       boundaryIndex=i;result.boundary={placement_id:next.placement.id,transition:gap,constraints:placementConstraints(working,next.placement,now),fits:delta===0};
-      if(delta!==0)block('GROUP_FIXED_BOUNDARY',[previous.placement,next.placement],{shortfall_minutes:Math.abs(delta)/minute});
+      if(delta!==0)block(next.placement.scope_id!==anchor.placement.scope_id?'GROUP_SCOPE_BOUNDARY':'GROUP_FIXED_BOUNDARY',[previous.placement,next.placement],{shortfall_minutes:Math.abs(delta)/minute});
       break;
     }
     if(delta!==0)move(next,next.start+delta,next.end-next.start);
@@ -65,8 +66,9 @@ export function groupShift(s,pid,data,now,{suggest=true}={}){
   const changedTimes=result.changes.flatMap(c=>[c.before.starts_at,c.before.ends_at,c.after.starts_at,c.after.ends_at]).map(Date.parse);
   const low=Math.min(...changedTimes),high=Math.max(...changedTimes);
   for(const p of incomplete.filter(p=>!p.starts_at&&(p.date_start||p.date_end)))if(incompleteIntersects(p,low,high))block('GROUP_ORDER_INCOMPLETE',[p],{date_start:p.date_start,date_end:p.date_end});
+  for(const g of resolveRoute(s).gaps)if(!g.date_start&&!g.date_end||incompleteIntersects(g,low,high))result.issues.push(routeIssue('GROUP_ROUTE_GAP',[{type:'decision',id:g.decision_id},{type:'gap',id:g.id}],{date_start:g.date_start,date_end:g.date_end},[],true));
   // Offer a recomputed boundary, never an automatically applied fallback.
-  if(suggest&&boundaryIndex!==null&&result.issues.some(i=>i.code==='GROUP_FIXED_BOUNDARY')){
+  if(suggest&&boundaryIndex!==null&&result.issues.some(i=>['GROUP_FIXED_BOUNDARY','GROUP_SCOPE_BOUNDARY'].includes(i.code))){
     let edge=direction===1?nodes[boundaryIndex].start:nodes[boundaryIndex].end;
     let possible=true;
     for(let i=boundaryIndex-direction;direction===1?i>=index:i<=index;i-=direction){

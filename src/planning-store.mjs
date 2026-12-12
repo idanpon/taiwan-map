@@ -1,6 +1,8 @@
 import { TRIP, SHARED_USER, fail, Problem } from './auth.mjs';
 import { all, one } from './sqlite.mjs';
 import { readZonePlan } from './reminders.mjs';
+import { readSources } from './planning-domain-store.mjs';
+import { activePlacement, taskApplicable } from '../public/planning-readiness.js';
 const conflict = (message, details = {}) => {
   const error = new Problem(409, message);
   error.details = details;
@@ -12,9 +14,11 @@ export function itemById(db, id) {
   if (!item) fail(404, 'Запись календаря не найдена.');
   return item;
 }
-export function readItem(db, { transport_json, ...row }) {
-  const placement = row.activation_scope_id && ['visit','stay','transport'].includes(row.kind) &&
-    one(db, "SELECT id FROM planning_placements WHERE item_id=? AND scope_id=? AND participation='included' AND archived_at IS NULL", row.id, row.activation_scope_id);
+export function readItem(db, { transport_json, ...row }, sources=null) {
+  const routeSources=sources||(row.route_owner_decision_id?readSources(db).sources:null);
+  const placement = row.activation_scope_id && ['visit','stay','transport'].includes(row.kind) && (routeSources?
+    routeSources.placements.find(p=>p.item_id===row.id&&activePlacement(routeSources,p)):
+    one(db, "SELECT id FROM planning_placements WHERE item_id=? AND scope_id=? AND participation='included' AND archived_at IS NULL", row.id, row.activation_scope_id));
   const projectedPlaces = placement ? all(db,
     "SELECT l.*,p.name current_name,p.hidden FROM planning_placement_places l LEFT JOIN places p ON p.id=l.place_id WHERE l.placement_id=? AND l.archived_at IS NULL AND l.selection='chosen' AND l.role<>'reference' ORDER BY l.sort_order,l.id", placement.id
   ).map(l => ({
@@ -57,6 +61,7 @@ export function readItem(db, { transport_json, ...row }) {
 }
 export function planningData(db, { legacy = false } = {}) {
   const model = one(db, 'SELECT planning_model FROM trips WHERE id=?', TRIP)?.planning_model;
+  const sources=model===3?readSources(db).sources:null;
   return {
     model_version: model,
     ...(model === 3 ? { compatibility: { structural_writes: false, full_model: '/api/planning?model=3' } } : {}),
@@ -71,7 +76,7 @@ export function planningData(db, { legacy = false } = {}) {
       'SELECT * FROM planning_items WHERE trip_id=? AND archived_at IS NULL' + (legacy ? " AND kind IN ('task','decision','visit')" : '') +
         (model === 3 ? " AND (kind NOT IN ('stay','transport') OR EXISTS(SELECT 1 FROM planning_migration_refs r WHERE r.source_table='planning_items' AND r.source_id=planning_items.id AND r.target_kind='placement'))" : '') + ' ORDER BY date_start,sort_order,title',
       TRIP,
-    ).map((row) => readItem(db, row)),
+    ).filter(row=>!sources||(row.kind==='decision'?row.decision_mode!=='route_segment':row.kind==='task'?taskApplicable(sources,row):row.state==='done'||sources.placements.some(p=>p.item_id===row.id&&activePlacement(sources,p)))).map((row) => readItem(db, row,sources)),
     users: all(
       db,
       "SELECT u.id,u.display_name name FROM users u JOIN memberships m ON m.user_id=u.id WHERE m.trip_id=? AND u.disabled=0 AND m.role IN ('admin','editor','viewer') ORDER BY u.display_name",

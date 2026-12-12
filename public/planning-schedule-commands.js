@@ -5,6 +5,7 @@ import { live, activePlacement } from './planning-readiness.js';
 import { transition, transitionContext, boundServices, canonical } from './planning-transitions.js';
 import { deriveSchedule, placementConstraints, scheduleIssue } from './planning-schedule.js';
 import { groupShift } from './planning-group-shift.js';
+import { compatibleScopes, scopePath } from './planning-scopes.js';
 
 export const scheduleFields={
   set_time_constraint:['id','placement_id','expected_version','data'],remove_time_constraint:['id','expected_version','reason'],
@@ -56,7 +57,7 @@ export function scheduleContext(ctx){
   function version(collection,row,c){checkVersion(before[collection].find(v=>v.id===row?.id)||row,c);}
   function add(collection,id,values){if(!validId(id)||s[collection].some(r=>r.id===id))invalid('ID_CONFLICT','ID уже занят.',409);const row={id,trip_id:trip.id,...values,...audit};s[collection].push(row);mark(collection,row);return row;}
   function touch(p){mark('placements',p);mark('items',s.items.find(i=>i.id===p.item_id));}
-  function writable(p){const item=s.items.find(i=>i.id===p.item_id);if(['done','cancelled'].includes(item.state)||item.route_owner_decision_id||p.scope_id!==root.id)invalid('ADVANCED_CHANGE_REQUIRED','Исторический или вариантный пункт нельзя переместить этой командой.');}
+  function writable(p){const item=s.items.find(i=>i.id===p.item_id);if(['done','cancelled'].includes(item.state))invalid('ADVANCED_CHANGE_REQUIRED','Исторический пункт нельзя переместить этой командой.');}
   function updateSlot(p,data){
     writable(p);Object.assign(p,data);
     for(const [at,date,tz] of [['starts_at','date_start','start_timezone'],['ends_at','date_end','end_timezone']])if(p[at]&&zoneValid(p[tz])&&!Object.hasOwn(data,date))p[date]=dayInZone(p[at],p[tz]);
@@ -65,7 +66,7 @@ export function scheduleContext(ctx){
   function apply(c){
     if(['approve_placement','make_tentative','apply_group_shift','request_reschedule'].includes(c.type)){
       const p=pRef(c.id);version('placements',p,c);writable(p);
-      if(c.type==='approve_placement'){p.commitment='approved';approved.add(p.id);touch(p);}
+      if(c.type==='approve_placement'){if(!activePlacement(s,p))invalid('PLACEMENT_CONTEXT_REQUIRED','Утверждение доступно в рабочем варианте.');p.commitment='approved';approved.add(p.id);touch(p);}
       if(c.type==='make_tentative'){textField(c.reason,'Причина',2000,true);p.commitment='tentative';p.approved_context_json=null;approved.delete(p.id);touch(p);}
       if(c.type==='apply_group_shift'){
         if(groups.length)invalid('ONE_GROUP_PER_PACKAGE','В пакете допускается один групповой перенос.');
@@ -104,11 +105,12 @@ export function scheduleContext(ctx){
       const p=pRef(c.placement_id);if(row.placement_id&&row.placement_id!==p.id)invalid('LINK_OWNER_CHANGED','Нельзя переназначить ограничение.');
       Object.assign(row,{placement_id:p.id,kind:c.data.kind===undefined?row.kind:c.data.kind,values_json:c.data.values===undefined?row.values_json:JSON.stringify(c.data.values),reason:c.data.reason===undefined?row.reason:c.data.reason,source_url:c.data.source_url===undefined?row.source_url??null:c.data.source_url,origin:row.origin||'manual'});validateConstraint(row);
     }else{
-      const from=pRef(c.from_placement_id),to=pRef(c.to_placement_id);if(from.id===to.id||from.scope_id!==root.id||to.scope_id!==root.id)invalid('INVALID_TIME_LINK','Нужны разные пункты одной рабочей области.');
+      const from=pRef(c.from_placement_id),to=pRef(c.to_placement_id);if(from.id===to.id||!compatibleScopes(s,from.scope_id,to.scope_id))invalid('INVALID_TIME_LINK','Нужны разные пункты совместимых областей.');
       if(row.from_placement_id&&(row.from_placement_id!==from.id||row.to_placement_id!==to.id))invalid('LINK_OWNER_CHANGED','Пара существующей связи не меняется.');
       Object.assign(row,{from_placement_id:from.id,to_placement_id:to.id});
       if(c.type==='set_time_link'){
-        Object.assign(row,{scope_id:root.id,relation:'finish_before_start',minimum_minutes:c.data.minimum_minutes===undefined?row.minimum_minutes:c.data.minimum_minutes});
+        const shared=scopePath(s,from.scope_id).filter(a=>scopePath(s,to.scope_id).some(b=>b.id===a.id)).at(-1);
+        Object.assign(row,{scope_id:shared.id,relation:'finish_before_start',minimum_minutes:c.data.minimum_minutes===undefined?row.minimum_minutes:c.data.minimum_minutes});
         if(!Number.isSafeInteger(row.minimum_minutes)||row.minimum_minutes<0||row.minimum_minutes>1000000)invalid('INVALID_MINIMUM','Некорректный минимальный интервал.');
       }else{
         const mode=c.data.mode===undefined?row.mode:c.data.mode;if(!['accepted','manual','disabled'].includes(mode))invalid('INVALID_BUFFER_MODE','Неизвестный режим запаса.');

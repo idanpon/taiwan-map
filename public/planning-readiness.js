@@ -1,5 +1,6 @@
 // Deterministic projection of explicit links. No network, AI, persistence or implicit clock.
 import { dayInZone } from './planning-model.js';
+import { scopeActive, decisionSatisfied } from './planning-scopes.js';
 
 export const live = row => row && row.archived_at == null;
 const rows = (s, key) => (s[key] || []).filter(live);
@@ -13,17 +14,17 @@ export function nights(start, end) {
 }
 export function activePlacement(s, p) {
   const item=s.items.find(i=>i.id===p?.item_id), scope=s.scopes.find(x=>x.id===p?.scope_id);
-  return live(p)&&live(item)&&item.state!=='cancelled'&&p.participation==='included'&&live(scope)&&!scope.parent_scope_id;
+  return live(p)&&live(item)&&item.state!=='cancelled'&&p.participation==='included'&&live(scope)&&scopeActive(s,scope.id);
 }
 export function activeNeedTargets(s, need) {
-  return rows(s,'need_targets').filter(t=>t.need_id===need.id).map(t=>s.placements.find(p=>p.id===t.placement_id)).filter(p=>activePlacement(s,p));
+  return scopeActive(s,need.scope_id)?rows(s,'need_targets').filter(t=>t.need_id===need.id).map(t=>s.placements.find(p=>p.id===t.placement_id)).filter(p=>activePlacement(s,p)):[];
 }
 export function taskApplicable(s, task) {
   if (!live(task)) return false;
   // Work to reconcile an actual purchase survives route/need deactivation.
   if (rows(s,'service_tasks').some(l=>l.task_id===task.id&&live(s.services.find(x=>x.id===l.service_id)))) return true;
   const scope=s.scopes.find(x=>x.id===task.activation_scope_id);
-  if (!live(scope)||scope.parent_scope_id) return false;
+  if (!live(scope)||!scopeActive(s,scope.id)) return false;
   if (task.task_activation!=='linked_needs') return true;
   return rows(s,'need_tasks').some(l=>l.task_id===task.id&&rows(s,'needs').some(n=>n.id===l.need_id&&n.lifecycle==='active'&&activeNeedTargets(s,n).length));
 }
@@ -103,9 +104,12 @@ export function derivePreparation(s, now) {
     const targets=activeNeedTargets(s,need),projection={id:need.id,applicability:targets.length?'active':'dormant',status:need.lifecycle==='active'?'missing':need.lifecycle,targets:[]};
     needs.push(projection);
     if(!targets.length||need.lifecycle!=='active')continue;
-    if(need.kind==='decision_result'){projection.status='unknown';issue('DECISION_RESULT_UNSUPPORTED',{need_id:need.id});continue;}
     for(const p of targets){
       const target={placement_id:p.id,status:'missing',units:[]};projection.targets.push(target);
+      if(need.kind==='decision_result'){
+        const results=rows(s,'need_decision_results').filter(l=>l.need_id===need.id);
+        target.status=results.length&&results.every(l=>decisionSatisfied(s,l.decision_id,l.required_option_id))?'satisfied':'missing';continue;
+      }
       if(need.kind==='task_result'){
         const results=rows(s,'need_task_results').filter(l=>l.need_id===need.id).map(l=>s.items.find(t=>t.id===l.task_id));
         target.status=results.length&&results.every(t=>live(t)&&t.state==='done')?'satisfied':'missing';continue;
@@ -189,7 +193,9 @@ export function derivePreparation(s, now) {
   }
   for(const task of rows(s,'items').filter(i=>i.kind==='task')){
     const missing=rows(s,'task_prerequisites').filter(l=>l.task_id===task.id).filter(l=>!s.items.some(i=>i.id===l.required_task_id&&live(i)&&i.state==='done')).map(l=>l.required_task_id);
-    tasks.push({id:task.id,state:task.state,applicable:taskApplicable(s,task),blocked_by:missing,
+    const decisionMissing=rows(s,'decision_prerequisites').filter(l=>l.task_id===task.id&&!decisionSatisfied(s,l.decision_id,l.required_option_id));
+    missing.push(...decisionMissing.map(l=>l.decision_id));
+    tasks.push({id:task.id,state:task.state,applicable:taskApplicable(s,task),blocked_by:missing,blocked_by_decisions:decisionMissing.map(l=>({decision_id:l.decision_id,required_option_id:l.required_option_id})),
       need_ids:rows(s,'need_tasks').filter(l=>l.task_id===task.id).map(l=>l.need_id),service_ids:rows(s,'service_tasks').filter(l=>l.task_id===task.id).map(l=>l.service_id)});
     if(task.state==='done'&&missing.length)issue('COMPLETED_TASK_PREREQUISITE_CHANGED',{task_id:task.id,required_task_ids:missing});
     const target=rows(s,'deadlines').find(d=>d.task_id===task.id&&d.kind==='target');

@@ -2,12 +2,13 @@ import { invalid, closed, validId, reference, checkVersion, textField, zoneValid
 import { validDate, dayInZone } from './planning-model.js';
 import { live, nights, placeMatchContext, derivePreparation } from './planning-readiness.js';
 import { recalculateDeadlines, validateDeadline, validateDeadlineRule } from './planning-targets.js';
+import { scopeAncestor } from './planning-scopes.js';
 
 const needFields=['kind','label','required_units','unit_type','criteria'];
 const bookingFields=['category','provider_name','reference','note','source_urls'];
 const serviceFields=['kind','state','title','validity','starts_at','ends_at','start_timezone','end_timezone','date_start','date_end','capacity_units','unit_type','hold_expires_at','arrival_lead_minutes','exit_allowance_minutes','terms','source_url','replaces_service_id'];
 export const preparationFields={
-  create_need:['id','data'],edit_need:['id','expected_version','data'],set_need_lifecycle:['id','expected_version','lifecycle','reason'],
+  create_need:['id','scope_id','data'],edit_need:['id','expected_version','data'],set_need_lifecycle:['id','expected_version','lifecycle','reason'],
   ensure_preparation:['need_id','expected_version','task_id','data','as_result'],set_task_state:['id','expected_version','state'],
   set_task_activation:['id','expected_version','activation'],
   archive_item:['id','expected_version'],restore_item:['id','expected_version'],
@@ -67,7 +68,7 @@ function jsonFields(data,row){
   }
 }
 function validateNeed(n){
-  oneOf(n.kind,['admission','accommodation','transport','task_result']);textField(n.label,'Потребность',300,true);
+  oneOf(n.kind,['admission','accommodation','transport','task_result','decision_result']);textField(n.label,'Потребность',300,true);
   oneOf(n.unit_type,['person','room','group','unspecified']);if(!positive(n.required_units))invalid('INVALID_QUANTITY','Количество должно быть положительным.');
   const c=JSON.parse(n.criteria_json);closed(c,['schema_version','allowed_service_kinds','require_confirmed','require_selected_location']);
   if(c.schema_version!==1)invalid('INVALID_CRITERIA','Неизвестная версия условий.');
@@ -122,7 +123,7 @@ export function preparationContext(ctx){
   function bootstrap(commands){
     for(const c of commands.filter(c=>c.type==='create_need'||c.type==='record_booking')){
       if(c.type==='create_need'){
-        const n=add('needs',resolved[c.key].need,{scope_id:root.id,kind:'admission',label:'',lifecycle:'active',waived_reason:null,required_units:null,unit_type:'unspecified',criteria_json:'{"schema_version":1}'});jsonFields(c.data,n);validateNeed(n);
+        const n=add('needs',resolved[c.key].need,{scope_id:c.scope_id?reference(c.scope_id,resolved,'scope'):root.id,kind:'admission',label:'',lifecycle:'active',waived_reason:null,required_units:null,unit_type:'unspecified',criteria_json:'{"schema_version":1}'});jsonFields(c.data,n);validateNeed(n);
       }else{const b=add('bookings',resolved[c.key].booking,{category:'other',provider_name:'',reference:null,note:'',source_urls:'[]'});jsonFields(c.data,b);validateBooking(b);}
     }
     for(const c of commands.filter(c=>c.type==='add_service')){
@@ -284,7 +285,7 @@ function validateGraph(s){
       if(l.task_id)task(l.task_id);
       if(name==='need_target'){
         const need=get('needs',l.need_id),p=get('placements',l.placement_id),item=get('items',p.item_id),expected={admission:'visit',accommodation:'stay',transport:'transport'}[need.kind];
-        if(need.scope_id!==p.scope_id||(expected&&expected!==item.kind))invalid('INVALID_NEED_TARGET','Тип или область потребности не соответствует пункту.');
+        if(!scopeAncestor(s,need.scope_id,p.scope_id)||(expected&&expected!==item.kind))invalid('INVALID_NEED_TARGET','Тип или область потребности не соответствует пункту.');
       }
       if(name==='need_task')oneOf(l.relation,['produce','review']);
       if(name==='task_result'&&get('needs',l.need_id).kind!=='task_result')invalid('INVALID_TASK_RESULT','Выполнение задачи не заменяет билет или бронь.');

@@ -5,21 +5,25 @@ import { approvalContext, placementConstraints } from './planning-schedule.js';
 import { transitionContext } from './planning-transitions.js';
 import { scheduleFields, validateScheduleCommand, scheduleContext, scheduleOutcome } from './planning-schedule-commands.js';
 import { preparationFields, validatePreparationCommand, preparationContext } from './planning-preparation.js';
+import { routeFields, validateRouteCommand, routeContext } from './planning-route-commands.js';
+import { validateRouteGraph } from './planning-route-validation.js';
+import { activePlacement } from './planning-readiness.js';
+import { routeOutcome } from './planning-route-effects.js';
 export { PlanningDomainError, validId } from './planning-domain-common.js';
 
 export const foundationCapabilities = Object.freeze({
   placements: true, stable_links: true, changesets: true,
-  requirements: true, bookings: true, preparation: true, route_options: false, documents: false,
+  requirements: true, bookings: true, preparation: true, route_options: true, documents: false,
   time_constraints: true, distance_buffer: true, group_shift: true, approved_slots: true,
 });
 const identityFields = ['title', 'description', 'note', 'priority', 'assignee_id'];
 const placementFields = ['date_start', 'date_end', 'starts_at', 'ends_at', 'start_timezone', 'end_timezone', 'precision', 'part_of_day', 'intended_duration_minutes', 'order_key'];
 const commandFields = {
-  create_item: ['id', 'data'], edit_item: ['id', 'expected_version', 'data'],
+  create_item: ['id', 'scope_id', 'data'], edit_item: ['id', 'expected_version', 'data'],
   upsert_placement: ['id', 'expected_version', 'data'],
   link_place: ['id', 'placement_id', 'expected_version', 'data'],
   unlink_place: ['id', 'expected_version'],
-  ...preparationFields, ...scheduleFields,
+  ...preparationFields, ...scheduleFields, ...routeFields,
 };
 export function normalizeCommands(input) {
   if (!Array.isArray(input) || !input.length || input.length > 100)
@@ -32,9 +36,10 @@ export function normalizeCommands(input) {
     if (typeof command.key !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(command.key) || ['__proto__','constructor','prototype'].includes(command.key) || keys.has(command.key))
       invalid('INVALID_COMMAND_KEY', 'Нужны уникальные ключи команд.', 400);
     keys.add(command.key);
+    if (Object.hasOwn(routeFields,command.type)) { validateRouteCommand(command); continue; }
     if (Object.hasOwn(scheduleFields,command.type)) { validateScheduleCommand(command); continue; }
     if (Object.hasOwn(preparationFields,command.type)) { validatePreparationCommand(command); continue; }
-    if (command.type === 'create_item') closed(command.data, ['kind', ...identityFields]);
+    if (command.type === 'create_item') {closed(command.data, ['kind', ...identityFields]);if(!['task','visit','stay','transport'].includes(command.data.kind))invalid('UNSUPPORTED_KIND','Решение создаётся командой create_decision.');}
     if (command.type === 'edit_item') closed(command.data, identityFields);
     if (command.type === 'upsert_placement') closed(command.data, placementFields);
     if (command.type === 'link_place') closed(command.data, ['place_id', 'role', 'selection', 'label_snapshot', 'sort_order']);
@@ -81,8 +86,8 @@ function validatePlacement(p, item) {
 function assertEditablePlacement(original, item, sources, now) {
   if(!item||item.archived_at!=null)invalid('TARGET_UNAVAILABLE','Пункт недоступен.',404);
   if (!original) return;
-  if (item.state === 'done' || item.state === 'cancelled' || item.route_owner_decision_id)
-    invalid('ADVANCED_CHANGE_REQUIRED', 'Выполненный или вариантный пункт требует отдельного изменения.');
+  if (item.state === 'done' || item.state === 'cancelled')
+    invalid('ADVANCED_CHANGE_REQUIRED', 'Выполненный пункт требует отдельного изменения.');
 }
 
 // Pure final-graph evaluation shared by preview and apply. No persistence/clock/AI.
@@ -101,30 +106,37 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now }) {
     if (seen.has(key)) invalid('DUPLICATE_TARGET', 'Объедините изменения одной записи в одну команду.');
     seen.add(key);
   }
-  function createItem(id,placementId,data) {
+  function createItem(id,placementId,data,scopeId=root.id) {
     if (sources.items.length >= 1000) invalid('ITEM_LIMIT', 'Достигнут лимит 1000 записей.');
     if (!validId(id) || sources.items.some(i => i.id === id)) invalid('ID_CONFLICT', 'ID новой записи уже занят.',409);
-    if (!['task','visit','stay','transport'].includes(data.kind)) invalid('UNSUPPORTED_KIND', 'Создание решений будет доступно вместе с вариантами.');
+    if (!['task','decision','visit','stay','transport'].includes(data.kind)) invalid('UNSUPPORTED_KIND', 'Неизвестный тип пункта.');
     const item = { id, trip_id: snapshot.trip.id, kind: data.kind, title: '', description: '', note: '', priority: 'normal', assignee_id: null,
       state: 'open', completed_at: null, date_start: null, date_end: null, starts_at: null, ends_at: null,
       event_timezone: snapshot.trip.timezone, sort_order: 0, fixed_external: 0, source_urls: '[]', selected_option_id: null,
       transport_json: data.kind === 'transport' ? JSON.stringify({mode:'other',arrival_timezone:snapshot.trip.timezone,service_number:'',departure_details:'',arrival_details:'',stops:[]}) : null,
-      activation_scope_id: root.id, route_owner_decision_id: null, decision_mode: null,
+      activation_scope_id: scopeId, route_owner_decision_id: null, decision_mode: null,
       task_activation: data.kind === 'task' ? 'independent' : null, completion_placement_id: null, completion_snapshot_json: null, ...audit, ...data };
     validateIdentity(item,sources); sources.items.push(item); mark('items',item); touched.add(id);
-    if (item.kind !== 'task') {
-      const p = { id: placementId, trip_id:snapshot.trip.id, item_id:id, scope_id:root.id,
+    if (['visit','stay','transport'].includes(item.kind)) {
+      const scope=sources.scopes.find(x=>x.id===scopeId);if(!scope||scope.archived_at!=null)invalid('TARGET_UNAVAILABLE','Область пункта недоступна.',404);
+      if(scope.option_id){item.route_owner_decision_id=sources.options.find(o=>o.id===scope.option_id).item_id;item.activation_scope_id=scope.parent_scope_id;}
+      const p = { id: placementId, trip_id:snapshot.trip.id, item_id:id, scope_id:scopeId,
         participation:'included',commitment:'tentative',precision:'unscheduled',date_start:null,date_end:null,starts_at:null,ends_at:null,
         start_timezone:null,end_timezone:null,part_of_day:null,intended_duration_minutes:null,order_key:0,location_state:'unspecified',approved_context_json:null,...audit };
       sources.placements.push(p);mark('placements',p);
     }
     return item;
   }
-  for (const c of commands.filter(c=>c.type==='create_item')) createItem(ids[c.key]?.item,ids[c.key]?.placement,c.data);
+  const routes=routeContext({sources,before,ids,root,audit,mark,now,actorId,trip:snapshot.trip,createItem});
+  routes.bootstrap(commands);
+  for (const c of commands.filter(c=>c.type==='create_item')) createItem(ids[c.key]?.item,ids[c.key]?.placement,c.data,c.scope_id?reference(c.scope_id,ids,'scope'):root.id);
   const prep=preparationContext({sources,before,ids,root,audit,mark,now,actorId,trip:snapshot.trip,createItem});
   prep.bootstrap(commands);
+  routes.bindResolved(prep.resolved);
+  for(const c of commands.filter(c=>Object.hasOwn(routeFields,c.type)))routes.applyStructural(c);
+  routes.finishStructural();
   const scheduling=scheduleContext({sources,before,ids:prep.resolved,root,audit,mark,now,actorId,trip:snapshot.trip,createItem,validatePlacement});
-  for (const c of commands.filter(c => c.type !== 'create_item'&&!Object.hasOwn(preparationFields,c.type)&&!Object.hasOwn(scheduleFields,c.type))) {
+  for (const c of commands.filter(c => c.type !== 'create_item'&&!Object.hasOwn(preparationFields,c.type)&&!Object.hasOwn(scheduleFields,c.type)&&!Object.hasOwn(routeFields,c.type))) {
     if (c.type === 'edit_item') {
       const id=reference(c.id,prep.resolved,'item'), item=sources.items.find(i=>i.id===id);
       checkVersion(before.items.find(i=>i.id===id),c); uniqueTarget('items',id);
@@ -171,12 +183,17 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now }) {
     }
   }
   for(const c of commands.filter(c=>Object.hasOwn(preparationFields,c.type)))prep.apply(c);
+  for(const c of commands.filter(c=>Object.hasOwn(routeFields,c.type)))routes.apply(c);
+  for(const c of commands.filter(c=>Object.hasOwn(routeFields,c.type)))prep.resolved[c.key]={...ids[c.key]};
+  validateRouteGraph(sources);
   for(const c of commands.filter(c=>Object.hasOwn(scheduleFields,c.type)))scheduling.apply(c);
   const scheduleState=scheduling.finish(commands);
+  const routeState=routes.finish(commands,dirty);
+  for(const p of sources.placements.filter(p=>activePlacement(sources,p)))if(!activePlacement(before,before.placements.find(q=>q.id===p.id)))scheduleState.planEdits.add(p.id);
   for(const {collection,row} of dirty.values())if(collection==='placements')touched.add(row.item_id);
   for (const id of touched) {
-    const item=sources.items.find(i=>i.id===id), p=sources.placements.find(p=>p.item_id===id&&p.archived_at==null);
-    if (p) {
+    const item=sources.items.find(i=>i.id===id);
+    for(const p of sources.placements.filter(p=>p.item_id===id&&p.archived_at==null)) {
       const links=sources.placement_places.filter(l=>l.placement_id===p.id&&l.archived_at==null);
       for (const role of ['lodging','departure','arrival'])
         if (links.filter(l=>l.role===role&&l.selection==='chosen').length>1)invalid('DUPLICATE_CHOSEN_ROLE','Для этой роли можно выбрать только одно место.');
@@ -186,10 +203,15 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now }) {
         validatePlacement(p,item);
         if(item.kind==='stay'&&p.precision!=='unscheduled'&&p.location_state==='chosen'&&!p.start_timezone)
           invalid('STAY_TIMEZONE_REQUIRED','Для выбранного жилья с датами нужен часовой пояс.');
-        Object.assign(item,{date_start:p.date_start,date_end:p.date_end,starts_at:p.starts_at,ends_at:p.ends_at,event_timezone:p.start_timezone||snapshot.trip.timezone,sort_order:p.order_key});
       }
     }
     mark('items',item);
+  }
+  // Compatibility dates are rebuilt from the working placement; inactive alternatives never leak into old clients.
+  for(const item of sources.items.filter(i=>['visit','stay','transport'].includes(i.kind))){
+    const p=sources.placements.find(p=>p.item_id===item.id&&activePlacement(sources,p));
+    const fields={date_start:p?.date_start??null,date_end:p?.date_end??null,starts_at:p?.starts_at??null,ends_at:p?.ends_at??null,event_timezone:p?.start_timezone||snapshot.trip.timezone,sort_order:p?.order_key??0};
+    if(Object.keys(fields).some(k=>item[k]!==fields[k])){Object.assign(item,fields);mark('items',item);}
   }
   const preparation=prep.finish(commands);
   const changes=[];
@@ -207,6 +229,6 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now }) {
   for(const r of sources.reschedule_requests.filter(r=>r.state==='open'&&scheduleState.requests.has(r.placement_id)))r.sources_json=JSON.stringify(placementConstraints(sources,sources.placements.find(p=>p.id===r.placement_id),now));
   for(const id of scheduling.approved){const p=sources.placements.find(p=>p.id===id);p.approved_context_json=approvalContext(sources,p,now);}
   preparation.derived=derivePlanning(sources,now);
-  const outcome=scheduleOutcome(before,sources,scheduleState,now);
+  const outcome=routeOutcome(before,sources,routeState,scheduleOutcome(before,sources,scheduleState,now),now);
   return {sources,changes,...preparation,...outcome,issues:[...preparation.derived.issues.filter(i=>!i.key),...outcome.issues]};
 }

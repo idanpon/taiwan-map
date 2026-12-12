@@ -22,7 +22,7 @@ export function computeRelativeTarget(s,d){
   const rules=(s.deadline_rules||[]).filter(r=>live(r)&&r.enabled&&r.task_id===d.task_id),values=[];
   for(const r of rules){
     const p=s.placements.find(p=>p.id===r.anchor_placement_id);
-    if(!activePlacement(s,p))return {at:null,local_date:null,complete:false,reason:'ANCHOR_UNAVAILABLE'};
+    if(!activePlacement(s,p))continue;
     const at=p[r.anchor==='start'?'starts_at':'ends_at'],date=p[r.anchor==='start'?'date_start':'date_end'];
     if(r.offset_minutes!==null){
       if(!at)return {at:null,local_date:null,complete:false,reason:'ANCHOR_TIME_UNKNOWN'};

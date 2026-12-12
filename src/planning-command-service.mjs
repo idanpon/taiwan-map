@@ -8,13 +8,16 @@ import { preparationAllocations } from '../public/planning-preparation.js';
 import { taskApplicable, activePlacement } from '../public/planning-readiness.js';
 import { derivePlanning } from '../public/planning-projection.js';
 import { scheduleAllocations } from '../public/planning-schedule-commands.js';
+import { routeAllocations } from '../public/planning-route-commands.js';
+import { resolveRoute, comparisonSources } from '../public/planning-scopes.js';
+import { routeImpact } from '../public/planning-route-effects.js';
 import { affectedReferences } from '../public/planning-impact.js';
 
 const TTL = 15 * 60 * 1000;
 function domain(fn) {
   try { return fn(); } catch (e) {
     if (!(e instanceof PlanningDomainError)) throw e;
-    const error = new Problem(e.status, e.message); error.details={code:e.code}; throw error;
+    const error = new Problem(e.status, e.message); error.details={code:e.code,...(e.refs?{refs:e.refs}:{})}; throw error;
   }
 }
 function closed(value, keys) {
@@ -29,8 +32,9 @@ function allocate(commands, previous={}) {
   const ids=structuredClone(previous);
   for(const c of commands){
     ids[c.key] ??= {};
-    for(const entity of domain(()=>[...preparationAllocations(c),...scheduleAllocations(c)])){
-      const explicit=c.id!==undefined&&['create_need','record_booking','add_service'].includes(c.type)||c.expected_version===0?c.id:undefined;
+    for(const entity of domain(()=>[...preparationAllocations(c),...scheduleAllocations(c),...routeAllocations(c)])){
+      const primary={create_need:'need',record_booking:'booking',add_service:'service',create_decision:'decision',add_option:'option'}[c.type];
+      const explicit=(entity===primary||c.expected_version===0&&entity==='link')?c.id:undefined;
       if(explicit!==undefined&&!validId(explicit))problem(400,'INVALID_ID','Некорректный ID.');
       if(explicit&&ids[c.key][entity]&&ids[c.key][entity]!==explicit)problem(409,'STABLE_ID_CHANGED','ID уже выделен.');
       ids[c.key][entity] ??= explicit||crypto.randomUUID();
@@ -65,7 +69,7 @@ function mutable(row,version){
 function evaluate(db,user,commands,ids,now,expectedHash=null){
   const snapshot=readSources(db);
   const reminders=all(db,'SELECT r.* FROM planning_reminders r JOIN planning_items i ON i.id=r.item_id WHERE i.trip_id=? ORDER BY r.id',TRIP);
-  const hash=fingerprint({snapshot,reminders,commands,ids,policy_version:3});
+  const hash=fingerprint({snapshot,reminders,commands,ids,policy_version:4});
   if(expectedHash!==null&&hash!==expectedHash)problem(409,'PREVIEW_STALE','Данные поездки изменились. Пересмотрите последствия.');
   const result=domain(()=>evaluateFoundation(snapshot,commands,ids,{actorId:user.id,now}));
   result.affected_references=affectedReferences(snapshot.sources,result.sources,result.changes);
@@ -81,18 +85,23 @@ export function readModel3(db,user,now=Date.now()){
     authorizePlanning(db,user);requireModel3(db);
     const snapshot=readSources(db), s=snapshot.sources, derived=derivePlanning(s,now);
     return {schema_version:3,revision:snapshot.trip.planning_revision,timezone_revision:snapshot.trip.timezone_revision,
-      policy_version:3,evaluated_at:now,next_evaluation_at:derived.next_evaluation_at,capabilities:foundationCapabilities,...snapshot,
-      working:{scope_ids:s.scopes.filter(x=>!x.parent_scope_id&&x.archived_at==null).map(x=>x.id),
+      policy_version:4,evaluated_at:now,next_evaluation_at:derived.next_evaluation_at,capabilities:foundationCapabilities,...snapshot,
+      working:{...resolveRoute(s),
         placement_ids:s.placements.filter(x=>activePlacement(s,x)).map(x=>x.id)},
       derived};
   });
 }
 export function evaluatePlanning(db,user,body,now=Date.now()){
-  closed(body,['version','commands']);
+  closed(body,body?.choices===undefined?['version','commands']:['version','choices']);
   return transaction(db,()=>{
     authorizePlanning(db,user);requireModel3(db);
+    if(body.choices!==undefined){
+      if(body.version!==3)problem(400,'UNSUPPORTED_SCHEMA','Требуется версия 3.');
+      const snapshot=readSources(db),s=domain(()=>comparisonSources(snapshot.sources,body.choices)),working=resolveRoute(snapshot.sources),viewed=resolveRoute(s);
+      return {schema_version:3,policy_version:4,context:'comparison',revision:snapshot.trip.planning_revision,viewed_choices:body.choices,working,viewed,derived:derivePlanning(s,now),route_impact:routeImpact(snapshot.sources,s,now),capabilities:foundationCapabilities};
+    }
     const commands=commandBody(body),ids=allocate(commands),e=evaluate(db,user,commands,ids,now);
-    return {schema_version:3,context:'preview',revision:e.snapshot.trip.planning_revision,stable_ids:ids,resolved_ids:e.result.resolved_ids,derived:e.result.derived,affected_references:e.result.affected_references,changes:e.result.changes,issues:e.result.issues,can_apply:e.result.can_apply,groups:e.result.groups,allowed_acknowledgements:e.result.allowed_acknowledgements,reminder_impact:e.reminderImpact,capabilities:foundationCapabilities};
+    return {schema_version:3,context:'preview',revision:e.snapshot.trip.planning_revision,stable_ids:ids,resolved_ids:e.result.resolved_ids,derived:e.result.derived,route_impact:e.result.route_impact,affected_references:e.result.affected_references,changes:e.result.changes,issues:e.result.issues,can_apply:e.result.can_apply,groups:e.result.groups,allowed_acknowledgements:e.result.allowed_acknowledgements,reminder_impact:e.reminderImpact,capabilities:foundationCapabilities};
   });
 }
 export function createChangeset(db,user,body,now=Date.now()){
@@ -123,7 +132,7 @@ export function previewChangeset(db,user,id,body,now=Date.now()){
     authorizePlanning(db,user,true);requireModel3(db);
     const row=draft(db,user,id);mutable(row,body.version);
     const e=evaluate(db,user,JSON.parse(row.commands_json),JSON.parse(row.stable_ids_json),now);
-    const preview={context:'working',revision:e.snapshot.trip.planning_revision,fingerprint:e.hash,resolved_ids:e.result.resolved_ids,derived:e.result.derived,before_derived:e.beforeDerived,affected_references:e.result.affected_references,changes:e.result.changes,issues:e.result.issues,can_apply:e.result.can_apply,groups:e.result.groups,allowed_acknowledgements:e.result.allowed_acknowledgements,reminder_impact:e.reminderImpact,capabilities:foundationCapabilities};
+    const preview={context:'working',revision:e.snapshot.trip.planning_revision,fingerprint:e.hash,resolved_ids:e.result.resolved_ids,derived:e.result.derived,before_derived:e.beforeDerived,route_impact:e.result.route_impact,affected_references:e.result.affected_references,changes:e.result.changes,issues:e.result.issues,can_apply:e.result.can_apply,groups:e.result.groups,allowed_acknowledgements:e.result.allowed_acknowledgements,reminder_impact:e.reminderImpact,capabilities:foundationCapabilities};
     run(db,"UPDATE planning_changesets SET version=version+1,status='ready',preview_json=?,base_revision=?,fingerprint=?,expires_at=?,updated_at=? WHERE id=?",JSON.stringify(preview),preview.revision,e.hash,Math.min(now+TTL,e.result.derived.next_evaluation_at??Infinity,e.beforeDerived.next_evaluation_at??Infinity),now,id);
     return draftResponse(draft(db,user,id));
   });
@@ -136,7 +145,7 @@ function receipt(db,user,key,hash){
 }
 function persist(db,user,e,{key,hash,changesetId=null,now}){
   // Targets before their FK children; no DELETE/INSERT rewrite or disabled FKs.
-  const rank={items:0,placements:1,bookings:1,needs:1,services:2,placement_places:3,service_places:3,need_targets:3,need_tasks:3,need_services:3,need_task_results:3,service_tasks:3,task_prerequisites:3,need_exemptions:3,deadlines:3,deadline_rules:4,constraints:3,time_links:3,transition_overrides:3,reschedule_requests:3};
+  const rank={items:0,scopes:1,options:1,decisions:1,placements:2,bookings:1,needs:2,services:2,placement_places:3,service_places:3,need_targets:3,need_tasks:3,need_services:3,need_task_results:3,service_tasks:3,task_prerequisites:3,need_exemptions:3,deadlines:3,deadline_rules:4,constraints:3,time_links:3,transition_overrides:3,reschedule_requests:3,option_constraints:3,decision_gaps:3,need_decision_results:3,decision_prerequisites:3};
   const changes=[...e.result.changes].sort((a,b)=>rank[a.collection]-rank[b.collection]);
   // Close old links before replacements hit partial unique indexes. FK checks remain enabled.
   for(const change of changes.filter(c=>c.before&&c.after.archived_at!=null))updateRow(db,sourceTables[change.collection],change.after);

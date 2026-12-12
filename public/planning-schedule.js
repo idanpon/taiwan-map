@@ -2,6 +2,7 @@ import { live, activePlacement } from './planning-readiness.js';
 import { boundServices, transition, canonical } from './planning-transitions.js';
 import { dayInZone } from './planning-model.js';
 import { localInstants, civilDayStart } from './trip-timezones.js';
+import { resolveRoute } from './planning-scopes.js';
 
 const minute=60000,at=value=>value?Date.parse(value):null;
 export const exact=p=>p.precision==='exact'&&Number.isFinite(at(p.starts_at))&&Number.isFinite(at(p.ends_at))&&at(p.starts_at)<at(p.ends_at);
@@ -125,7 +126,7 @@ export function durationLimits(s,nodes,index,now,constraints){
     if(nodes[i].start===nodes[i-1].start){groupUnknown=true;break;}
     const gap=transition(s,nodes[i-1].placement,nodes[i].placement,now);
     if(gap.required_minutes===null||!nodes[i].complete){groupUnknown=true;break;}
-    if(immovable(s,nodes[i],now)){boundary=i;break;}
+    if(nodes[i].placement.scope_id!==p.scope_id||immovable(s,nodes[i],now)){boundary=i;break;}
   }
   if(boundary!==null){
     const latest=new Map([[nodes[boundary].placement.id,nodes[boundary].start]]),provenance=[];
@@ -145,6 +146,10 @@ export function durationLimits(s,nodes,index,now,constraints){
   const pending=scheduleNodes(s).incomplete.filter(x=>!x.starts_at&&(x.date_start||x.date_end));
   if(pending.some(x=>incompleteIntersects(x,node.start,next?.start||node.end)))unknown=true;
   if(pending.some(x=>incompleteIntersects(x,node.start,boundary===null?nodes.at(-1)?.end||node.end:nodes[boundary].start)))groupUnknown=true;
+  for(const gap of resolveRoute(s).gaps){
+    if(!gap.date_start&&!gap.date_end||incompleteIntersects(gap,node.start,next?.start||node.end))unknown=true;
+    if(!gap.date_start&&!gap.date_end||incompleteIntersects(gap,node.start,boundary===null?nodes.at(-1)?.end||node.end:nodes[boundary].start))groupUnknown=true;
+  }
   const conflict=constraintIssues(p,constraints).some(i=>i.hard);
   const format=(bounds,uncertain)=>{
     const value=bounds.length?Math.min(...bounds.map(b=>b.minutes)):null,current=(node.end-node.start)/minute;
@@ -155,6 +160,7 @@ export function durationLimits(s,nodes,index,now,constraints){
 }
 export function deriveSchedule(s,now){
   const {nodes,incomplete}=scheduleNodes(s),issues=[],transitions=[],constraints=[],placements=[];
+  const route=resolveRoute(s);
   for(const p of s.placements.filter(p=>activePlacement(s,p))){
     const reasons=placementConstraints(s,p,now),own=constraintIssues(p,reasons);constraints.push(...reasons);issues.push(...own);
     const item=s.items.find(i=>i.id===p.item_id);
@@ -194,6 +200,6 @@ export function deriveSchedule(s,now){
   const stays=s.placements.filter(p=>activePlacement(s,p)&&s.items.some(i=>i.id===p.item_id&&i.kind==='stay')&&p.date_start&&p.date_end);
   for(let i=0;i<stays.length;i++)for(let j=i+1;j<stays.length;j++)if(stays[i].date_start<stays[j].date_end&&stays[j].date_start<stays[i].date_end){const hard=stays[i].commitment==='approved'&&stays[j].commitment==='approved';issues.push(scheduleIssue('STAY_NIGHT_OVERLAP',[stays[i],stays[j]],{},[],hard?'error':'warning',hard));}
   for(const p of placements)if(p.commitment==='approved'&&issues.some(i=>i.hard&&i.refs.some(r=>r.id===p.id)))p.requires_review=true;
-  return {status:issues.some(i=>i.hard)?'conflict':incomplete.length||issues.some(i=>['TIME_CONSTRAINT_UNKNOWN','TIME_LINK_INCOMPLETE'].includes(i.code)||i.code==='LONG_TRANSFER_REVIEW'&&!i.values.resolved)?'incomplete':issues.some(i=>i.severity==='warning')||transitions.some(t=>t.approximate)?'warnings':'checked',road_routes_calculated:false,placements,constraints,transitions,issues,
+  return {status:issues.some(i=>i.hard)?'conflict':route.gaps.length||incomplete.length||issues.some(i=>['TIME_CONSTRAINT_UNKNOWN','TIME_LINK_INCOMPLETE'].includes(i.code)||i.code==='LONG_TRANSFER_REVIEW'&&!i.values.resolved)?'incomplete':issues.some(i=>i.severity==='warning')||transitions.some(t=>t.approximate)?'warnings':'checked',road_routes_calculated:false,placements,constraints,transitions,issues,
     duration_limits:nodes.map((n,i)=>durationLimits(s,nodes,i,now,constraints.filter(c=>c.placement_id===n.placement.id))).filter(Boolean)};
 }

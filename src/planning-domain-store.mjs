@@ -12,6 +12,8 @@ export const sourceTables = {
   service_tasks: 'planning_service_tasks', task_prerequisites: 'planning_task_prerequisites',
   need_exemptions: 'planning_need_exemptions',
   time_links: 'planning_time_links', transition_overrides: 'planning_transition_overrides', reschedule_requests: 'planning_reschedule_requests',
+  decisions:'planning_decisions', options:'planning_options', option_constraints:'planning_option_constraints', decision_gaps:'planning_decision_gaps',
+  need_decision_results:'planning_need_decision_results', decision_prerequisites:'planning_task_decision_prerequisites',
 };
 export function problem(status, code, message) {
   const error = new Problem(status, message); error.details = { code }; throw error;
@@ -32,7 +34,7 @@ export function canonical(value) {
 }
 export const fingerprint = value => createHash('sha256').update(canonical(value)).digest('hex');
 export function readSources(db) {
-  const sources = Object.fromEntries(Object.entries(sourceTables).map(([key, table]) => [key, all(db, 'SELECT * FROM ' + table + ' WHERE trip_id=? ORDER BY id', TRIP)]));
+  const sources = Object.fromEntries(Object.entries(sourceTables).filter(([key])=>key!=='options').map(([key, table]) => [key, all(db, 'SELECT * FROM ' + table + ' WHERE trip_id=? ORDER BY id', TRIP)]));
   sources.options = all(db, 'SELECT o.* FROM planning_options o JOIN planning_items i ON i.id=o.item_id WHERE i.trip_id=? ORDER BY o.id', TRIP);
   sources.legacy_places = all(db, 'SELECT p.* FROM planning_item_places p JOIN planning_items i ON i.id=p.item_id WHERE i.trip_id=? ORDER BY p.id', TRIP);
   sources.legacy_dependencies = all(db, 'SELECT d.* FROM planning_dependencies d JOIN planning_items i ON i.id=d.item_id WHERE i.trip_id=? ORDER BY d.item_id,d.depends_on_id', TRIP);
