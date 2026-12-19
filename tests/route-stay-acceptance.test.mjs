@@ -284,6 +284,30 @@ test('growing a choice by a visit previews only newly included nights of a longe
  assert.deepEqual(lodging.map(row=>row.range),['20–22 января']);
 });
 
+test('a later finish adds only the checkout beyond midnight, including a stay shared across different arrival dates',async t=>{
+ const f=await routeFixture(t),ids=extendedStayScenario(f);
+ const park=f.row('placements',ids.parkHotel.placement);
+ const museum=()=>f.row('placements',ids.lastMuseum.placement);
+ const slot=(start,end)=>slotInput({precision:'exact',starts_at:date(22)+'T'+start,ends_at:date(23)+'T'+end,start_timezone:'Asia/Taipei'});
+ const booking=f.row('services',ids.riverService.service);
+ const decisionId=ids.lastChoice.decision;
+ f.write(moveRouteCommands(f.model(),museum(),slot('23:00','00:00'),{decisionId}));
+ for(const split of [false,true]){
+  if(split)f.write(stayPlan(f.model(),park,{start:date(14),end:date(19),segment:{start:date(14),end:date(17)},replace:true}).commands);
+  const rows=end=>routeChoiceContext(f.model(),museum(),slot('23:00',end)).newShared.map(r=>[r.range,r.title]);
+  assert.deepEqual(rows('00:00'),[]);
+  assert.deepEqual(rows('00:01'),[['Выезд 23 января','Отель у реки']]);
+ }
+ f.write(moveRouteCommands(f.model(),museum(),slot('23:30','00:30'),{decisionId}));
+ const root=f.model().sources.scopes.find(scope=>!scope.parent_scope_id);
+ for(const {option} of [ids.lastChoiceA,ids.lastChoiceB,ids.lastChoiceC]){
+  const entries=routeDayGroups(viewedModel(f.model(),{[decisionId]:option}),root.id,{focusDay:date(23)}).flatMap(([,rows])=>rows);
+  const branch=entries.find(e=>e.type==='decision'&&e.row.id===decisionId).branch;
+  assert.equal(branch.filter(e=>e.date===date(23)&&e.row.item_id===ids.riverHotel.item&&e.stayPhase==='Выезд'&&e.shared).length,1);
+ }
+ assert.deepEqual(f.row('services',booking.id),booking);
+});
+
 test('growing a neighbouring choice previews a common night from unequal stay variants',async t=>{
  const f=await routeFixture(t),ids=extendedStayScenario(f);
  const park=()=>f.row('placements',ids.parkHotel.placement);

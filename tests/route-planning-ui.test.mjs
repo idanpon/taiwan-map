@@ -28,9 +28,9 @@ test('the variant picker preselects eligible placements, blocks an empty list an
   else delete globalThis.document;
  });
  function open(action,placement,{day='2035-01-10',start='11:00',duration='5'}={}){
-  const fit={innerHTML:''},tickets={querySelectorAll:()=>[]},submit={},handlers=new Map(),scopeLabel={};
+  const fit={innerHTML:''},tickets={querySelectorAll:()=>[]},submit={},pending={},handlers=new Map(),scopeLabel={};
   const form={fields:{day,start,duration},elements:{},querySelector:selector=>({
-   '[type=submit]':submit,'[data-route-choice-fit]':fit,'[data-route-choice-tickets]':tickets
+   '[type=submit]':submit,'[data-time-pending]':pending,'[data-route-choice-fit]':fit,'[data-route-choice-tickets]':tickets
   })[selector],querySelectorAll:()=>[],addEventListener(type,listener){
    const listeners=handlers.get(type)||[];
    listeners.push(listener);handlers.set(type,listeners);
@@ -50,6 +50,7 @@ test('the variant picker preselects eligible placements, blocks an empty list an
   return {
    selected:()=>[...fit.innerHTML.matchAll(/name="target_option" value="([^"]+)" checked/g)].map(match=>match[1]),
    get preview(){return fit.innerHTML;},
+   get pending(){return !pending.hidden;},
    get disabled(){return submit.disabled;},
    toggle:(id,checked)=>change({name:'target_option',value:id,checked}),
    time(start,duration='5'){Object.assign(form.fields,{start,duration});change({name:'start'});},
@@ -62,6 +63,29 @@ test('the variant picker preselects eligible placements, blocks an empty list an
   };
  }
  const allOptions=[ids.museums.option,ids.workshops.option,ids.localMarket.option];
+ const hotels=extendedStayScenario(fixture);
+ const park=fixture.row('placements',hotels.parkHotel.placement);
+ fixture.write(stayPlan(fixture.model(),park,{start:park.date_start,end:'2035-01-19',segment:{start:park.date_start,end:park.date_end},replace:true}).commands);
+ const museum=open('edit-slot',hotels.lastMuseum.placement,{day:'2035-01-17',start:'11:00',duration:'60'});
+ assert.equal(museum.selected().length,3);
+ museum.time('11:01','60');
+ assert.equal(museum.disabled,true);
+ assert.match(museum.preview,/Все варианты заняты/);
+ assert.equal(museum.preview.split('Обед у реки').length,2);
+ assert.doesNotMatch(museum.preview,/Можно выбрать несколько/);
+ museum.time('11:','60');
+ assert.equal(museum.pending,true);
+ assert.equal(museum.disabled,true);
+ museum.time('13:00','60');
+ assert.equal(museum.pending,false);
+ assert.equal(museum.disabled,true);
+ assert.match(museum.preview,/Выберите хотя бы один вариант/);
+ museum.toggle(hotels.stayChoiceB.option,true);
+ assert.equal(museum.disabled,false);
+ museum.time('13:00','');
+ assert.equal(museum.disabled,true);
+ museum.time('13:00','60');
+ assert.deepEqual(museum.selected(),[hotels.stayChoiceB.option]);
  const move=open('edit-slot',ids.walkOver.placement);
  assert.deepEqual(move.selected(),allOptions);
  assert.deepEqual((await move.save()).map(command=>command.type),['upsert_placement']);

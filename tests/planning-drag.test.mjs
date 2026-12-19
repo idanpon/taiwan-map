@@ -163,17 +163,18 @@ function mobileCalendarFixture(t){
   requestAnimationFrame:fn=>(frame=fn,1),cancelAnimationFrame(){}});
  Object.assign(globalThis,{document,window,CSS:{escape:String}});
  t.after(()=>{delete globalThis.document;delete globalThis.window;delete globalThis.CSS;});
+ const messages=[];
  const drag=createRoutePlanningDrag({canvas,cancelZone,getModel:()=>fixture.model,getDay:()=>fixture.day,getZone:()=>zone,editable:()=>true,enabled:()=>true,mobile:()=>true,calendarOpen:()=>calendarOpen,
   openCalendar(){calendarOpen=true;navigation.push('open');},closeCalendar(){if(calendarOpen)navigation.push('close');calendarOpen=false;},
   moveMonth:direction=>navigation.push(direction),pickDay:day=>{navigation.push(day);calendarOpen=false;hit=null;},
   commit:(placement,fit)=>drops.push({id:placement.id,day:fit.preview.date_start,time:routeDropClock(fit.preview)}),
-  toast:message=>assert.fail(message)});
+  toast:message=>messages.push(message)});
  const touch=(name,y)=>{
   const point={identifier:1,clientX:180,clientY:y};
   const event={target:origin,touches:name==='touchend'?[]:[point],changedTouches:[point],cancelable:true,preventDefault(){}};
   canvas.handlers[name](event);
  };
- return {drag,navigation,drops,gaps,cancelZone,window,touch,tickFrame:()=>frame(),get calendarOpen(){return calendarOpen;},
+ return {fixture,drag,navigation,drops,messages,gaps,cancelZone,window,touch,tickFrame:()=>frame(),get calendarOpen(){return calendarOpen;},
   onButton(){hit=target('.route-mobile-tools [data-route-action=calendar]',opener);touch('touchmove',86);},
   onCancel(){hit=cancelHit;touch('touchmove',675);},
   onGap(index,y){
@@ -199,7 +200,9 @@ test('touch drag opens the calendar on dwell, repeats month paging and waits for
  assert.deepEqual(f.navigation,['open',1,1]);
  f.onDate('2035-01-05',680);t.mock.timers.tick(450);
  f.tickFrame();assert.equal(f.window.scrollY,10);
+ assert.deepEqual(f.messages,[]);
  f.touch('touchend',680);t.mock.timers.tick(1200);
+ assert.deepEqual(f.messages,['Выберите место в ленте']);
  assert.deepEqual(f.navigation,['open',1,1,'2035-01-05']);assert.deepEqual(f.drops,[]);
  assert.equal(f.drag.moving,false);
 });
@@ -213,6 +216,24 @@ test('lifting over an empty date after dwell saves the original hours',t=>{
  assert.deepEqual(f.drops,[]);
  f.touch('touchend',240);
  assert.deepEqual(f.drops,[{id:'Lunch',day:'2035-01-12',time:'13:00–14:00'}]);
+});
+
+test('calendar drop keeps hours over lodging and checkout, but a housing choice needs an explicit target',t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ for(const [date,choice] of [['2035-01-20',false],['2035-01-23',false],['2035-01-20',true]]){
+  const f=mobileCalendarFixture(t),fixture=f.fixture;
+  if(choice)fixture.addChoice('stay');
+  fixture.add({id:'hotel',item_id:'hotel',scope_id:choice?'stay1':'root',participation:'included',
+   date_start:'2035-01-18',date_end:'2035-01-23',precision:'day',start_timezone:'Asia/Taipei'});
+  fixture.model.sources.items.find(i=>i.id==='hotel').kind='stay';
+  f.touch('touchstart',272);t.mock.timers.tick(400);
+  f.onButton();t.mock.timers.tick(450);
+  f.onDate(date,240);t.mock.timers.tick(450);
+  assert.deepEqual(f.drops,[]);
+  f.touch('touchend',240);
+  assert.deepEqual(f.messages,choice?['Выберите место в ленте']:[]);
+  assert.deepEqual(f.drops,choice?[]:[{id:'Lunch',day:date,time:'13:00–14:00'}]);
+ }
 });
 
 test('dropping on the cancel zone clears insertion and pauses autoscroll without saving',t=>{

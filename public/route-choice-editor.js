@@ -16,7 +16,12 @@ const routeItem=(s,p)=>byId(s,'items',p.item_id);
 const isEditable=item=>item&&!['done','cancelled'].includes(item.state);
 const contains=(a,b)=>a&&b&&a.start<=b.start&&a.end>=b.end;
 const intersects=(a,b)=>a&&b&&a.start<b.end&&b.start<a.end;
-const warningRows=rows=>rows.map(r=>({title:r.title,when:r.range}));
+const warningRows=rows=>rows.map(r=>r.checkout?{title:r.range+' · '+r.title}:{title:r.title,when:r.range});
+function timeProblem({day,start,duration}){
+ if(!day)return 'Укажите дату';
+ if(!validClock(start))return 'Укажите время в формате ЧЧ:ММ';
+ if(!Number.isInteger(Number(duration))||duration<1||duration>1440)return 'Укажите длительность от 1 до 1440 минут';
+}
 
 export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedOption,getReturn,getDay}){
  function optionsView(id){
@@ -34,9 +39,8 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
   show('Состав вариантов',`<div class="route-composition-list">${entries}</div><div class="route-target-create">
    ${options.length<optionLimit?btn('add-route-option',id,'Добавить вариант','quiet','plus'):'<button class="ui-button ui-button--quiet route-button" disabled>Добавить вариант</button><p class="route-caption">В одном выборе может быть не больше 10 вариантов.</p>'}</div>`);
  }
- function selectedTime(p,formElement){
-  const v=values(formElement),zone=p.start_timezone||'Asia/Taipei',endZone=p.end_timezone||zone,duration=Number(v.duration);
-  if(!v.day||!validClock(v.start)||!Number.isInteger(duration)||duration<1||duration>1440)return null;
+ function selectedTime(p,v){
+  const zone=p.start_timezone||'Asia/Taipei',endZone=p.end_timezone||zone,duration=Number(v.duration);
   const starts_at=instantInput(v.day+'T'+v.start,zone),ends_at=new Date(Date.parse(starts_at)+duration*60000).toISOString();
   return {...slotInput({precision:p.precision==='approximate'?'approximate':'exact',starts_at:v.day+'T'+v.start,
    start_timezone:zone,end_timezone:endZone}),ends_at,date_end:civil(ends_at,endZone).day,intended_duration_minutes:duration};
@@ -46,7 +50,7 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
   const duration=hasTimes(p)?Math.round((Date.parse(p.ends_at)-Date.parse(p.starts_at))/60000):p.intended_duration_minutes||60;
   const name=mode==='copy'?'Добавить в другие варианты':mode==='restore'?'Вернуть в маршрут':'Изменить время';
   const returnTo=getReturn?.();
-  let review=null,reviewTime='';
+  let review=null,reviewTime='',lastPreview='';
 
   const original=routeChoiceContext(model,p,p,mode);
   const common=original.owner?.sharedIds.has(p.item_id)||!original.owner&&original.target&&contains(original.target.range,original.range)&&!original.options.some(o=>o.conflict);
@@ -55,7 +59,9 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
   const dateSource=sourceVariant?`<p class="route-caption">Дата и время из ${sourceWorking?'рабочего ':''}варианта ${sourceVariant}</p>`:'';
   const renderFields=`${dateSource}<div class="form-columns">${input('day','Дата',from[0]||p.date_start,'date')}${input('start','Начало',from[1]||'09:00','text','inputmode="numeric" placeholder="ЧЧ:ММ" required')}</div>
    ${input('duration','Длительность, мин',duration,'number','min="1" max="1440" required')}
-   ${common&&mode==='move'?check('all_variants','Перенести во всех вариантах',true):''}<div data-route-choice-fit></div><div data-route-choice-tickets></div>
+   <div class="route-time-preview"><p class="route-caption" data-time-pending role="status" hidden>Укажите дату, время и длительность</p>
+    <div class="route-time-results">${common&&mode==='move'?check('all_variants','Перенести во всех вариантах',true):''}<div data-route-choice-fit></div><div data-route-choice-tickets></div></div>
+   </div>
    ${mode==='move'?'<div class="route-actions">'+btn('edit-advanced-slot',p.id,'Другие настройки времени','quiet','clock')+'</div>':''}`;
   const f=showForm(name,form(renderFields,mode==='restore'?'Вернуть в маршрут':'Сохранить',{cancel:true}),async fields=>{
    sync();
@@ -89,10 +95,18 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
    await stage(commands,name,after,{direct:!createWith.length,notice});
   });
   function sync(){
+   const fields=values(f),problem=timeProblem(fields);
    let data;
-   try{data=selectedTime(p,f);}catch{data=null;}
+   if(!problem){
+    try{data=selectedTime(p,fields);}catch{data=null;}
+   }
    const submit=f.querySelector('[type=submit]'),fit=f.querySelector('[data-route-choice-fit]');
-   if(!data){if(currentContext)currentContext.data=null;submit.disabled=true;return;}
+   const pending=f.querySelector('[data-time-pending]');
+   pending.hidden=Boolean(data);
+   if(!data){
+    pending.textContent=problem||'Проверьте местное время';
+    currentContext=null;submit.disabled=true;return;
+   }
    const context=routeChoiceContext(model,p,data,mode),{owner,target,options,replacing,outside,newShared,blocking,canDetach,range}=context;
    const id=target?.decision.id;
    const scopeToggle=f.elements.all_variants;
@@ -137,20 +151,31 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
    const canKeepCommon=showTargets&&mode!=='copy'&&!owner&&!splitCommon&&!replacing.length&&
     valid.length===options.length&&contains(target.range,range);
    const keepCommon=canKeepCommon&&!added&&chosen.size===options.length;
-   const focused=document.activeElement?.matches('[data-route-choice-fit] input')?{name:document.activeElement.name,value:document.activeElement.value}:null;
-   const controls=blocking.length?'':
-    (showTargets?variantTargetList(rows,selected,canKeepCommon?'Если выбраны все, пункт останется общим.':'Можно выбрать несколько.',
+   // Only collapse identical blockers. Distinct conflicts and an available new option need the full picker.
+   const first=options[0]?.conflict;
+   const commonBlock=showTargets&&newConflict&&first&&options.every(o=>!o.existing&&o.conflict?.id===first.id);
+   const hint=!selected.size&&valid.length?'Выберите хотя бы один вариант.':
+    !valid.length?(makeNew&&!makeNew.reason?'Можно добавить новый вариант.':'Нет доступных вариантов.'):
+    canKeepCommon?'Если выбраны все, пункт останется общим.':valid.length===1?'Доступен один вариант.':'Можно выбрать несколько.';
+   const controls=blocking.length||commonBlock?'':
+    (showTargets?variantTargetList(rows,selected,hint,
      {restore:mode==='restore',create:makeNew}):'')+
     (showDetach?check('detach','Вынести из выбора',detach):'')+
     (createChoice?check('create_choice','Создать выбор',create):'');
    const messages=blocking.length?routeIssueList('Это время попадает сразу в две карточки выбора',blocking,{blocking:true}):
+    commonBlock?routeIssueList('Все варианты заняты',warningRows([first]),{blocking:true,description:'Выберите другое время.'}):
     (insideEntries.length?routeIssueList('В это время уже запланировано',warningRows([...new Map(insideEntries.map(o=>[o.conflict.id,o.conflict])).values()]),{blocking:true}):'')+
-    (detach?'':routeIssueList('В выбор попадут общие события',warningRows(newShared)))+
+    (detach?'':routeIssueList(newShared.length===1?'Войдёт во все варианты':'Войдут во все варианты',warningRows(newShared)))+
     (replacing.length?routeIssueList('В отмеченных вариантах заменятся пункты',warningRows(outside.filter(o=>replacing.some(q=>q.id===o.id)))):'')+
     (showTargets&&options.some(o=>o.conflict)&&!replacing.length&&mode!=='copy'?'<p class="route-issue">В это время есть пересечения с пунктами выбора.</p>':'')+
     (createChoice?routeIssueList('В это время уже запланировано',warningRows(outside)):'');
-   fit.innerHTML=formPreview({controls,messages});
-   if(focused){[...fit.querySelectorAll('input')].find(e=>e.name===focused.name&&e.value===focused.value)?.focus({preventScroll:true});}
+   const preview=formPreview({controls,messages});
+   if(preview!==lastPreview){
+    const focused=document.activeElement?.matches('[data-route-choice-fit] input')?document.activeElement:null;
+    fit.innerHTML=preview;
+    lastPreview=preview;
+    if(focused)[...fit.querySelectorAll('input')].find(e=>e.name===focused.name&&e.value===focused.value)?.focus({preventScroll:true});
+   }
    currentContext={...context,data,showTargets,keepCommon,splitCommon};
    submit.disabled=Boolean(blocking.length||insideEntries.length||(mode==='copy'||showTargets)&&!selected.size);
 

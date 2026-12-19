@@ -189,9 +189,9 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
  }
  function calendarDrop(date){
   if(!calendarTargets.has(date)){
-   const isEmpty=!sources().placements.some(p=>p.id!==source.id&&p.archived_at==null&&p.participation==='included'&&p.date_start<=date&&(p.date_end||p.date_start)>=date);
-   const fit=isEmpty?targetFit({day:date}):null;
-   calendarTargets.set(date,fit&&!fit.noChange&&fit.status==='fits'?{fit,calendar:true}:null);
+   const fit=targetFit({day:date,calendar:true});
+   // Keep the reason so a blocked drop is explained only on release.
+   calendarTargets.set(date,fit.noChange?null:{fit,calendar:true});
   }
   return calendarTargets.get(date);
  }

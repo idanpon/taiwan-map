@@ -1,5 +1,5 @@
 import {escapeHtml as esc} from './client-runtime.js';
-import {routeIcon} from './route-ui.js';
+import {routeIcon,routeRangeText} from './route-ui.js';
 
 // Each row describes one option of the same decision, in tab order.
 export function variantTargetList(options,selected,hint='Можно выбрать несколько.',{restore=false,create=null}={}){
@@ -12,7 +12,7 @@ export function variantTargetList(options,selected,hint='Можно выбрат
    conflict?'Вариант '+number+' занят':draft?'Вариант '+number+' · новый':action+' в вариант '+number;
   const title=label+(working?' · рабочий':'');
   const caption=draft?'Появится при сохранении':detail;
-  const reason=conflict&&!existing?`<small><span class="route-target-range">${esc(conflict.range)}</span><span class="route-target-event" data-tooltip="${esc(conflict.title)}">${esc(conflict.title)}</span></small>`:
+  const reason=conflict&&!existing?`<small><span class="route-target-range">${routeRangeText(conflict.range)}</span><span class="route-target-event" data-tooltip="${esc(conflict.title)}">${esc(conflict.title)}</span></small>`:
    caption?`<small><span class="route-target-event" data-tooltip="${esc(caption)}">${esc(caption)}</span></small>`:'';
   const copy=`<span class="route-target-copy"><strong>${esc(title)}</strong>${reason}</span>`;
   if(unavailable){

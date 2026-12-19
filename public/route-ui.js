@@ -39,10 +39,11 @@ export function routeIcon(name){
  if(['ticket','clipboard-check','bed-double','landmark'].includes(name))return categoryIcon(name);
  return paths[name]?`<svg class="route-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${paths[name]}</svg>`:pilotIcon(name);
 }
+export const routeRangeText=value=>esc(value).replace(/\b\d{2}:\d{2}–\d{2}:\d{2}\b/g,'<span class="route-clock-pair">$&</span>');
 export function routeIssueList(heading,entries,{blocking=false,description=''}={}){
  if(!entries.length)return '';
  const rows=entries.map(({title,when,note})=>{
-  const time=when?`<span class="route-issue-list-time">${esc(when)}</span>`:'';
+  const time=when?`<span class="route-issue-list-time">${routeRangeText(when)}</span>`:'';
   return `<li>${time}<span>${esc(title)}</span>${note?`<span class="route-issue-list-note">${esc(note)}</span>`:''}</li>`;
  }).join('');
  return `<div class="route-issue route-issue--list"${blocking?' data-blocking="true"':''}>

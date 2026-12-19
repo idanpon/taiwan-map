@@ -1,6 +1,6 @@
 import {activeRows,byId,ref} from './route-planning-model.js';
 import {routeOptions,routeDecisionTitle,routeOptionName} from './planning-presentation.js';
-import {plannedNights,dayPhase,stayDateFields,nightRanges,nightLabel} from './planning-stay-nights.js';
+import {plannedNights,dayPhase,stayDays,stayDayLabel,stayDateFields,nightRanges,nightLabel} from './planning-stay-nights.js';
 import {civilDayStart} from './trip-timezones.js';
 import {compactWhen} from './route-time.js';
 import {choiceWindows,routePlacementWindow} from './planning-choice-windows.js';
@@ -82,29 +82,38 @@ export function routeChoiceContext(model,p,data,mode='move'){
  const replacing=target&&(owner!==target||mode==='restore')?outside.filter(q=>!contains(target.range,routeInterval(q))):[];
  const describe=q=>({id:q.id,title:byId(s,'items',q.item_id)?.title||'Пункт маршрута',range:compactWhen(q)});
  const entered=at=>includesMorning(grown,at)&&!includesMorning(target.range,at);
- const stayRows=(q,dates)=>nightRanges(dates).map(days=>({...describe(q),range:nightLabel(days)}));
- const newShared=target?outsiders.flatMap(q=>{
-  if(replacing.includes(q))return [];
-  if(byId(s,'items',q.item_id)?.kind==='stay'){
-   const days=plannedNights(q).filter(day=>entered(civilDayStart(day,q.start_timezone||model.trip.timezone)));
-   return stayRows(q,days);
+ const stayRows=(q,choice=null)=>{
+  const rows=[],nights=[];
+  const flush=()=>{
+   for(const days of nightRanges(nights))rows.push({...describe(q),range:nightLabel(days)});
+   nights.length=0;
+  };
+  for(const {date,stayPhase} of stayDays(q)){
+   const morning=civilDayStart(date,q.start_timezone||model.trip.timezone);
+   if(!entered(morning)||choice&&(includesMorning(choice.range,morning)||!sharedStayDay(s,choice,q,date,stayPhase)))continue;
+   if(stayPhase==='Выезд'){
+    flush();
+    rows.push({...describe(q),range:'Выезд '+stayDayLabel(date),checkout:true});
+   }else nights.push(date);
   }
+  flush();
+  return rows;
+ };
+ const expanding=target&&!blocking.length&&!contains(target.range,grown);
+ const newShared=expanding?outsiders.flatMap(q=>{
+  if(replacing.includes(q))return [];
+  if(byId(s,'items',q.item_id)?.kind==='stay')return stayRows(q);
   return !contains(target.range,routeInterval(q))&&contains(grown,routeInterval(q))?[describe(q)]:[];
  }):[];
  // A night can already be common outside its own choice even when the full stays differ.
- if(target&&!blocking.length&&!contains(target.range,grown)){
+ if(expanding){
   const ordinaryIds=new Set(outsiders.map(q=>q.id));
   for(const choice of windows){
    if(choice===target||choice.options.length<2||!lanes.has(choice.decision.scope_id))continue;
    const selected=choice.options.find(o=>o.id===choice.decision.working_option_id)||choice.options[0];
    for(const q of choice.members){
     if(q.scope_id!==selected.scope||ordinaryIds.has(q.id)||q.item_id===p.item_id||byId(s,'items',q.item_id)?.kind!=='stay')continue;
-    const nights=new Set(plannedNights(q));
-    const days=[...nights].filter(day=>{
-     const morning=civilDayStart(day,q.start_timezone||model.trip.timezone);
-     return entered(morning)&&!includesMorning(choice.range,morning)&&sharedStayDay(s,choice,q,day,dayPhase(nights,day));
-    });
-    newShared.push(...stayRows(q,days));
+    newShared.push(...stayRows(q,choice));
    }
   }
  }

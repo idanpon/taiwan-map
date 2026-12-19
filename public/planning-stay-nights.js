@@ -51,7 +51,8 @@ export function stayDays(p){
   return visible.map(date=>({date,stayPhase:dayPhase(dates,date)}));
 }
 const dayFormat=new Intl.DateTimeFormat('ru',{day:'numeric',month:'long',timeZone:'UTC'});
+export const stayDayLabel=day=>dayFormat.format(new Date(day));
 export function nightLabel({start,end}){
-  const first=start.slice(0,7)===end.slice(0,7)?Number(start.slice(-2)):dayFormat.format(new Date(start));
-  return first+'–'+dayFormat.format(new Date(end));
+  const first=start.slice(0,7)===end.slice(0,7)?Number(start.slice(-2)):stayDayLabel(start);
+  return first+'–'+stayDayLabel(end);
 }

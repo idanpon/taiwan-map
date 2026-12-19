@@ -72,6 +72,8 @@ export function planRouteDrop(model,p,target,zonePlan){
   return blocked('Этот пункт уже есть в выбранном варианте');
  const sameStart=decisionId===former&&(target.optionId||null)===(sourceOption||null);
  const rows=s.placements.filter(candidate=>included(s,candidate)&&candidate.id!==p.id);
+ if(target.calendar&&rows.some(r=>r.date_start<=day&&day<=(r.date_end||r.date_start)&&byId(s,'items',r.item_id)?.kind!=='stay'))
+  return blocked('Выберите место в ленте');
  const outsideRows=owner&&!decisionId?rows.filter(r=>r.item_id!==p.item_id||ownerOf(s,r)!==owner):rows;
  const forDay=row=>row&&byId(s,'items',row.item_id)?.kind!=='stay'?dayInterval(row,start,horizon,zone):null;
  const asOrdinary=id=>ordinaryRoutePlacements({...s,placements:outsideRows},id);
@@ -82,6 +84,7 @@ export function planRouteDrop(model,p,target,zonePlan){
    (instant(row.starts_at)===w.start||instant(row.ends_at)===w.end));
   return [w.id,{...w,rows:members,decisionId:w.id}];
  }));
+ if(target.calendar&&envelopes.size)return blocked('Выберите место в ленте');
  const anchor=entry=>entry?.dataset?.placement?forDay(byId(s,'placements',entry.dataset.placement)):envelopes.get(entry?.dataset?.decisionId);
  const prev=anchor(target.prev),next=anchor(target.next);
  const own=decisionId?envelopes.get(decisionId):null;
@@ -130,6 +133,7 @@ export function planRouteDrop(model,p,target,zonePlan){
   return routeTimeSlot(p,zone,a*minute,(a+duration)*minute);
  };
  const preview=slot(Math.min(original.duration,Math.floor(fit.available)));
+ if(target.calendar&&(fit.status!=='fits'||instant(preview.starts_at)!==preferredStart))return blocked('Выберите место в ленте');
  if(preview.date_start!==day)return blocked('Выберите место для начала в этот день');
  const noChange=sameStart&&!combine&&p.date_start===day&&instant(preview.starts_at)===original.start&&fit.status==='fits';
  const limit=rightLimit||leftLimit,at=rightLimit?.start||leftLimit?.end;

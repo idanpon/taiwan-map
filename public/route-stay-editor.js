@@ -336,7 +336,7 @@ export function openStayEditor({getModel,showForm,stage,getViewedOption,getDay,s
  const ranges=nightRanges(plannedNights(p));
  const segment=ranges.find(r=>r.start<=day&&day<r.end)||ranges.find(r=>r.end===day)||ranges[0];
  const title={move:'Изменить даты',copy:'Добавить в другие варианты',restore:'Вернуть в маршрут'}[mode];
- let selected,previousTarget,all,commonEnd=false,detach=false,manualDetach=false,replace=false,add=false,current,lastReplace;
+ let selected,previousTarget,all,commonEnd=false,detach=false,manualDetach=false,replace=false,add=false,current,lastReplace,lastPreview='';
  const options=()=>({start:values(f).date_start,end:values(f).date_end,segment,mode,selected,all,commonEnd,detach,replace,add,viewed:getViewedOption,fromCommon:stayContext?.fromCommon,commonDay:stayContext?.day});
  const source=stayContext?.sourceVariant?`Даты из ${stayContext.sourceWorking?'рабочего ':''}варианта ${stayContext.sourceVariant}`:stayContext?.fromCommon?'Даты из общей ленты':'';
  const context=source?`<p class="route-caption">${source}</p>`:'';
@@ -355,7 +355,12 @@ export function openStayEditor({getModel,showForm,stage,getViewedOption,getDay,s
    if(selected!==undefined||plan.available.length)selected=new Set(plan.marked);
   }
   current=plan;
-  f.querySelector('[data-stay-preview]').innerHTML=plan.invalid?routeIssueList('Проверьте даты',[{title:plan.invalid}],{blocking:true}):formPreview(plan);
+  // Blurring a typed date fires change between pointerdown and click on the next control.
+  const preview=plan.invalid?routeIssueList('Проверьте даты',[{title:plan.invalid}],{blocking:true}):formPreview(plan);
+  if(preview!==lastPreview){
+   f.querySelector('[data-stay-preview]').innerHTML=preview;
+   lastPreview=preview;
+  }
   f.querySelector('[type=submit]').disabled=Boolean(plan.invalid||plan.blocking?.length||!plan.commands?.length);
  }
  f.addEventListener('input',e=>{if(!e.target.closest('[data-stay-preview]'))sync();});
