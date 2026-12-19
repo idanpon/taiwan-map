@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {routeFixture,ref} from './route-ui-fixture.mjs';
+import {routeFixture,ref,NOW} from './route-ui-fixture.mjs';
+import {deriveSchedule} from '../public/planning-schedule.js';
 import {routeUIScenario,manualRouteDemoScenario} from './route-ui-scenario.mjs';
 import {preparePurchase} from '../public/route-purchase.js';
 import {detail,registry} from '../public/route-planning-details.js';
+import {preparationImpact} from '../public/route-preparation-view.js';
 import {ticketTimeCommands,ticketTimeReviewFields} from '../public/route-ticket-timing.js';
 import {normalizeAttachmentUrl} from '../public/route-attachment-fields.js';
 
@@ -130,6 +132,23 @@ function createPurchase(f,p){
  return {taskId:purchase.item,needId:need.need,serviceId:f.model().sources.services.find(v=>v.purchased_for_task_id===purchase.item).id};
 }
 
+test('a confirmed ticket covers its reviewed interval without releasing group move constraints',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),p=f.row('placements',ids.walk.placement);
+ const {serviceId}=createPurchase(f,p);
+ const s=f.model().sources,service=s.services.find(v=>v.id===serviceId);
+ const issues=()=>deriveSchedule(s,NOW).issues.filter(i=>i.sources.some(q=>q.id===serviceId)).map(i=>i.code);
+ assert.deepEqual(issues(),[]);
+ assert.ok(deriveSchedule(s,NOW).constraints.some(c=>c.source_id===serviceId));
+ const slot=s.placements.find(v=>v.id===p.id);
+ Object.assign(slot,shifted(p,10));
+ assert.deepEqual(issues(),['TIME_CONSTRAINT_UNKNOWN']);
+ Object.assign(slot,p);
+ assert.deepEqual(issues(),[]);
+ service.validity='exact_start';
+ service.starts_at=shifted(p,10).starts_at;
+ assert.deepEqual(issues(),['PIN_MISMATCH']);
+});
+
 test('a fileless ticket remembers multiple full intervals and restoring one closes obsolete exchange work',async t=>{
  const f=await routeFixture(t),ids=routeUIScenario(f);
  const first=f.row('placements',ids.walk.placement),{serviceId,needId}=createPurchase(f,first);
@@ -218,6 +237,30 @@ test('nonworking alternatives share the event and only the working interval has 
  assert.equal(f.row('services',serviceId).route_disposition,null);
  assert.equal(f.row('items',replacementTask).state,'done');
  assert.equal(f.model().derived.needs.find(n=>n.id===needId).status,'satisfied');
+});
+
+test('a replaced museum time no longer conflicts with a spare ticket, but still needs transfer time',async t=>{
+ const f=await routeFixture(t),ids=manualRouteDemoScenario(f);
+ const old=ids.museumTicket.service,slot=ids.museumworkshops.placement,choice=ids.morningChoice.decision;
+ const change=option_id=>f.write([f.change('decisions',choice,'choose_working',{option_id,manual_route:true})]);
+ change(ids.workshops.option);
+ const issues=()=>f.model().derived.schedule.issues.filter(i=>i.refs.some(r=>r.id===slot)).map(i=>i.code);
+ assert.ok(issues().includes('PIN_MISMATCH'));
+ const purchase=f.row('needs',ids.museumNeed.need).purchase_task_id;
+ const before=f.model(),preview=f.preview([f.change('items',purchase,'set_task_state',{state:'done'})]);
+ assert.match(preparationImpact(preview.preview,before.sources),/Нужна проверка.*не хватает 10 мин/);
+ f.apply(preview);
+ assert.ok(!issues().includes('PIN_MISMATCH'));
+ assert.ok(issues().includes('TRANSITION_BUFFER_SHORT'));
+ assert.equal(f.row('services',old).route_disposition,'follow_up');
+ const html=detail(f.model(),'service',old,true).html;
+ assert.match(html,/10:00/);
+ assert.match(html,/10:30/);
+ assert.match(html,/Подходит для варианта 1/);
+ change(ids.museums.option);
+ assert.equal(f.row('services',old).route_disposition,null);
+ assert.ok(f.model().derived.schedule.constraints.some(c=>c.source_id===old));
+ assert.ok(!f.model().derived.schedule.issues.some(i=>i.code==='TIME_CONSTRAINT_UNKNOWN'&&i.refs.some(r=>r.id===ids.museum.placement)));
 });
 
 test('the integrated demo purchase keeps the one explicitly recorded museum ticket',async t=>{

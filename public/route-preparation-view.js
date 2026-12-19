@@ -3,7 +3,8 @@ import {routeIcon as icon,pill,statePill,itemAppearance} from './route-ui.js';
 import {softRow} from './soft-row.js';
 import {preparationEdges,taskConditions,reachablePreparationItems} from './planning-preparation-graph.js';
 import {activePlacement} from './planning-readiness.js';
-import {labelFor,readinessLabels} from './planning-presentation.js';
+import {labelFor,readinessLabels,issueText} from './planning-presentation.js';
+import {placementScheduleIssues} from './route-planning-model.js';
 export const preparationStates={open:'Открыта',in_progress:'В работе',done:'Выполнена',cancelled:'Отменена'};
 export const preparationIcon=i=>icon(i.kind==='task'?'list':i.kind);
 const title=(s,id)=>labelFor(s,'item',id);
@@ -48,5 +49,9 @@ export function preparationImpact(p,s){
  const tasks=p.derived.tasks.filter(t=>{const old=p.before_derived?.tasks.find(o=>o.id===t.id);return old&&old.state===t.state&&(JSON.stringify(old.blocked_by)!==JSON.stringify(t.blocked_by)||old.applicable!==t.applicable);});
  const placements=p.derived.placements.filter(t=>{const old=p.before_derived?.placements.find(o=>o.id===t.id);return old&&old.readiness!==t.readiness;});
  if(!tasks.length&&!placements.length)return '';
- return `<section class="preparation-section"><h3>Готовность связанных записей</h3><div class="ui-list ui-soft-list">${tasks.map(t=>preparationItemRow(s,t.id,{meta:!t.applicable?'Вне рабочего маршрута':t.blocked_by.length?'Останется обязательных условий: '+t.blocked_by.length:'Открытых обязательных условий больше нет'})).join('')}${placements.map(p=>preparationItemRow(s,p.item_id,{meta:readinessLabels[p.readiness]})).join('')}</div><p class="route-caption">Их состояние выполнения не меняется автоматически.</p></section>`;
+ const readiness=pending=>{
+  const [issue]=placementScheduleIssues(p.derived.schedule,pending.id);
+  return issue?readinessLabels.needs_review+' · '+issueText(issue):readinessLabels[pending.readiness];
+ };
+ return `<section class="preparation-section"><h3>Готовность связанных записей</h3><div class="ui-list ui-soft-list">${tasks.map(t=>preparationItemRow(s,t.id,{meta:!t.applicable?'Вне рабочего маршрута':t.blocked_by.length?'Останется обязательных условий: '+t.blocked_by.length:'Открытых обязательных условий больше нет'})).join('')}${placements.map(p=>preparationItemRow(s,p.item_id,{meta:readiness(p)})).join('')}</div><p class="route-caption">Их состояние выполнения не меняется автоматически.</p></section>`;
 }

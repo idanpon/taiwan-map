@@ -1,6 +1,6 @@
 import {plannedNights} from './planning-stay-nights.js';
 import {rememberedTicketFit} from './planning-ticket-reviews.js';
-import { live, activePlacement } from './planning-readiness.js';
+import { live, activePlacement, derivePreparation } from './planning-readiness.js';
 import { boundServices, transition, canonical } from './planning-transitions.js';
 import { dayInZone } from './planning-model.js';
 import { localInstants, civilDayStart } from './trip-timezones.js';
@@ -81,7 +81,7 @@ export function scheduleIssue(code,placements,values={},sources=[],severity='war
   return {code,severity,hard,blocking:false,refs,values,sources,key:canonical({code,refs,values,sources})};
 }
 const source=c=>({type:c.type,id:c.source_id,version:c.version,rule:c.kind});
-function constraintIssues(p,constraints){
+function constraintIssues(s,p,constraints){
   const issues=[],start=at(p.starts_at),end=at(p.ends_at),duration=start!==null&&end!==null?(end-start)/minute:p.intended_duration_minutes;
   for(const c of constraints){
     if(['check_in_earliest','check_in_latest'].includes(c.kind)&&start===null||c.kind==='check_out_latest'&&end===null)continue;
@@ -96,7 +96,11 @@ function constraintIssues(p,constraints){
       if(!a||!b)unknown=true;
       else if(c.stay?a!==c.date_start||b!==c.date_end:a<c.date_start||b>c.date_end){mismatch=true;difference=1;}
     }
-    if(c.kind==='unknown')unknown=true;
+    if(c.kind==='unknown'){
+      // A checked interval resolves this warning only. Other moves still need the ticket constraint.
+      const ticket=c.type==='service'&&s.services.find(v=>v.id===c.source_id);
+      unknown=ticket?.state!=='confirmed'||rememberedTicketFit(s,p,ticket)!==1;
+    }
     if(mismatch)issues.push(scheduleIssue(c.kind==='window'?'WINDOW_VIOLATION':['min_duration','max_duration'].includes(c.kind)?'DURATION_VIOLATION':'PIN_MISMATCH',[p],{starts_at:p.starts_at,ends_at:p.ends_at,date_start:p.date_start,date_end:p.date_end,difference,constraint:c},[source(c)],'error',true));
     else if(unknown)issues.push(scheduleIssue('TIME_CONSTRAINT_UNKNOWN',[p],{constraint_id:c.id},[source(c)]));
   }
@@ -152,7 +156,7 @@ export function durationLimits(s,nodes,index,now,constraints){
     if(!gap.date_start&&!gap.date_end||incompleteIntersects(gap,node.start,next?.start||node.end))unknown=true;
     if(!gap.date_start&&!gap.date_end||incompleteIntersects(gap,node.start,boundary===null?nodes.at(-1)?.end||node.end:nodes[boundary].start))groupUnknown=true;
   }
-  const conflict=constraintIssues(p,constraints).some(i=>i.hard);
+  const conflict=constraintIssues(s,p,constraints).some(i=>i.hard);
   const format=(bounds,uncertain)=>{
     const value=bounds.length?Math.min(...bounds.map(b=>b.minutes)):null,current=(node.end-node.start)/minute;
     return {status:conflict?'conflict':uncertain?'unknown':value===null?'no_known_limit':value<current?'conflict':'bounded',approximate:bounds.some(b=>b.transition?.approximate||b.path?.some(t=>t.approximate)),max_minutes:uncertain?null:value===null?null:Math.max(0,value),
@@ -160,11 +164,21 @@ export function durationLimits(s,nodes,index,now,constraints){
   };
   return {placement_id:p.id,without_shift:format(direct,unknown),with_shift:format(group,groupUnknown)};
 }
-export function deriveSchedule(s,now){
+// Ignore an out-of-route ticket only when other tickets cover every affected unit.
+function coveredByOtherTickets(preparation,placementId,serviceId){
+  const units=preparation.needs.flatMap(n=>n.targets.filter(t=>t.placement_id===placementId).flatMap(t=>t.units))
+    .filter(u=>u.candidates.some(c=>c.service_id===serviceId));
+  return units.length>0&&units.every(u=>u.status==='satisfied'&&
+    u.candidates.every(c=>c.service_id!==serviceId||c.time!=='match'));
+}
+export function deriveSchedule(s,now,preparation){
   const {nodes,incomplete}=scheduleNodes(s),issues=[],transitions=[],constraints=[],placements=[];
   const route=resolveRoute(s);
+  const outside=new Set(s.services.filter(v=>live(v)&&v.kind!=='stay'&&v.route_disposition).map(v=>v.id));
   for(const p of s.placements.filter(p=>activePlacement(s,p))){
-    const reasons=placementConstraints(s,p,now),own=constraintIssues(p,reasons);constraints.push(...reasons);issues.push(...own);
+    const reasons=placementConstraints(s,p,now).filter(c=>c.type!=='service'||!outside.has(c.source_id)||
+      !coveredByOtherTickets(preparation??=derivePreparation(s,now),p.id,c.source_id));
+    const own=constraintIssues(s,p,reasons);constraints.push(...reasons);issues.push(...own);
     const item=s.items.find(i=>i.id===p.item_id);
     const complete=item.kind==='stay'?Boolean(p.date_start&&p.date_end):exact(p);
     if(!complete)issues.push(scheduleIssue('TIME_INCOMPLETE',[p],{precision:p.precision}));

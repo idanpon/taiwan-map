@@ -6,13 +6,16 @@ import {live,activePlacement,nights} from './planning-readiness.js';
 import {comparisonSources,scopePath,scopeActive} from './planning-scopes.js';
 import {derivePlanning} from './planning-projection.js';
 import {civil,localInstants} from './trip-timezones.js';
-import {routeDecisionTitle,routeOptions,routeOptionName} from './planning-presentation.js';
+import {routeDecisionTitle,routeOptions,routeOptionName,issueRefs} from './planning-presentation.js';
 import {sharedStayDay,choiceRanges,routeInterval} from './route-choice-actions.js';
 
 export const ref=(command,entity)=>({command,entity});
 export const byId=(s,collection,id)=>s[collection]?.find(r=>r.id===id);
 export const activeRows=(s,collection)=>s[collection].filter(live);
 
+export function placementScheduleIssues(schedule,id){
+ return schedule.issues.filter(issue=>(issue.blocking||['PIN_MISMATCH','SCHEDULE_OVERLAP','STAY_NIGHT_OVERLAP','WINDOW_VIOLATION','DURATION_VIOLATION','TIME_CONSTRAINT_UNKNOWN','LONG_TRANSFER_REVIEW','TRANSITION_OVERRIDE_STALE','TIME_LINK_VIOLATION','TRANSITION_BUFFER_SHORT','TRANSITION_CONDITION_SHORT'].includes(issue.code))&&issueRefs(issue).some(r=>r.id===id));
+}
 export function placementPreparation(s,placementId){
  const needIds=new Set(activeRows(s,'need_targets').filter(t=>t.placement_id===placementId).map(t=>t.need_id));
  const needs=activeRows(s,'needs').filter(n=>needIds.has(n.id));

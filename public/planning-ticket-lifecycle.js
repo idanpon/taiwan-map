@@ -189,7 +189,8 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
   if(!task&&!newlyActive&&!pendingBefore&&!switchedIn&&!(oldNeed&&needCovered(beforeReadiness,need.id)))continue;
   if(task?.state==='done'&&!by('need_services','need_id',need.id).length&&!pendingBefore)continue;
   const base=need.kind==='accommodation'?'Забронировать жильё':'Купить билеты';
-  const title=(base+': '+need.label).slice(0,300);
+  const ticketLabel=need.kind!=='accommodation'&&/^билеты?(?=\s|$)/iu.test(need.label);
+  const title=(ticketLabel?'Купить '+need.label.replace(/^Б/,'б'):base+': '+need.label).slice(0,300);
   const replacement=createItem(nextId('items','ticket-purchase-'),null,{kind:'task',title,task_activation:'linked_needs'});
   add('need_tasks','ticket-purchase-link-',{need_id:need.id,task_id:replacement.id,relation:'produce'});
   need.purchase_task_id=replacement.id;mark('needs',need);

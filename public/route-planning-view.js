@@ -10,7 +10,7 @@ import {routeIcon as icon,routeRangeText,pill,pills,statePill,readinessPill,item
 import {dateLabel,monthDays} from './planning-model.js';
 import {live} from './planning-readiness.js';
 import {decisionActive} from './planning-scopes.js';
-import {byId,viewedModel,preparationRows,calendarFacts,placementPreparation,bookingServices,ticketRequirements,routeDayGroups,groupRouteEntries,routeDateSource} from './route-planning-model.js';
+import {byId,viewedModel,preparationRows,calendarFacts,placementPreparation,placementScheduleIssues,bookingServices,ticketRequirements,routeDayGroups,groupRouteEntries,routeDateSource} from './route-planning-model.js';
 import {softRow} from './soft-row.js';
 import {serviceStateLabels,when,labelFor,issueText,issueRefs,routeDecisionTitle,routeOptionName} from './planning-presentation.js';
 export const btn=actionButton;
@@ -35,7 +35,7 @@ export function issuesHtml(issues,s,current=null){
  }).join('');
 }
 export function placementStatus(model,p){
- const scheduleIssues=model.derived.schedule.issues.filter(issue=>(issue.blocking||['PIN_MISMATCH','SCHEDULE_OVERLAP','STAY_NIGHT_OVERLAP','WINDOW_VIOLATION','DURATION_VIOLATION','TIME_CONSTRAINT_UNKNOWN','LONG_TRANSFER_REVIEW','TRANSITION_OVERRIDE_STALE','TIME_LINK_VIOLATION','TRANSITION_BUFFER_SHORT','TRANSITION_CONDITION_SHORT'].includes(issue.code))&&issueRefs(issue).some(r=>r.id===p.id));
+ const scheduleIssues=placementScheduleIssues(model.derived.schedule,p.id);
  const status=scheduleIssues.length?'needs_review':model.derived.placements.find(d=>d.id===p.id)?.readiness||'needs_review';
  const constraints=model.derived.schedule.constraints.filter(c=>c.placement_id===p.id);
  return {scheduleIssues,status,pinned:constraints.some(c=>['fixed_start','fixed_interval','date_range'].includes(c.kind))};
