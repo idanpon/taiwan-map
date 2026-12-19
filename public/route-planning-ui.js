@@ -1,7 +1,7 @@
 import {newRequestId,fileHash} from './browser-crypto.js';
 import {installRouteVisitSwipe} from './route-visit-swipe.js';
 import {installRouteMoreMenu} from './route-more-menu.js';
-import {changeSummary,routeCompositionSummary} from './route-change-summary.js';
+import {changeSummary,routeCompositionSummary,acknowledgementGroups,bookingImpactText} from './route-change-summary.js';
 import {mountPdfPreview} from './route-pdf-preview.js';
 import {routeIcon as icon,entityHeading,iconBadge,disclosure,pill,visitResults,visitResultActions} from './route-ui.js';
 import {createPreparationEditors} from './route-preparation-editors.js';
@@ -17,7 +17,7 @@ import {byId,activeRows,viewedModel,commandVersionTarget,excludedRoutePlacements
 import {detail,registry} from './route-planning-details.js';
 import {createRouteChoiceEditor} from './route-choice-editor.js';
 import {createRouteEditors} from './route-planning-editors.js';
-import {presentChanges,visibleChangeField,sourceLabels,labelFor,when,issueText,issueRefs,collectionLabels} from './planning-presentation.js';
+import {presentChanges,visibleChangeField,sourceLabels,labelFor,when,issueRefs,collectionLabels} from './planning-presentation.js';
 import {reminderCard} from './planning-reminders-ui.js';
 import {createTimeReview} from './planning-time-ui.js';
 import {derivePlanning} from './planning-projection.js';
@@ -447,15 +447,22 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   let detailedChanges=changeList;
   if(stayDatePlacements.size)detailedChanges=changes.length?disclosure('Другие изменения',changeList,{count:changes.length}):'';
   else if(summary||decisionPreview||preparationOnly)detailedChanges=disclosure('Все изменения',changeList,{count:changes.length});
-  const acknowledgements=p.allowed_acknowledgements.map((key,i)=>`<label class="route-ack"><input type="checkbox" data-route-ack="${i}"><span>Я учитываю: ${esc(issueText(p.issues.find(i=>i.key===key)||{code:key}))}</span></label>`).join('');
-  const acknowledgementGroup=decisionPreview&&acknowledgements?`<fieldset class="route-preview-acknowledgements"><legend>Подтверждения</legend>${acknowledgements}</fieldset>`:acknowledgements;
+  const groups=acknowledgementGroups(p,s);
+  const acknowledgements=groups.map(({details,label},i)=>{
+   const list=details.length?`<ul>${details.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>`:'';
+   return `${list}<label class="route-ack"><input type="checkbox" data-route-ack="${i}"><span>${esc(label)}</span></label>`;
+  }).join('');
+  const acknowledgementGroup=acknowledgements&&(decisionPreview||p.allowed_acknowledgements.length>1)?`<fieldset class="route-preview-acknowledgements"><legend>${groups.length===1?'Подтверждение':'Подтверждения'}</legend>${acknowledgements}</fieldset>`:acknowledgements;
   setHeading(preview,draft.title,{icon:icon(p.can_apply?'check':'alert'),label:'Предпросмотр изменений',tone:p.can_apply?'accent':'warning'});preview.querySelector('[data-route-back]').hidden=true;
-  previewContent.innerHTML=`${extra}${!p.can_apply?pill('Сначала устраните конфликт','danger','lock'):''}<p>Проверьте результат перед сохранением. Брони у поставщиков не меняются автоматически.</p>${preparationPreview(draft.commands,model.sources)}${preparationOnly?preparationImpact(p,s):''}${(p.decision_effects||[]).map(d=>`<section class="preparation-section"><h3>Связанные места</h3>${d.effects.map(e=>`<p><strong>${esc(e.name)}</strong> · ${e.before.hidden!==e.after.hidden?(e.after.hidden?'Будет скрыто':'Вернётся на карту'):'Видимость сохранена'}${e.before.status_id!==e.after.status_id?' · Статус: '+esc(({want:'Хотим посетить',maybe:'Под вопросом',visited:'Посетили'})[e.after.status_id]||'Без статуса'):''}</p>`).join('')}${d.warnings.map(w=>`<p class="route-issue">${esc(w)}</p>`).join('')}</section>`).join('')}${summary}${detailedChanges}${visibleIssues.length?section('Проверки и ограничения',issuesHtml(visibleIssues,s)):''}${otherIssues.length?disclosure('Другие предупреждения маршрута',issuesHtml(otherIssues,s),{count:otherIssues.length}):''}${p.route_impact?.bookings?.length?section('Реальные брони сохраняются',p.route_impact.bookings.map(b=>`<p>${esc(labelFor(s,'service',b.service_id))}${b.lost_nights.length?' · Не используются ночи: '+esc(b.lost_nights.join(', ')):''}</p>`).join('')):''}${(p.groups||[]).filter(g=>g.nearest_start).map(g=>`<p>Ближайшее начало с учётом закрепления: ${esc(when({at:g.nearest_start,timezone:byId(model.sources,'placements',g.placement_id)?.start_timezone}))} ${btn('group-suggestion',g.placement_id,'Проверить этот перенос')}</p>`).join('')}${p.groups?.length?'<p class="muted">Групповой перенос учитывает примерный запас по прямой дистанции. Проверьте маршрут.</p>':''}${p.reminder_impact?.mine?.length||p.reminder_impact?.others_count?'<p>Будут пересчитаны связанные личные напоминания. Отправленные повторно не отправляются.</p>':''}${acknowledgementGroup}<div class="route-actions"><button type="button" class="ui-button ui-button--primary route-button" data-route-apply>${icon('check')}<span>${applyLabel}</span></button>${btn('refresh-preview','','Обновить предпросмотр')}</div>`;
+  previewContent.innerHTML=`${extra}${!p.can_apply?pill('Сначала устраните конфликт','danger','lock'):''}<p>Проверьте результат перед сохранением. Брони у поставщиков не меняются автоматически.</p>${preparationPreview(draft.commands,model.sources)}${preparationOnly?preparationImpact(p,s):''}${(p.decision_effects||[]).map(d=>`<section class="preparation-section"><h3>Связанные места</h3>${d.effects.map(e=>`<p><strong>${esc(e.name)}</strong> · ${e.before.hidden!==e.after.hidden?(e.after.hidden?'Будет скрыто':'Вернётся на карту'):'Видимость сохранена'}${e.before.status_id!==e.after.status_id?' · Статус: '+esc(({want:'Хотим посетить',maybe:'Под вопросом',visited:'Посетили'})[e.after.status_id]||'Без статуса'):''}</p>`).join('')}${d.warnings.map(w=>`<p class="route-issue">${esc(w)}</p>`).join('')}</section>`).join('')}${summary}${detailedChanges}${visibleIssues.length?section('Проверки и ограничения',issuesHtml(visibleIssues,s)):''}${otherIssues.length?disclosure('Другие предупреждения маршрута',issuesHtml(otherIssues,s),{count:otherIssues.length}):''}${p.route_impact?.bookings?.length?section('Реальные брони сохраняются',p.route_impact.bookings.map(b=>`<p>${esc(bookingImpactText(b,s))}</p>`).join('')):''}${(p.groups||[]).filter(g=>g.nearest_start).map(g=>`<p>Ближайшее начало с учётом закрепления: ${esc(when({at:g.nearest_start,timezone:byId(model.sources,'placements',g.placement_id)?.start_timezone}))} ${btn('group-suggestion',g.placement_id,'Проверить этот перенос')}</p>`).join('')}${p.groups?.length?'<p class="muted">Групповой перенос учитывает примерный запас по прямой дистанции. Проверьте маршрут.</p>':''}${p.reminder_impact?.mine?.length||p.reminder_impact?.others_count?'<p>Будут пересчитаны связанные личные напоминания. Отправленные повторно не отправляются.</p>':''}${acknowledgementGroup}<div class="route-actions"><button type="button" class="ui-button ui-button--primary route-button" data-route-apply>${icon('check')}<span>${applyLabel}</span></button>${btn('refresh-preview','','Обновить предпросмотр')}</div>`;
   previewError.textContent='';if(!preview.open)preview.showModal();preview.querySelector('.ui-overlay-body').scrollTop=0;preview.querySelector('h2').focus({preventScroll:true});
-  const b=previewContent.querySelector('[data-route-apply]'),sync=()=>{b.disabled=!p.can_apply||previewContent.querySelectorAll('[data-route-ack]:checked').length!==p.allowed_acknowledgements.length;};sync();previewContent.querySelectorAll('[data-route-ack]').forEach(x=>x.onchange=sync);b.onclick=apply;
+  const b=previewContent.querySelector('[data-route-apply]'),checks=[...previewContent.querySelectorAll('[data-route-ack]')];
+  const sync=()=>{b.disabled=!p.can_apply||checks.some(x=>!x.checked);};
+  sync();checks.forEach(x=>x.onchange=sync);
+  b.onclick=()=>{if(draft?.preview===p)apply({acknowledgements:checks.filter(x=>x.checked).flatMap(x=>groups[x.dataset.routeAck].keys)});};
  }
- async function apply({direct=false}={}){
-  if(busy||!draft?.preview.can_apply)return;const acknowledgements=(direct?[]:[...previewContent.querySelectorAll('[data-route-ack]:checked')]).map(x=>draft.preview.allowed_acknowledgements[Number(x.dataset.routeAck)]);if(acknowledgements.length!==draft.preview.allowed_acknowledgements.length)return;
+ async function apply({direct=false,acknowledgements=[]}={}){
+  if(busy||!draft?.preview.can_apply||acknowledgements.length!==draft.preview.allowed_acknowledgements.length)return;
   setBusy(true);const b=previewContent.querySelector('[data-route-apply]');if(b)b.disabled=true;
   try{
    let receipt;try{receipt=await post('/api/planning/changesets/'+draft.id+'/apply',{version:draft.version,fingerprint:draft.preview.fingerprint,idempotency_key:draft.idempotency_key,acknowledgements});}catch(e){if(!e.status||e.status>=500){const status=await api('/api/planning/changesets/'+draft.id);if(status.result)receipt=status.result;else throw e;}else throw e;}

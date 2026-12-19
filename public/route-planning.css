@@ -78,8 +78,8 @@
 .route-card-open:focus-visible { outline-offset:-3px; }
 .route-card-open:active { background:var(--ui-press-layer); }
 @media(hover:hover) and (pointer:fine) { :where(:root:not([data-ui-touch])) .route-card-open:hover:not(:active) { background:var(--ui-hover-layer); } }
-.route-time { display:inline-flex; align-items:center; flex-wrap:wrap; gap:var(--ui-space-1); font-size:var(--ui-text-caption); color:var(--ui-text-muted); font-variant-numeric:tabular-nums; line-height:1.5; overflow-wrap:anywhere; }
-.route-time svg { width:14px; height:14px; flex:none; }
+.route-time { display:inline-flex; align-items:flex-start; max-inline-size:100%; gap:var(--ui-space-1); font-size:var(--ui-text-caption); color:var(--ui-text-muted); font-variant-numeric:tabular-nums; line-height:1.5; overflow-wrap:anywhere; }
+.route-time svg { width:14px; height:14px; flex:none; margin-block-start:calc(.75em - 7px); }
 .route-shared-option { color:var(--ui-text); font-weight:500; }
 .route-shared-option>svg { color:var(--ui-accent); }
 .route-readiness { display:flex; gap:var(--ui-space-1) var(--ui-space-2); align-items:center; justify-content:space-between; flex-wrap:wrap; border-top:1px solid var(--ui-border-panel); padding:var(--ui-space-1) var(--ui-space-2); font-size:var(--ui-text-caption); }
@@ -334,9 +334,10 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
  margin-block:0;
 }
 .route-decision-preview .route-issue>.route-actions { margin-block:var(--ui-space-2) 0; }
-.route-sheet .route-preview-acknowledgements { margin:0; border:0; padding:0; }
-.route-sheet .route-preview-acknowledgements>legend { padding:0; }
-.route-preview-acknowledgements>.route-ack { margin:0; min-height:var(--ui-control); padding-block:var(--ui-space-2); }
+.route-sheet .route-preview-acknowledgements { display:grid; gap:var(--ui-space-2); min-inline-size:0; margin:0; border:0; padding:0; }
+.route-sheet .route-preview-acknowledgements>legend { padding:0 0 var(--ui-space-2); }
+.route-preview-acknowledgements>ul { display:grid; gap:var(--ui-space-2); margin:0; padding-inline-start:var(--ui-space-4); overflow-wrap:anywhere; }
+.route-preview-acknowledgements>.route-ack { margin:0; min-height:24px; padding:0; overflow-wrap:anywhere; }
 .planning-model-3 .planner-heading { display:grid; align-items:center; gap:4px 8px; position:relative; z-index:5; }
 .planning-model-3 :is(.planner-title-row,.planner-heading-actions,.planner-trip-summary) { display:contents; }
 .planning-model-3 #planning-trip-edit { min-width:0; width:auto; padding:4px var(--ui-space-1); color:var(--ui-accent); font-size:var(--ui-text-caption); text-align:start; }

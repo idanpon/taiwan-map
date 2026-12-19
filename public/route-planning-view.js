@@ -6,7 +6,7 @@ import {purchaseKind,purchaseTask,purchaseTitle} from './route-purchase.js';
 import {compactWhen} from './route-time.js';
 import {preparationItemRow} from './route-preparation-view.js';
 import {escapeHtml as esc} from './client-runtime.js';
-import {routeIcon as icon,pill,pills,statePill,readinessPill,itemAppearance,iconBadge,actionButton,sharedOptionLabel,visitResultActions,visitResults} from './route-ui.js';
+import {routeIcon as icon,routeRangeText,pill,pills,statePill,readinessPill,itemAppearance,iconBadge,actionButton,sharedOptionLabel,visitResultActions,visitResults} from './route-ui.js';
 import {dateLabel,monthDays} from './planning-model.js';
 import {live} from './planning-readiness.js';
 import {decisionActive} from './planning-scopes.js';
@@ -19,9 +19,17 @@ export const section=(title,html)=>`<section class="route-section"><h3>${esc(tit
 export function issuesHtml(issues,s,current=null){
  const symbols={placement:'visit',item:'clipboard-check',service:'ticket',booking:'ticket',decision:'decision',option:'decision',need:'clipboard-check'};
  return issues.map(issue=>{
-  const links=issueRefs(issue).filter(r=>!current||r.type!==current.type||r.id!==current.id)
-   .map(r=>btn('open',r.type+':'+r.id,esc(labelFor(s,r.type,r.id)),'quiet',symbols[r.type]||'link')).join('');
-  return `<div class="route-issue" ${issue.blocking?'data-blocking="true"':''}><p class="route-issue-title">${icon(issue.blocking?'alert':'info')}<span>${esc(issueText(issue))}</span></p>${links?`<div class="route-actions">${links}</div>`:''}</div>`;
+  const refs=issueRefs(issue);
+  const need=refs.find(r=>r.type==='need'),target=refs.find(r=>r.type==='placement');
+  const lodging=need&&target&&byId(s,'needs',need.id)?.kind==='accommodation';
+  const duplicate=lodging&&labelFor(s,'need',need.id)===labelFor(s,'placement',target.id);
+  const message=lodging&&({NEED_MISSING:'Нужна бронь',NEED_PARTIAL:'Бронь покрывает проживание лишь частично'})[issue.code]||issueText(issue);
+  const links=refs.filter(r=>!current||r.type!==current.type||r.id!==current.id).map(r=>{
+   const title=duplicate&&r===need?'Подготовка':labelFor(s,r.type,r.id);
+   const stay=r.type==='placement'&&byId(s,'items',byId(s,'placements',r.id)?.item_id)?.kind==='stay';
+   return btn('open',r.type+':'+r.id,esc(title),'quiet',stay?'bed-double':symbols[r.type]||'link');
+  }).join('');
+  return `<div class="route-issue" ${issue.blocking?'data-blocking="true"':''}><p class="route-issue-title">${icon(issue.blocking?'alert':'info')}<span>${esc(message)}</span></p>${links?`<div class="route-actions">${links}</div>`:''}</div>`;
  }).join('');
 }
 export function placementStatus(model,p){
@@ -64,7 +72,7 @@ export function placementCard(model,p,{compact=false,shared=false,stayPhase='',d
  const appearance=itemAppearance(s,i,p);
  const visit=i.kind==='visit'&&!compact;
  const result=visit&&['done','cancelled'].includes(i.state)?visitResults[i.state]:null;
- const time=`<span class="route-time">${stayPhase?esc(stayPhase):icon('clock')+esc(compactWhen(p))}</span>`;
+ const time=`<span class="route-time">${stayPhase?esc(stayPhase):icon('clock')+'<span>'+routeRangeText(compactWhen(p))+'</span>'}</span>`;
  const timing=result?`<span class="route-visit-meta">${time}<span class="route-visit-mark" data-result="${i.state}">${icon(result.icon)}${result.label}</span></span>`:time;
  const actions=visit&&allowed?`<div class="route-visit-actions" inert role="group" aria-label="Отметить посещение">${visitResultActions(p.id,i.state,{iconOnly:true})}</div>`:'';
  const start=p.date_start||p.date_end,end=p.date_end||start;

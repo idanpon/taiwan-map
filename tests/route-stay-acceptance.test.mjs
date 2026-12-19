@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import {routeFixture,ref} from './route-ui-fixture.mjs';
 import {routeUIScenario,extendedStayScenario} from './route-ui-scenario.mjs';
 import {addRouteOptionCommands,choiceRanges,moveRouteCommands,routeChoiceContext} from '../public/route-choice-actions.js';
-import {changeSummary} from '../public/route-change-summary.js';
+import {changeSummary,acknowledgementGroups,bookingImpactText} from '../public/route-change-summary.js';
 import {stayPlan} from '../public/route-stay-editor.js';
 import {plannedNights,stayDays,bookedNights,stayDateFields} from '../public/planning-stay-nights.js';
 import {routeDayGroups,slotInput,viewedModel} from '../public/route-planning-model.js';
-import {placementCard,routeHtml} from '../public/route-planning-view.js';
+import {placementCard,routeHtml,issuesHtml} from '../public/route-planning-view.js';
 const date=n=>'2035-01-'+String(n).padStart(2,'0');
 const segment={start:date(4),end:date(7)};
 test('shortening a planned stay preserves supplier dates and restores coverage after reload',async t=>{
@@ -115,6 +115,39 @@ test('housing shares daytime with visits; an occupied night locks an entire copy
  const html=routeHtml(f.model(),{focusDay:date(4),allowed:true});assert.match(html,/data-stay-day="2035-01-07"/);
 });
 
+test('one checkbox covers both hotel changes while an unrelated warning still requires consent',()=>{
+ const hotel=(id,start,end)=>({id,item_id:id,date_start:date(start),date_end:date(end)});
+ const s={items:[{id:'p',title:'Парк'},{id:'r',title:'Река'}],placements:[hotel('p',6,9),hotel('r',9,11)],
+  services:[{...hotel('a',6,8),booking_id:'one'},{...hotel('b',8,11),booking_id:'two'},{...hotel('c',6,8),booking_id:'two'}]};
+ const warning=(key,placement_id,source_id)=>({key,code:'PIN_MISMATCH',values:{constraint:{placement_id,source_id,stay:true,kind:'date_range',type:'service'}}});
+ const issues=[warning('river','r','b'),{key:'other',code:'PIN_MISMATCH'},warning('park','p','a')];
+ const groups=keys=>acknowledgementGroups({issues,allowed_acknowledgements:keys},s);
+ const [pair,other]=groups(['river','other','park']);
+ assert.deepEqual(pair,{keys:['river','park'],details:['Парк · По плану 6–9 января, по брони 6–8 января','Река · По плану 9–11 января, по брони 8–11 января'],label:'Учитываю изменения по обеим броням'});
+ assert.deepEqual(other.keys,['other']);
+ assert.deepEqual(groups(['river','other']).map(g=>g.keys),[['river'],['other']]);
+ issues.push(warning('same','p','c'));
+ assert.deepEqual(groups(['river','same']).map(g=>g.keys),[['river'],['same']]);
+});
+test('checkout can meet a daytime choice, but extending across it shows the actual windows in order',async t=>{
+ const f=await routeFixture(t),ids=extendedStayScenario(f);
+ const park=f.row('placements',ids.parkHotel.placement);
+ const plan=(start,end,opts={})=>stayPlan(f.model(),park,{start:date(start),end:date(end),segment:{start:date(14),end:date(17)},...opts});
+ const edge=plan(14,21,{replace:true});
+ assert.deepEqual(edge.blocking,[]);
+ assert.equal(f.preview(edge.commands).preview.can_apply,true);
+ for(const result of [plan(14,22),plan(23,24)]){
+  assert.deepEqual(result.commands,[]);
+  assert.match(result.messages.replace(/<[^>]+>/g,''),/14–17 января[\s\S]*Где остановиться[\s\S]*21 января · 10:00–13:00[\s\S]*Маршрут последнего дня/);
+  assert.doesNotMatch(result.messages,/21–22 января/);
+ }
+ const conflict=plan(14,22,{commonEnd:true});
+ assert.deepEqual(conflict.commands,[]);
+ assert.match(conflict.messages,/18–22 января[\s\S]*Отель у реки/);
+ assert.doesNotMatch(conflict.messages,/В общей ленте|два выбора/);
+ assert.equal(conflict.replaceKey,null);
+ assert.equal(plan(14,17,{end:''}).invalid,'Укажите дату выезда');
+});
 test('an extension can remain common or replace only the selected nights with one supplier record',async t=>{
  const f=await routeFixture(t),ids=extendedStayScenario(f);
  const source=()=>f.row('placements',ids.parkHotel.placement);
@@ -126,6 +159,15 @@ test('an extension can remain common or replace only the selected nights with on
  assert(preview.preview.can_apply);
  f.apply(preview);
  const m=f.model(),river=m.sources.placements.filter(p=>p.item_id===ids.riverHotel.item&&p.participation==='included');
+ const mismatch=preview.preview.issues.find(i=>i.code==='PIN_MISMATCH'&&preview.preview.allowed_acknowledgements.includes(i.key));
+ assert.equal(acknowledgementGroups(preview.preview,m.sources).find(g=>g.keys.includes(mismatch.key)).label,'Отель у реки · По плану 19–23 января, по брони 18–23 января');
+ assert.match(issuesHtml([mismatch],m.sources),/Даты проживания отличаются от дат брони/);
+ const missing=preview.preview.issues.find(i=>i.code==='NEED_MISSING'&&i.refs.need_id===ids.parkHotelNeed.need);
+ const warning=issuesHtml([missing],m.sources);
+ assert.match(warning,/Нужна бронь[\s\S]*Подготовка[\s\S]*Отель у парка/);
+ assert.equal(warning.split('Отель у парка').length,2);
+ const impact=preview.preview.route_impact.bookings.find(b=>b.service_id===ids.riverService.service);
+ assert.equal(bookingImpactText(impact,m.sources),'Проживание у реки · Бронь на 18–19 января больше не нужна');
  const {html}=changeSummary(preview.preview,m.sources);
  assert.match(html,/<h4>Отель у парка<\/h4>[\s\S]*<h4>Отель у реки<\/h4>/);
  assert.equal(river.length,3);

@@ -1,9 +1,9 @@
 import {live,matchPlace} from './planning-readiness.js';
-import {plannedNights,nights,nextDay,nightRanges,nightLabel,stayDateFields,setStayDates,bookedNights} from './planning-stay-nights.js';
+import {plannedNights,nights,nextDay,nightRanges,nightLabel,stayDayLabel,stayDateFields,setStayDates,bookedNights} from './planning-stay-nights.js';
 import {choiceRanges,draftRouteOption,moveRouteCommands,routeInterval,sameRoutePlaces} from './route-choice-actions.js';
 import {choiceWindows,validateChoiceWindows,validateManualRoutePlacements} from './planning-choice-windows.js';
 import {byId,ref} from './route-planning-model.js';
-import {civilDayStart} from './trip-timezones.js';
+import {civil,civilDayStart} from './trip-timezones.js';
 import {compactWhen} from './route-time.js';
 import {input,form,values,formPreview,check} from './route-planning-forms.js';
 import {variantTargetList} from './route-variant-targets.js';
@@ -17,6 +17,18 @@ const rangeRows=(days,title,note)=>nightRanges(days).map(range=>({when:nightLabe
 const covered=(days,subset)=>subset.length&&subset.every(day=>days.includes(day));
 const same=(a,b)=>a.length===b.length&&a.every((value,index)=>value===b[index]);
 const containsNight=(range,day)=>range.start<=day&&day<range.end;
+
+// The gap between a stay and its new dates can cross a choice even when no new night is inside it.
+function choiceProblem(s,windows,zone){
+ const rows=windows.toSorted((a,b)=>a.start-b.start).map(({id,start,end})=>{
+  const a=civil(start,zone),b=civil(end,zone);
+  const when=a.day===b.day?stayDayLabel(a.day)+' · '+a.time+'–'+b.time:
+   a.time==='00:00'&&b.time==='00:00'?nightLabel({start:a.day,end:b.day}):
+   stayDayLabel(a.day)+' '+a.time+' — '+stayDayLabel(b.day)+' '+b.time;
+  return {title:byId(s,'items',id).title,when};
+ });
+ return {title:rows.length===2?'Эти даты затрагивают два выбора':'Эти даты затрагивают несколько выборов',rows};
+}
 
 function linkedStayChanges(s,owner,p,{segment,start,end,commonDay}){
  let anchor=commonDay;
@@ -51,7 +63,10 @@ function linkedStayProblem(s,changes,zone){
   validateChoiceWindows(s,projected,zone);
   validateManualRoutePlacements(s,projected,ids,ids);
  }catch(error){
-  if(error.code==='ROUTE_CHOICE_OVERLAP')return {title:'Эти даты затрагивают два выбора',rows:error.refs.map(ref=>({title:byId(s,'items',ref.id).title}))};
+  if(error.code==='ROUTE_CHOICE_OVERLAP'){
+   const windows=choiceWindows(projected,zone).filter(w=>error.refs.some(r=>r.id===w.id));
+   return choiceProblem(s,windows,zone);
+  }
   if(error.code!=='STAY_NIGHT_OVERLAP')throw error;
   const [edited,other]=error.refs;
   const {before,after,index}=changed.get(edited.id);
@@ -104,7 +119,8 @@ function changedSharedRows(s,choice,updates,draft,common){
 export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=false,commonEnd=false,detach=false,replace=false,add=false,viewed,fromCommon=false,commonDay}){
  const s=model.sources,item=byId(s,'items',p.item_id),zone=p.start_timezone||model.trip.timezone||'Asia/Taipei';
  const slice=nights(start,end),original=plannedNights(p),old=segment?nights(segment.start,segment.end):original;
- if(!slice.length)return {invalid:'Выезд должен быть позже заселения'};
+ if(!start||!end)return {invalid:!start?'Укажите дату заселения':'Укажите дату выезда'};
+ if(!slice.length)return {invalid:start>=end?'Выезд должен быть позже заселения':'Проверьте диапазон дат проживания'};
  if(mode==='copy'&&!covered(original,slice))return {invalid:'Выберите ночи, которые уже есть в исходном варианте'};
  const nowRange=ds=>({start:civilDayStart(ds[0],zone),end:civilDayStart(nightRanges(ds).at(-1).end,zone)});
  const single=day=>nowRange([day]);
@@ -165,7 +181,8 @@ export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=fal
  if(extension)controls.push(check('common_end','Продлить в общей ленте',commonEnd));
  if(canDetach)controls.push(check('detach','Вынести из выбора',detach));
  if(blockedChoices.length){
-  warn('Эти даты затрагивают два выбора',blockedChoices.map(c=>({title:byId(s,'items',c.decision.id).title,when:label(slice.filter(d=>overlap(single(d),c.range)))})),'Выберите другой диапазон',true);
+  const problem=choiceProblem(s,blockedChoices.map(c=>c.range),zone);
+  warn(problem.title,problem.rows,'Выберите другие даты, чтобы границы выборов не пересекались.',true);
   return {controls:controls.join(''),messages:messages.join(''),blocking,commands:[],commonAcross,canDetach,originalConflict,marked,available:available.map(o=>o.id),optionKey:target?.decision.id||'',replaceKey:null,opened};
  }
  const foreign=targets.filter(c=>c!==target);
@@ -179,7 +196,7 @@ export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=fal
  if(showTargets&&!ids.size&&!passive)blocking.push('Выберите хотя бы один доступный вариант');
  const targetedConflict=linkedEdit?[]:options.filter(o=>o.conflict&&(ids.has(o.id)||takeCommon&&target.members.some(q=>q.scope_id===o.scope&&q.item_id!==item.id&&byId(s,'items',q.item_id).kind==='stay'&&stayConflict(q,external).length)));
  warn('Ночи уже заняты в варианте',targetedConflict.map(o=>({title:o.conflict.title,when:o.conflict.range,note:'Вариант '+o.number})),'',true);
- const replaceKey=JSON.stringify([ownConflict.map(q=>[q.id,stayConflict(q,slice)]),[...ids]]);
+ const replaceKey=replacement?JSON.stringify([ownConflict.map(q=>[q.id,stayConflict(q,slice)]),[...ids]]):null;
  if(replacement){
   for(const o of options.filter(o=>!ids.has(o.id))){
    const displaced=target.members.filter(q=>q.scope_id===o.scope&&byId(s,'items',q.item_id).kind==='stay');
@@ -189,10 +206,10 @@ export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=fal
   const which=options.filter(o=>ids.has(o.id)).map(o=>o.number).join(', ');
   controls.push(check('replace','Заменить жильё в '+(which.includes(',')?'вариантах ':'варианте ')+which,replace));
   warn(replace?'Замена жилья':'На эти ночи уже есть жильё',ownConflict.flatMap(q=>{
-   const ds=stayConflict(q,slice);return [...rangeRows(ds,item.title,'В выбранных вариантах'),...rangeRows(ds,byId(s,'items',q.item_id).title,'В остальных вариантах')];
+   const ds=stayConflict(q,slice);return [...rangeRows(ds,item.title,(ids.size===1?'Вариант ':'Варианты ')+which),...rangeRows(ds,byId(s,'items',q.item_id).title,'В остальных вариантах')];
   }),'Даты брони у поставщика сохранятся',!replace);
  }else if(!linkedEdit)warn('На эти ночи уже есть жильё',conflictRows(otherRoot,slice),'Измените даты проживания',true);
- if(takeCommon||canDetach&&detach||passive)warn('В общей ленте',rangeRows(takeCommon?external:canDetach&&detach?slice:slice.filter(day=>!targets.some(c=>overlap(single(day),c.range))),item.title));
+ if(!blocking.length&&(takeCommon||canDetach&&detach||passive))warn('В общей ленте',rangeRows(takeCommon?external:canDetach&&detach?slice:slice.filter(day=>!targets.some(c=>overlap(single(day),c.range))),item.title));
  if(owner&&mode==='copy'&&target.range&&options.every(o=>o.existing||ids.has(o.id))){
   const other=target.members.filter(q=>q.item_id!==p.item_id&&!target.sharedIds.has(q.item_id));
   const hull=other.flatMap(q=>{const i=byId(s,'items',q.item_id);const ds=plannedNights(q);
@@ -202,7 +219,7 @@ export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=fal
   warn('Вернутся в общую ленту',rangeRows(slice.filter(edge),item.title));
  }
  const internal=takeCommon?affected.filter(day=>!external.includes(day)):affected;
- if(owner&&!linkedEdit&&internal.length&&!detach)warn(allMode?'Во всех вариантах':'Новые ночи в варианте '+(options.find(o=>o.id===opened?.id)?.number||1),rangeRows(internal,item.title));
+ if(!blocking.length&&owner&&!linkedEdit&&internal.length&&!detach)warn(allMode?'Во всех вариантах':'Новые ночи в варианте '+(options.find(o=>o.id===opened?.id)?.number||1),rangeRows(internal,item.title));
  const commands=[];
  const updatedStays=new Map(),addedNights=new Set();
  const optionScopes=new Map(options.map(o=>[o.id,o.scope]));

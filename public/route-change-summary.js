@@ -1,9 +1,43 @@
 import {ticketUseSummary} from './route-ticket-review.js';
 import {compactWhen} from './route-time.js';
 import {escapeHtml as esc} from './client-runtime.js';
-import {when,labelFor,serviceStateLabels,routeOptions} from './planning-presentation.js';
-import {nightRanges,plannedNights} from './planning-stay-nights.js';
+import {when,labelFor,serviceStateLabels,routeOptions,isStayBookingMismatch,issueText} from './planning-presentation.js';
+import {nightRanges,nightLabel,plannedNights,bookedNights} from './planning-stay-nights.js';
 import {routeIcon as icon,iconBadge,pill,pills,itemAppearance} from './route-ui.js';
+
+const rangesText=days=>nightRanges(days).map(nightLabel).join(', ');
+export function bookingImpactText(booking,s){
+ const title=labelFor(s,'service',booking.service_id);
+ return booking.lost_nights.length?title+' · Бронь на '+rangesText(booking.lost_nights)+' больше не нужна':title;
+}
+
+function acknowledgement(issue,s){
+ if(isStayBookingMismatch(issue)){
+  const {placement_id,source_id}=issue.values.constraint;
+  const placement=s.placements.find(p=>p.id===placement_id),service=s.services.find(v=>v.id===source_id);
+  if(placement&&service){
+   const nights=plannedNights(placement),plan=rangesText(nights),booked=rangesText(bookedNights(service));
+   const name=labelFor(s,'placement',placement_id);
+   const detail=plan&&booked?'По плану '+plan+', по брони '+booked:issueText(issue);
+   return {key:issue.key,booking:service.booking_id,first:nights[0]||'',label:name+' · '+detail};
+  }
+ }
+ return {key:issue.key,label:'Я учитываю: '+issueText(issue)};
+}
+
+export function acknowledgementGroups(preview,s){
+ const rows=preview.allowed_acknowledgements.map(key=>acknowledgement(preview.issues.find(i=>i.key===key)||{key,code:key},s));
+ const stays=rows.filter(row=>row.booking);
+ const pair=stays.length===2&&stays[0].booking!==stays[1].booking;
+ return rows.flatMap(row=>{
+  if(pair&&row.booking){
+   if(row!==stays[0])return [];
+   const details=stays.toSorted((a,b)=>a.first.localeCompare(b.first)).map(stay=>stay.label);
+   return [{keys:stays.map(stay=>stay.key),details,label:'Учитываю изменения по обеим броням'}];
+  }
+  return [{keys:[row.key],details:[],label:row.label}];
+ });
+}
 
 function timeShiftTimes(before,after){
  return `<div class="route-shift-times"><div><small>Сейчас</small><span>${esc(before)}</span></div>${icon('transport')}<div><small>После переноса</small><span>${esc(after)}</span></div></div>`;
