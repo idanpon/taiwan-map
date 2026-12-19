@@ -21,9 +21,11 @@ export function issuesHtml(issues,s,current=null){
  return issues.map(issue=>{
   const refs=issueRefs(issue);
   const need=refs.find(r=>r.type==='need'),target=refs.find(r=>r.type==='placement');
-  const lodging=need&&target&&byId(s,'needs',need.id)?.kind==='accommodation';
+  const kind=need&&target&&byId(s,'needs',need.id)?.kind;
+  const lodging=kind==='accommodation',ticket=kind==='transport'||kind==='admission';
   const duplicate=lodging&&labelFor(s,'need',need.id)===labelFor(s,'placement',target.id);
-  const message=lodging&&({NEED_MISSING:'Нужна бронь',NEED_PARTIAL:'Бронь покрывает проживание лишь частично'})[issue.code]||issueText(issue);
+  const message=lodging&&({NEED_MISSING:'Нужна бронь',NEED_PARTIAL:'Бронь покрывает проживание лишь частично'})[issue.code]||
+   ticket&&({NEED_MISSING:'Нужны билеты',NEED_PARTIAL:'Не хватает билетов',NEED_MISMATCH:'Билет не подходит для этого пункта'})[issue.code]||issueText(issue);
   const links=refs.filter(r=>!current||r.type!==current.type||r.id!==current.id).map(r=>{
    const title=duplicate&&r===need?'Подготовка':labelFor(s,r.type,r.id);
    const stay=r.type==='placement'&&byId(s,'items',byId(s,'placements',r.id)?.item_id)?.kind==='stay';
@@ -153,10 +155,12 @@ function routeDecisionCard(s,{row,options,option,branch},{focusDay,filtered,allo
  const arrow=(direction,target,symbol,label)=>navButton('view-option',row.id+':'+(target?.id||''),symbol,label,
   `data-option-direction="${direction}" ${target?'':'disabled'}`);
  const workingLabel=workingIndex<0?'Рабочий вариант не выбран':'Рабочий вариант · '+(workingIndex+1);
- const optionScope=option&&s.scopes.find(sc=>live(sc)&&sc.option_id===option.id);
- const emptyOption=optionScope&&!choiceHasOwnPlacements(s,row.id,optionScope.id);
+ const emptyCandidate=canAct&&!isWorking&&!accepted&&!filtered&&!branch.length;
+ const optionScope=emptyCandidate&&s.scopes.find(sc=>live(sc)&&sc.option_id===option.id);
+ const freeTime=optionScope&&!choiceHasOwnPlacements(s,row.id,optionScope.id);
+ const emptyText=filtered?'Нет пунктов по этому фильтру.':freeTime?'В этом варианте время останется свободным.':'В этом варианте пока нет пунктов.';
  const action=canAct?(isWorking?(accepted||!decisionActive(s,original)?'':btn('accept',row.id,'Утвердить','primary','')):
-  accepted?btn('reopen',row.id,'Пересмотреть','quiet',''):btn('working',row.id+':'+option.id,emptyOption?'Оставить время свободным':'Сделать рабочим','soft','')):'';
+  accepted?btn('reopen',row.id,'Пересмотреть','quiet',''):btn('working',row.id+':'+option.id,'Сделать рабочим','soft','')):'';
  const composition=canAct?`<button type="button" class="ui-button ui-button--quiet ui-button--icon route-button" aria-label="Состав вариантов" title="Состав вариантов" data-route-action="route-composition" data-id="${esc(row.id)}">${icon('sliders')}</button>`:'';
  const tabs=options.length>1?`<div class="route-option-tabs" role="tablist" aria-labelledby="${esc(headingId)}">${options.map((candidate,i)=>
   `<button type="button" class="ui-button ui-button--quiet route-button route-nav-button" role="tab" id="${esc(tabId(candidate.id))}" aria-controls="${esc(panelId)}" aria-selected="${i===index}" tabindex="${i===index?0:-1}" data-route-action="view-option" data-id="${esc(row.id+':'+candidate.id)}" aria-label="${routeOptionName(i+1)}${i===workingIndex?(accepted?', рабочий, утверждён':', рабочий'):''}" ${i===workingIndex?'data-working':''}><span class="planning-day-number">${i+1}</span></button>`
@@ -167,7 +171,7 @@ function routeDecisionCard(s,{row,options,option,branch},{focusDay,filtered,allo
  const navigation=tabs?`<div class="route-option-navigation">${arrow('previous',previous,'left','Предыдущий вариант')}${tabs}${arrow('next',next,'right','Следующий вариант')}</div>`:'';
  const swipe=options.length>1?` data-route-swipe="${esc(row.id)}" data-prev="${esc(previous?.id||'')}" data-next="${esc(next?.id||'')}"`:'';
  const panel=option?`<div class="route-option-viewport" id="${esc(panelId)}" ${tabs?`role="tabpanel" aria-labelledby="${esc(tabId(option.id))}"`:''}>
-  ${days||`<p class="route-caption">${filtered?'Нет пунктов по этому фильтру.':'В этом варианте пока нет пунктов.'}</p>`}
+  ${days||`<p class="route-caption">${emptyText}</p>`}
  </div>`:'<p class="route-decision-empty route-caption">Вариантов пока нет</p>';
  return `<section class="route-decision" data-decision-id="${esc(row.id)}" aria-labelledby="${esc(headingId)}"${swipe}><header>
   <div class="route-decision-heading">${iconBadge({icon:icon('decision'),tone:'decision'})}<div>

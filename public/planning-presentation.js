@@ -1,4 +1,5 @@
 import {dateLabel} from './planning-model.js';
+import {nightLabel,nightRanges} from './planning-stay-nights.js';
 import { civil } from './trip-timezones.js';
 
 export const entityCollections={item:'items',task:'items',placement:'placements',need:'needs',service:'services',booking:'bookings',decision:'decisions',option:'options',document:'documents',deadline:'deadlines',place:'places',scope:'scopes',constraint:'constraints'};
@@ -57,7 +58,11 @@ export function issueText(issue){
  if(v.required_minutes!=null)facts.push(`нужно ${v.required_minutes} мин`);
  if(v.overlap_minutes!=null)facts.push(`пересечение ${Math.ceil(v.overlap_minutes)} мин`);
  if(v.distance_m!=null)facts.push(`${(v.distance_m/1000).toLocaleString('ru',{maximumFractionDigits:1})} км по прямой`);
- if(v.lost_nights?.length)facts.push('не используются ночи: '+v.lost_nights.join(', '));
+ if(v.lost_nights?.length){
+  const dates=nightRanges(v.lost_nights).map(nightLabel).join(', ');
+  if(issue.code==='ROUTE_BOOKING_IMPACT')return 'Бронь на '+dates+' сохранится, хотя в плане '+(v.lost_nights.length===1?'этой ночи':'этих ночей')+' больше нет';
+  facts.push('Не нужны ночи '+dates);
+ }
  return title+(facts.length?' · '+facts.join(' · '):'');
 }
 export function issueRefs(issue){

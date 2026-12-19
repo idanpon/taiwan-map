@@ -112,10 +112,14 @@ export function changeSummary(preview,sources){
   .filter(c=>sources.needs.some(n=>n.purchase_task_id===c.id)||sources.services.some(service=>service.route_disposition==='follow_up'&&
    sources.service_tasks.some(link=>link.archived_at==null&&link.service_id===service.id&&link.task_id===c.id)))
   .map(c=>({title:c.after.title,description:'Появится задача',tone:'warning'}));
- const unusedTickets=choiceChanges.length?(preview.route_impact?.bookings||[]).filter(b=>b.needs_action).map(b=>({
+ const stayTasks=preview.changes.filter(c=>c.collection==='items'&&!c.before&&c.after?.state==='open'&&
+  sources.service_tasks.some(l=>l.archived_at==null&&l.task_id===c.id&&l.stay_followup_json))
+  .map(c=>({title:c.after.title,description:'Появится задача',tone:'warning',symbol:'bed-double'}));
+ const unusedTickets=choiceChanges.length?(preview.route_impact?.bookings||[]).filter(b=>b.needs_action&&
+  !sources.services.some(service=>service.id===b.service_id&&service.kind==='stay')).map(b=>({
   title:labelFor(sources,'service',b.service_id),description:'Билет останется в реестре',symbol:'archive'
  })):[];
- return {html:services+shifts+stays.html+ticketUseSummary([...exchangeTasks,...ticketTasks,...unusedTickets]),stayDatePlacements:stays.placementIds};
+ return {html:services+shifts+stays.html+ticketUseSummary([...exchangeTasks,...ticketTasks,...stayTasks,...unusedTickets]),stayDatePlacements:stays.placementIds};
 }
 
 export function routeCompositionSummary(command,before,after){

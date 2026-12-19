@@ -558,6 +558,13 @@ test('a timed decision follows earlier appointments and stays available when its
  assert.deepEqual(rows(m)[1].branch.map(entry=>entry.row.id),[ids.museum.placement]);
  assert.deepEqual(rows(viewedModel(m,choices)).map(entry=>entry.row.id),[ids.earlier.placement,ids.decision.decision]);
  assert.deepEqual(rows(viewedModel(m,choices))[1].branch,[]);
+ const empty=routeHtml(m,{focusDay,choices,allowed:true});
+ assert.match(empty,/data-route-action="working"[^>]*>[^]*?Сделать рабочим/);
+ assert.match(empty,/В этом варианте время останется свободным\./);
+ assert.doesNotMatch(empty,/Оставить время свободным/);
+ const filtered=routeHtml(m,{focusDay,choices,allowed:true,search:'Музей'});
+ assert.match(filtered,/Нет пунктов по этому фильтру/);
+ assert.doesNotMatch(filtered,/время останется свободным/);
 });
 
 test('calendar counts visits and transport while showing confirmed nights separately',async t=>{
