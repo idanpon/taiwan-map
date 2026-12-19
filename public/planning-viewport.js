@@ -30,10 +30,32 @@ export function installPlanningLayout({canvas,topbar,topButton,window}){
  const routeDesktop=window.matchMedia('(width > 1000px)');
  const topButtonDistance=360,revealDistance=48,hideDistance=24;
  let scroller=null,showTopButton=false,turningPoint=0;
+ let routeWidth=0,routeOffset=0,routeDates=[];
  const isWide=()=>scroller?.dataset.planningScroller==='unified'?routeDesktop.matches:desktop.matches;
+ function alignRoute(wide,width){
+  // Measure date headings only after a render or a width change, never per scroll.
+  const top=scroller.getBoundingClientRect().top-(wide?scroller.scrollTop:0);
+  const dates=[...scroller.querySelectorAll('.route-agenda .route-date')].map(node=>node.getBoundingClientRect().top-top);
+  if(routeWidth&&routeOffset>0&&dates.length===routeDates.length){
+   // Keep the nearest date at its previous distance from the fixed controls.
+   const distance=y=>Math.abs(y-routeOffset);
+   const index=routeDates.reduce((best,y,i)=>distance(y)<distance(routeDates[best])?i:best,0);
+   const offset=routeOffset+(dates.length?dates[index]-routeDates[index]:0);
+   if(wide)scroller.scrollTop=offset;
+   else window.scrollTo({top:window.scrollY+top-topbar.offsetHeight+offset,behavior:'instant'});
+   showTopButton=false;
+  }
+  routeDates=dates;
+  routeWidth=width;
+ }
  function updateScroll(trackDirection=false){
   if(!scroller){showTopButton=false;topButton.hidden=true;return}
-  const wide=isWide();
+  const unified=scroller.dataset.planningScroller==='unified';
+  const width=unified?window.innerWidth:0;
+  const resized=unified&&width!==routeWidth;
+  // WebKit can reset the outgoing scroll area before notifying the media query.
+  const wide=resized?window.getComputedStyle(scroller).overflowY==='auto':isWide();
+  if(resized){alignRoute(wide,width);trackDirection=false}
   const edge=wide?scrollFade(scroller.scrollTop,scroller.clientHeight,scroller.scrollHeight):{top:0,bottom:0};
   scroller.style.setProperty('--planning-fade-top',edge.top+'px');
   scroller.style.setProperty('--planning-fade-bottom',edge.bottom+'px');
@@ -45,6 +67,7 @@ export function installPlanningLayout({canvas,topbar,topButton,window}){
   // Safari can report positions beyond the scroll range during rubber-banding.
   const position=Math.min(Math.max(0,rawPosition),Math.max(0,area.scrollHeight-area.clientHeight));
   const distance=wide?position:topbar.offsetHeight-scroller.getBoundingClientRect().top+position-rawPosition;
+  if(unified)routeOffset=Math.max(0,distance);
   if(distance<topButtonDistance){
    showTopButton=false;
    turningPoint=position;
@@ -83,6 +106,7 @@ export function installPlanningLayout({canvas,topbar,topButton,window}){
   scroller?.removeEventListener('scroll',handleScroll);observer.disconnect();
   const previous=scroller?.dataset.planningScroller;
   scroller=canvas.querySelector('[data-planning-scroller]');
+  routeWidth=0;
   if(previous!==scroller?.dataset.planningScroller)showTopButton=false;
   scroller?.addEventListener('scroll',handleScroll,{passive:true});
   observer.observe(canvas);observer.observe(topbar);

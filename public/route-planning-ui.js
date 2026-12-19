@@ -174,6 +174,18 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   strip.toggleAttribute('data-scroll-before',strip.scrollLeft>1);
   strip.toggleAttribute('data-scroll-after',strip.scrollLeft+strip.clientWidth<strip.scrollWidth-1);
  }
+ // The strip also changes width when the sidebar is dragged or the action label changes.
+ const optionStrips=new ResizeObserver(entries=>{
+  for(const {target:strip} of entries){
+   const tab=strip.querySelector('[aria-selected=true]');
+   if(tab&&strip.clientWidth&&strip.scrollWidth>strip.clientWidth){
+    const bounds=strip.getBoundingClientRect(),selected=tab.getBoundingClientRect();
+    if(selected.left<bounds.left)strip.scrollLeft+=selected.left-bounds.left;
+    else if(selected.right>bounds.right)strip.scrollLeft+=selected.right-bounds.right;
+   }
+   syncOptionTabFade(strip);
+  }
+ });
  function setVisibleDay(day){
   display.visibleDay=day;
   const button=canvas.querySelector('[data-route-action=calendar]');
@@ -236,6 +248,8 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   closeMoreMenu();
   visitSwipe.close();
   manualMove.beforeRender();
+  const stripOffsets=new Map([...canvas.querySelectorAll('.route-option-tabs')].map(strip=>[strip.getAttribute('aria-labelledby'),strip.scrollLeft]));
+  optionStrips.disconnect();
   canvas.innerHTML=routeHtml(model,{...display,choices,prepMode,allowed});
   canvas.classList.add('route-canvas');
   divider=canvas.querySelector('#route-sidebar-divider');
@@ -249,10 +263,10 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   syncScrollerFocus(newScroller);
   newScroller.scrollTop=top;
   canvas.querySelector('.route-prep-scroll').scrollTop=sideTop;
-  for(const tab of canvas.querySelectorAll('.route-option-tabs [aria-selected=true]')){
-   const strip=tab.parentElement,tabBounds=tab.getBoundingClientRect(),stripBounds=strip.getBoundingClientRect();
-   strip.scrollLeft+=tabBounds.left<stripBounds.left?tabBounds.left-stripBounds.left:Math.max(0,tabBounds.right-stripBounds.right);
-   syncOptionTabFade(strip);
+  for(const strip of canvas.querySelectorAll('.route-option-tabs')){
+   const offset=stripOffsets.get(strip.getAttribute('aria-labelledby'));
+   if(offset)strip.scrollLeft=offset;
+   optionStrips.observe(strip);
   }
   let control;
   if(focus?.routeFilter)control=canvas.querySelector(`[data-route-filter="${CSS.escape(focus.routeFilter)}"]`);
@@ -729,7 +743,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    open(type,id,{routeContext});
    break;
   }
- },reset(){epoch++;closeMoreMenu();stopSidebarResize?.();stopSidebarResize=null;stopCalendar?.();stopCalendar=null;calendarRowAdjustment=0;divider?.remove();divider=null;widthOwner.style.removeProperty('--sidebar-width-factor');visitSwipe.close();optionSwipe.cancel();dateSwipe.cancel();manualMove.reset();clearTimeout(refreshTimer);model=null;display={};choices={};prepMode='trip';draft=null;preparationEditors.reset();fileNames.clear();stack=[];setDirty(false);setBusy(false);discard.close();filePreview.close();preview.close();inspector.close();dialog.close();canvas.classList.remove('route-canvas');}};
+ },reset(){epoch++;optionStrips.disconnect();closeMoreMenu();stopSidebarResize?.();stopSidebarResize=null;stopCalendar?.();stopCalendar=null;calendarRowAdjustment=0;divider?.remove();divider=null;widthOwner.style.removeProperty('--sidebar-width-factor');visitSwipe.close();optionSwipe.cancel();dateSwipe.cancel();manualMove.reset();clearTimeout(refreshTimer);model=null;display={};choices={};prepMode='trip';draft=null;preparationEditors.reset();fileNames.clear();stack=[];setDirty(false);setBusy(false);discard.close();filePreview.close();preview.close();inspector.close();dialog.close();canvas.classList.remove('route-canvas');}};
 }
 const fieldNames={previous_item_id:'Предыдущий шаг',next_item_id:'Зависимая задача',selected_option_id:'Выбранный вариант',title:'Название',description:'Описание',note:'Заметка',state:'Состояние',label:'Название',kind:'Тип',priority:'Приоритет',assignee_id:'Ответственный',date_start:'Дата начала',date_end:'Дата окончания',starts_at:'Начало',ends_at:'Окончание',start_timezone:'Пояс начала',end_timezone:'Пояс окончания',precision:'Точность',part_of_day:'Часть дня',intended_duration_minutes:'Длительность, мин',order_key:'Порядок',commitment:'Утверждение времени',participation:'Участие',item_id:'Запись',placement_id:'Пункт',need_id:'Потребность',task_id:'Задача',service_id:'Услуга',booking_id:'Бронь',document_id:'Документ',option_id:'Вариант',decision_id:'Решение',working_option_id:'Рабочий вариант',accepted_option_id:'Принятый вариант',resolution:'Решение',provider_name:'Поставщик',reference:'Номер брони',category:'Категория',source_urls:'Источники',source_url:'Источник',validity:'Условия времени',capacity_units:'Количество',required_units:'Требуется единиц',allocated_units:'Используется единиц',unit_type:'Единицы',terms_json:'Условия',criteria_json:'Условия готовности',scope_id:'Участок',activation_scope_id:'Область подготовки',task_activation:'Применимость задачи',owner_scope_id:'Общий участок',owner_decision_id:'Владелец вариантов',archived_at:'Архивировано',completed_at:'Выполнено',at:'Момент',local_date:'Дата',timezone:'Часовой пояс',mode:'Способ',origin:'Источник срока',selection:'Выбор',role:'Роль места',place_id:'Место',label_snapshot:'Название места',expected_version:'Версия',relation:'Связь',required_task_id:'Блокирующая задача',required_option_id:'Необходимый вариант',other_option_id:'Другой вариант',reason:'Причина',external_url:'Ссылка',replaces_document_id:'Предыдущая версия',replaces_service_id:'Предыдущая услуга',asset_id:'Загруженный файл',hold_expires_at:'Временная бронь до',arrival_lead_minutes:'Прибыть заранее, мин',exit_allowance_minutes:'После окончания, мин',use_mode:'Использование',context_note:'Пояснение',lifecycle:'Актуальность',minimum_minutes:'Минимальный интервал',minutes:'Минуты',route_checked:'Маршрут проверен',from_placement_id:'От пункта',to_placement_id:'До пункта',action:'Действие',cancellation_policy:'Отмена',change_policy:'Изменения',notes:'Условия',min_duration_minutes:'Минимальная длительность',max_duration_minutes:'Максимальная длительность'};
 const valueNames={order:'Связь по порядку',required:'Обязательная задача',file:'Файл',link:'Внешняя ссылка',open:'Открыто',in_progress:'В работе',done:'Выполнено',cancelled:'Отменено',confirmed:'Подтверждено',held:'Временная бронь',pending:'Ожидает подтверждения',used:'Использовано',superseded:'Заменено',tentative:'Предварительно',approved:'Утверждено',included:'Включено',excluded:'Исключено',exact:'Точное',approximate:'Примерное',day:'Дата',unscheduled:'Без даты',exact_start:'Фиксировано начало',exact_interval:'Фиксирован интервал',date_range:'Диапазон дат',open_window:'Допустимое окно',unknown:'Неизвестно',active:'Требуется',retired:'Больше не требуется',waived:'Отказались',visit:'Посещение',task:'Подготовка',stay:'Проживание',transport:'Транспорт',decision:'Решение',accepted:'Принято',normal:'Обычный',person:'Человек',room:'Номер',group:'Группа',unspecified:'Не указаны',admission:'Вход',accommodation:'Проживание',exclusive:'Одно использование',shared:'Многоразовое',chosen:'Выбрано',candidate:'Кандидат',allowed:'Разрешено',forbidden:'Запрещено'};
