@@ -1,4 +1,4 @@
-import {byId} from './route-planning-model.js';
+import {byId,occursOnDay} from './route-planning-model.js';
 import {fitRouteDrop} from './route-drop-target.js';
 import {civil,civilDayStart,localInstants,minute,zoneAt} from './trip-timezones.js';
 import {transition} from './planning-transitions.js';
@@ -27,7 +27,7 @@ export function dropDecision(s,p){
 }
 
 function dayInterval(p,start,end,zone){
- if(p.date_start&&p.date_start>civil(end-1,zone).day||p.date_end&&p.date_end<civil(start,zone).day)return null;
+ // A neighbouring trip may use different local dates for the same instant.
  const planned=span(p);
  if(planned)return planned.end>start&&planned.start<end?{start:planned.start,end:planned.end,rows:[p]}:null;
  if(p.date_start&&p.date_start<=civil(end-1,zone).day&&(p.date_end||p.date_start)>=civil(start,zone).day){
@@ -41,10 +41,10 @@ function minuteBoundary(s,from,to,now){
  const relation=transition(s,from,to,now);
  return relation.approximate?relation.mandatory_minutes:relation.required_minutes??relation.mandatory_minutes;
 }
-function routeTimeSlot(p,zone,start,end){
- const date_start=civil(start,zone).day,date_end=civil(end,zone).day;
+function routeTimeSlot(p,zone,endZone,start,end){
+ const date_start=civil(start,zone).day,date_end=civil(end,endZone).day;
  return {date_start,date_end,starts_at:new Date(start).toISOString(),ends_at:p.ends_at?new Date(end).toISOString():null,
-  start_timezone:zone,end_timezone:zone,precision:p.precision==='approximate'?'approximate':'exact',part_of_day:null,
+  start_timezone:zone,end_timezone:endZone,precision:p.precision==='approximate'?'approximate':'exact',part_of_day:null,
   intended_duration_minutes:(end-start)/minute};
 }
 export function planRouteDrop(model,p,target,zonePlan){
@@ -53,9 +53,14 @@ export function planRouteDrop(model,p,target,zonePlan){
  if(!day||day==='9999')return blocked('Выберите день для переноса');
  if(!original)return blocked('Уточните время и длительность пункта');
  const clock=civil(original.start,p.start_timezone||'Asia/Taipei').time;
- const zone=zonePlan?.changes?.length?zoneAt(Date.parse(day+'T12:00:00Z'),zonePlan).zone:p.start_timezone||'Asia/Taipei';
+ const transport=byId(s,'items',p.item_id)?.kind==='transport';
+ const zone=zonePlan?.changes?.length&&!(transport&&p.start_timezone)
+  ?zoneAt(Date.parse(day+'T12:00:00Z'),zonePlan).zone:p.start_timezone||'Asia/Taipei';
+ const endZone=transport&&p.end_timezone||zone;
  const start=civilDayStart(day,zone),dayEnd=civilDayStart(shiftRouteDate(day,1),zone);
- const crossing=p.date_end&&p.date_start?Math.max(0,(Date.parse(p.date_end)-Date.parse(p.date_start))/86400000):0;
+ // The window is measured in departure-zone days, not in airport dates.
+ const lastDay=transport?civil(original.end,zone).day:p.date_end;
+ const crossing=lastDay&&p.date_start?Math.max(0,(Date.parse(lastDay)-Date.parse(p.date_start))/86400000):0;
  const horizon=crossing?civilDayStart(shiftRouteDate(day,1+crossing),zone):dayEnd;
  const preferred=localInstants(day,clock,zone);
  if(preferred.length!==1&&day!==p.date_start)return blocked('Уточните местное время в редакторе');
@@ -72,7 +77,10 @@ export function planRouteDrop(model,p,target,zonePlan){
   return blocked('Этот пункт уже есть в выбранном варианте');
  const sameStart=decisionId===former&&(target.optionId||null)===(sourceOption||null);
  const rows=s.placements.filter(candidate=>included(s,candidate)&&candidate.id!==p.id);
- if(target.calendar&&rows.some(r=>r.date_start<=day&&day<=(r.date_end||r.date_start)&&byId(s,'items',r.item_id)?.kind!=='stay'))
+ if(target.calendar&&rows.some(r=>{
+  const item=byId(s,'items',r.item_id);
+  return item&&item.kind!=='stay'&&(occursOnDay(r,item,day)||dayInterval(r,start,dayEnd,zone));
+ }))
   return blocked('Выберите место в ленте');
  const outsideRows=owner&&!decisionId?rows.filter(r=>r.item_id!==p.item_id||ownerOf(s,r)!==owner):rows;
  const forDay=row=>row&&byId(s,'items',row.item_id)?.kind!=='stay'?dayInterval(row,start,horizon,zone):null;
@@ -130,7 +138,10 @@ export function planRouteDrop(model,p,target,zonePlan){
  if(fit.status==='blocked'||fit.start*minute>=dayEnd)return blocked('Здесь нет подходящего промежутка');
  const slot=(duration=original.duration)=>{
   const a=fit.status==='short'&&preferredStart/ minute>fit.start&&!paired?fit.end-duration:fit.start;
-  return routeTimeSlot(p,zone,a*minute,(a+duration)*minute);
+  const data=routeTimeSlot(p,zone,endZone,a*minute,(a+duration)*minute);
+  // An estimated duration is not a confirmed arrival date.
+  if(transport&&!p.ends_at)data.date_end=p.date_end?shiftRouteDate(p.date_end,(Date.parse(data.date_start)-Date.parse(p.date_start))/86400000):null;
+  return data;
  };
  const preview=slot(Math.min(original.duration,Math.floor(fit.available)));
  if(target.calendar&&(fit.status!=='fits'||instant(preview.starts_at)!==preferredStart))return blocked('Выберите место в ленте');

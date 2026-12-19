@@ -428,9 +428,10 @@ dialog.ui-overlay::backdrop { background: var(--ui-backdrop); }
 .ui-soft-row-main { display:flex; width:100%; min-width:0; min-height:76px; padding:12px; border:0; border-radius:inherit; gap:12px; align-items:center; background:transparent; color:var(--ui-text); font:inherit; text-align:left; text-decoration:none; cursor:pointer; }
 .ui-soft-row-main:is(:hover,:active,:focus-visible),.ui-soft-row-main :is(strong,span) { text-decoration:none; }
 .ui-soft-row:has(>button:focus-visible) { background:var(--ui-hover-layer); }
-.ui-soft-row:has(.ui-soft-row-main:active) { background:var(--ui-press-layer); }
+div.ui-soft-row-main { cursor:default; }
+.ui-soft-row:has(.ui-soft-row-main:not(div):active) { background:var(--ui-press-layer); }
 @media(hover:hover) and (pointer:fine) {
- :where(:root:not([data-ui-touch])) .ui-soft-row:hover:not(:has(.ui-soft-row-main:active)) { background:var(--ui-hover-layer); }
+ :where(:root:not([data-ui-touch])) .ui-soft-row:hover:not(:has(.ui-soft-row-main:active,div.ui-soft-row-main)) { background:var(--ui-hover-layer); }
 }
 .ui-soft-row-main:focus-visible { outline-offset:-3px; }
 .ui-soft-row-icon { flex:none; width:32px; height:32px; display:grid; place-items:center; border-radius:50%; border:0; background:var(--ui-surface-icon); color:var(--ui-text-muted); }

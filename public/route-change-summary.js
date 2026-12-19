@@ -110,7 +110,8 @@ export function changeSummary(preview,sources){
  const moves=placements.filter(c=>!stays.placementIds.has(c.id)&&['starts_at','ends_at','date_start','date_end','precision'].some(k=>c.before[k]!==c.after[k]));
  const shifts=shiftSection('Изменение времени',moves.map(c=>{
   const item=items.get(c.after.item_id);
-  return `<article class="route-shift"><header>${iconBadge(itemAppearance(sources,item,c.after))}<h4>${esc(item?.title||'Пункт маршрута')}</h4></header>${timeShiftTimes(compactWhen(c.before),compactWhen(c.after))}</article>`;
+  const format={transport:item?.kind==='transport'};
+  return `<article class="route-shift"><header>${iconBadge(itemAppearance(sources,item,c.after))}<h4>${esc(item?.title||'Пункт маршрута')}</h4></header>${timeShiftTimes(compactWhen(c.before,format),compactWhen(c.after,format))}</article>`;
  }));
  const exchangeTasks=preview.changes.filter(c=>c.collection==='reschedule_requests'&&c.after?.state==='open').map(c=>{
   const task=sources.items.find(i=>i.id===c.after.task_id);
@@ -160,7 +161,7 @@ export function routeCompositionSummary(command,before,after){
  const excluded=finishes||command.type==='archive_option'?
   [...new Set(included.filter(p=>oldScopes.has(p.scope_id)&&!retained.has(p.item_id)).map(p=>p.item_id))]:[];
  const title=finishes?'В общей ленте':'В рабочем варианте';
- const list=rows.filter(p=>items.has(p.item_id)).map(p=>`<li><strong>${esc(items.get(p.item_id).title)}</strong><small>${esc(compactWhen(p))}</small></li>`).join('');
+ const list=rows.filter(p=>items.has(p.item_id)).map(p=>`<li><strong>${esc(items.get(p.item_id).title)}</strong><small>${esc(compactWhen(p,{transport:items.get(p.item_id).kind==='transport'}))}</small></li>`).join('');
  const hidden=excluded.filter(id=>items.has(id)).map(id=>`<li>${esc(items.get(id).title)}</li>`).join('');
  return `<section class="route-section"><h3>${title}</h3>${list?'<ul class="route-preview-route-list">'+list+'</ul>':'<p>Время останется свободным.</p>'}</section>`+
   (hidden?`<section class="route-section"><h3>В исключённых пунктах</h3><ul class="route-preview-route-list">${hidden}</ul></section>`:'');

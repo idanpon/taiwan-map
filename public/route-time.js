@@ -7,15 +7,25 @@ export function shortZone(zone,at){
   return name+' · '+offset;
  }catch{return zone||'Asia/Taipei';}
 }
-export function compactWhen(row,{year=false}={}){
+export function compactWhen(row,{year=false,transport=false}={}){
  if(!row)return 'Без даты';
  const prefix=row.precision==='approximate'?'Около ':'';
  try{
+  if(transport&&Boolean(row.starts_at)!==Boolean(row.ends_at)){
+   const endpoint=(at,date,zone)=>{
+    if(!at)return (date?dayLabel(date,year)+' · ':'')+'время уточняется';
+    const local=civil(Date.parse(at),zone);
+    return dayLabel(local.day,year)+' · '+prefix.toLowerCase()+local.time+' · '+shortZone(zone,at);
+   };
+   const zone=row.start_timezone||'Asia/Taipei';
+   return endpoint(row.starts_at,row.date_start,zone)+' → '+endpoint(row.ends_at,row.date_end,row.end_timezone||zone);
+  }
   if(row.starts_at){
    const z=row.start_timezone||row.event_timezone||'Asia/Taipei',endZone=row.end_timezone||z,a=civil(Date.parse(row.starts_at),z),b=row.ends_at?civil(Date.parse(row.ends_at),endZone):null;
    if(!b||a.day===b.day&&z===endZone)return prefix+dayLabel(a.day,year)+' · '+a.time+(b?'–'+b.time:'')+' · '+shortZone(z,row.starts_at);
    return prefix+dayLabel(a.day,year)+' · '+a.time+' · '+shortZone(z,row.starts_at)+' → '+dayLabel(b.day,year)+' · '+b.time+' · '+shortZone(endZone,row.ends_at);
   }
+  if(transport&&!row.date_start&&row.date_end)return 'Прибытие · '+dayLabel(row.date_end,year);
   if(row.date_start)return prefix+dayLabel(row.date_start,year)+(row.date_end&&row.date_end!==row.date_start?' — '+dayLabel(row.date_end,year):'')+(row.part_of_day?' · '+({morning:'Утро',afternoon:'День',evening:'Вечер',night:'Ночь'})[row.part_of_day]:'');
  }catch{/* Preserve the full formatter for incomplete data. */}
  return when(row);

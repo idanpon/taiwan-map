@@ -63,7 +63,8 @@ export function initTicketTimeReview(f){
 export function reviewTicketTime({showForm,stage},model,p,slot,after,{commands=[],...options}={}){
  const review=ticketTimeReviewFields(model,p,slot);
  if(!review)return false;
- const html=`<dl class="route-facts"><dt>Сейчас</dt><dd>${esc(compactWhen(p,{year:true}))}</dd><dt>После переноса</dt><dd>${esc(compactWhen({...p,...slot},{year:true}))}</dd></dl>${review.html}`;
+ const format={year:true,transport:model.sources.items.find(i=>i.id===p.item_id)?.kind==='transport'};
+ const html=`<dl class="route-facts"><dt>Сейчас</dt><dd>${esc(compactWhen(p,format))}</dd><dt>После переноса</dt><dd>${esc(compactWhen({...p,...slot},format))}</dd></dl>${review.html}`;
  const f=showForm('Билеты при переносе',form(html,'Согласовать перенос'),async f=>{
   await stage([...commands,...ticketTimeCommands(model.sources,p,slot,review.tickets,values(f),review.purchases,options)],'Перенос пункта и покупка билета',after);
  });

@@ -1,4 +1,5 @@
 import {readinessLabels} from './planning-presentation.js';
+import {transportInfo} from './route-transport.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {pilotIcon} from './planning-pilot-view.js';
 import {categoryDefinitions,categoryIcon} from './categories.js';
@@ -68,8 +69,7 @@ export function itemAppearance(s,item,placement=null){
  const kind=item?.kind||'task';
  if(kind==='stay')return {icon:routeIcon('bed-double'),tone:'lodging',label:'Проживание'};
  if(kind==='transport'){
-  let transport=item.transport||item.transport_json;try{if(typeof transport==='string')transport=JSON.parse(transport);}catch{transport=null;}
-  return {icon:routeIcon(transport?.mode||'transport'),tone:'accent',label:'Переезд'};
+  return {icon:routeIcon(transportInfo(item).mode),tone:'accent',label:'Переезд'};
  }
  if(kind==='decision')return {icon:routeIcon('decision'),tone:'decision',label:'Решение'};
  if(kind==='task')return {icon:routeIcon('clipboard-check'),tone:'neutral',label:'Подготовка'};

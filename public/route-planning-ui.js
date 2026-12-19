@@ -148,6 +148,15 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   const sync=()=>{
    const v=values(f),hasSlot=Boolean(f.elements.precision),route=v.kind!=='task',duration=v.operation==='duration';
    if(f.querySelector('[data-slot-stay-help]'))f.querySelector('[data-slot-stay-help]').hidden=v.kind!=='stay';
+   if(hasSlot&&f.querySelector('[data-slot-time-help]')){
+    const labels=v.kind==='transport'?['Дата отправления','Дата прибытия','Отправление, местное время','Прибытие, местное время']:
+     v.kind==='stay'?['Заселение','Выезд','Заселение, местное время','Выезд, местное время']:
+     ['Дата начала','Дата окончания','Начало, местное время','Окончание, местное время'];
+    ['date_start','date_end','starts_at','ends_at'].forEach((name,index)=>{
+     const label=f.elements[name]?.labels?.[0];
+     if(label&&label.textContent!==labels[index])label.textContent=labels[index];
+    });
+   }
    if(f.querySelector('[data-slot-time-help]'))f.querySelector('[data-slot-time-help]').hidden=!['exact','approximate'].includes(v.precision);
    if(hasSlot){showFields(['precision'],route&&!duration);showFields(['date_start','date_end'],route&&!duration&&['day','part_of_day','approximate'].includes(v.precision));showFields(['starts_at','ends_at'],route&&!duration&&['exact','approximate'].includes(v.precision));showFields(['start_timezone','end_timezone'],route&&!duration&&v.precision!=='unscheduled');showFields(['part_of_day'],route&&!duration&&v.precision==='part_of_day');}
    if(f.elements.ticket_count&&f.elements.kind){

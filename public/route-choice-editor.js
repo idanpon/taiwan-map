@@ -1,4 +1,5 @@
 import {escapeHtml as esc} from './client-runtime.js';
+import {compactWhen} from './route-time.js';
 import {btn} from './route-planning-view.js';
 import {byId,activeRows,instantInput,localInput,slotInput,routeDateSource} from './route-planning-model.js';
 import {routeOptionName,routeOptions} from './planning-presentation.js';
@@ -59,6 +60,7 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
   const dateSource=sourceVariant?`<p class="route-caption">Дата и время из ${sourceWorking?'рабочего ':''}варианта ${sourceVariant}</p>`:'';
   const renderFields=`${dateSource}<div class="form-columns">${input('day','Дата',from[0]||p.date_start,'date')}${input('start','Начало',from[1]||'09:00','text','inputmode="numeric" placeholder="ЧЧ:ММ" required')}</div>
    ${input('duration','Длительность, мин',duration,'number','min="1" max="1440" required')}
+   ${item.kind==='transport'?'<p class="route-caption" data-transport-time hidden></p>':''}
    <div class="route-time-preview"><p class="route-caption" data-time-pending role="status" hidden>Укажите дату, время и длительность</p>
     <div class="route-time-results">${common&&mode==='move'?check('all_variants','Перенести во всех вариантах',true):''}<div data-route-choice-fit></div><div data-route-choice-tickets></div></div>
    </div>
@@ -103,6 +105,11 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
    const submit=f.querySelector('[type=submit]'),fit=f.querySelector('[data-route-choice-fit]');
    const pending=f.querySelector('[data-time-pending]');
    pending.hidden=Boolean(data);
+   const schedule=f.querySelector('[data-transport-time]');
+   if(schedule){
+    schedule.hidden=!data;
+    schedule.textContent=data?compactWhen(data):'';
+   }
    if(!data){
     pending.textContent=problem||'Проверьте местное время';
     currentContext=null;submit.disabled=true;return;

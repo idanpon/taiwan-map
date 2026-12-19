@@ -12,6 +12,7 @@ import {live} from './planning-readiness.js';
 import {decisionActive} from './planning-scopes.js';
 import {byId,viewedModel,preparationRows,calendarFacts,placementPreparation,placementScheduleIssues,bookingServices,ticketRequirements,routeDayGroups,groupRouteEntries,routeDateSource} from './route-planning-model.js';
 import {softRow} from './soft-row.js';
+import {transportCaption} from './route-transport.js';
 import {serviceStateLabels,when,labelFor,issueText,issueRefs,routeDecisionTitle,routeOptionName} from './planning-presentation.js';
 export const btn=actionButton;
 export const link=(type,id,label)=>btn('open',type+':'+id,esc(label));
@@ -74,13 +75,14 @@ export function placementCard(model,p,{compact=false,shared=false,stayPhase='',d
  const appearance=itemAppearance(s,i,p);
  const visit=i.kind==='visit'&&!compact;
  const result=visit&&['done','cancelled'].includes(i.state)?visitResults[i.state]:null;
- const time=`<span class="route-time">${stayPhase?esc(stayPhase):icon('clock')+'<span>'+routeRangeText(compactWhen(p))+'</span>'}</span>`;
+ const time=`<span class="route-time">${stayPhase?esc(stayPhase):icon('clock')+'<span>'+routeRangeText(compactWhen(p,{transport:i.kind==='transport'}))+'</span>'}</span>`;
  const timing=result?`<span class="route-visit-meta">${time}<span class="route-visit-mark" data-result="${i.state}">${icon(result.icon)}${result.label}</span></span>`:time;
  const actions=visit&&allowed?`<div class="route-visit-actions" inert role="group" aria-label="Отметить посещение">${visitResultActions(p.id,i.state,{iconOnly:true})}</div>`:'';
  const start=p.date_start||p.date_end,end=p.date_end||start;
  const period=start?` data-route-start="${esc(start)}" data-route-end="${esc(end)}"`:'';
  const context=stayPhase?` data-stay-day="${esc(day)}"`:'';
- const face=`<button type="button" class="route-card-open" data-route-action="open" data-id="placement:${esc(p.id)}"${context}>${iconBadge(appearance)}<span class="route-card-copy">${timing}<strong class="route-card-name">${esc(i.title)}</strong>${shared?sharedOptionLabel():''}${places.length&&i.kind!=='stay'?`<span class="route-caption">${places.map(l=>esc(byId(s,'places',l.place_id)?.name||l.label_snapshot||'Место уточняется')).join(' / ')}</span>`:''}${!compact&&i.kind==='visit'&&i.note?`<span class="route-note">${esc(i.note)}</span>`:''}</span></button>${readinessRow(model,p,readiness)}`;
+ const caption=i.kind==='transport'?transportCaption(s,i,places):i.kind==='stay'?'':places.map(l=>byId(s,'places',l.place_id)?.name||l.label_snapshot||'Место уточняется').join(' / ');
+ const face=`<button type="button" class="route-card-open" data-route-action="open" data-id="placement:${esc(p.id)}"${context}>${iconBadge(appearance)}<span class="route-card-copy">${timing}<strong class="route-card-name">${esc(i.title)}</strong>${shared?sharedOptionLabel():''}${caption?`<span class="route-caption">${esc(caption)}</span>`:''}${!compact&&i.kind==='visit'&&i.note?`<span class="route-note">${esc(i.note)}</span>`:''}</span></button>${readinessRow(model,p,readiness)}`;
  const content=actions?`<div class="route-visit-clip"><div class="route-visit-track"><div class="route-visit-frame">${face}</div>${actions}</div></div>`:
   afterCheckout?`<div class="route-stay-transfer-body">${face}</div>${stayTransferArrow}`:face;
  return `<article class="route-card${actions?' route-visit-row':''}" data-kind="${esc(i.kind)}" data-placement="${esc(p.id)}"${fromCommon?' data-route-common':''}${context}${period}>${content}</article>`;

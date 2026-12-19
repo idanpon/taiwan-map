@@ -1,4 +1,5 @@
 import {dateLabel} from './planning-model.js';
+import {transportInfo} from './route-transport.js';
 import {plannedNights,stayDays} from './planning-stay-nights.js';
 import {civilDayStart} from './trip-timezones.js';
 import {reachablePreparationItems} from './planning-preparation-graph.js';
@@ -79,13 +80,22 @@ export function viewedModel(model,choices={}){
  const sources=comparisonSources(model.sources,valid.map(([decision_id,option_id])=>({decision_id,option_id})));
  return {...model,sources,derived:derivePlanning(sources,model.evaluated_at)};
 }
-export function placementDays(p,item){
- if(!p.date_start&&!p.date_end)return [];
+// A flight can land on an earlier local date. Only calendar bounds are
+// sorted, never the endpoints or their UTC instants.
+function dateBounds(p,item){
  const start=p.date_start||p.date_end,end=p.date_end||start;
- return item.kind==='stay'?plannedNights(p):nights(start,new Date(Date.parse(end)+86400000).toISOString().slice(0,10));
+ return item.kind==='transport'&&end<start?[end,start]:[start,end];
 }
-function occursOnDay(placement,item,day){
- const start=placement.date_start||placement.date_end,end=placement.date_end||start;
+export function placementDays(p,item){
+ const [start,end]=dateBounds(p,item);
+ if(!start)return [];
+ if(item.kind==='stay')return plannedNights(p);
+ const days=nights(start,end);
+ if(!days.length&&start!==end)return item.kind==='transport'?[start,end]:[];
+ return [...days,end];
+}
+export function occursOnDay(placement,item,day){
+ const [start,end]=dateBounds(placement,item);
  return item.kind==='stay'?plannedNights(placement).includes(day):Boolean(start&&day>=start&&day<=end);
 }
 const searchable=value=>String(value??'').trim().toLocaleLowerCase('ru');
@@ -93,7 +103,13 @@ function searchRecord(s,item,search,placement){
  if(!search)return true;
  const names=placement?(s.placement_places||[]).filter(l=>live(l)&&l.placement_id===placement.id&&l.selection==='chosen'):
   (s.legacy_places||[]).filter(l=>l.item_id===item.id);
- return searchable([item.title,item.description,item.note,...names.map(l=>byId(s,'places',l.place_id)?.name||l.label_snapshot||l.place_name)].join(' ')).includes(search);
+ const text=[item.title,item.description,item.note];
+ for(const l of names)text.push(byId(s,'places',l.place_id)?.name||l.label_snapshot||l.place_name);
+ if(item.kind==='transport'){
+  const {label,number,departure,arrival,stops}=transportInfo(item);
+  text.push(label,number,departure,arrival,...stops,...names.map(l=>l.label_snapshot));
+ }
+ return searchable(text.join(' ')).includes(search);
 }
 function matchesPlacement(s,p,{kind='',state='',search=''},item=byId(s,'items',p.item_id)){
  return live(item)&&(!kind||item.kind===kind)&&matchesState(item,state)&&searchRecord(s,item,searchable(search),p);
@@ -128,7 +144,7 @@ export function calendarFacts(model,day,filters={}){
  for(const p of s.placements){
   if(!live(p)||p.participation!=='included'||!scopeActive(s,p.scope_id))continue;
   const item=byId(s,'items',p.item_id);
-  if(!matchesPlacement(s,p,filters,item)||!occursOnDay(p,item,day))continue;
+  if(!live(item)||!occursOnDay(p,item,day)||!matchesPlacement(s,p,filters,item))continue;
   if(item.kind==='stay')stays.add(p.id);
   else if(item.kind==='visit'||item.kind==='transport')count++;
  }
@@ -183,8 +199,15 @@ function routeEntries(timeline,scopeId){
  const {kind,state,search}=filters,query=searchable(search);
  const entries=s.placements.filter(p=>includedPlacement(p)&&p.scope_id===scopeId&&matchesPlacement(s,p,filters))
   .flatMap(p=>{
-   if(byId(s,'items',p.item_id).kind==='stay'&&p.date_start){
+   const item=byId(s,'items',p.item_id);
+   if(item.kind==='stay'&&p.date_start){
     return stayDays(p).map(day=>({type:'placement',row:p,...day,phase:day.stayPhase==='Выезд'?-2:-1}));
+   }
+   if(item.kind==='transport'&&placementDate(p)){
+    return placementDays(p,item).map(date=>{
+     const startsAt=(date===p.date_start&&p.starts_at)||(date===p.date_end&&p.ends_at)||null;
+     return {type:'placement',row:p,date,startsAt,phase:startsAt?1:0};
+    });
    }
    return [{type:'placement',row:p,date:placementDate(p)||'9999',startsAt:p.starts_at,phase:p.starts_at?1:0}];
   });
@@ -262,7 +285,10 @@ export function groupRouteEntries(entries){
 
 function entryOccursOnDay(s,entry,day){
  if(entry.date===day)return true;
- if(entry.type==='placement')return !entry.stayPhase&&occursOnDay(entry.row,byId(s,'items',entry.row.item_id),day);
+ if(entry.type==='placement'){
+  const item=byId(s,'items',entry.row.item_id);
+  return item.kind!=='transport'&&!entry.stayPhase&&occursOnDay(entry.row,item,day);
+ }
  return entry.branch.some(child=>entryOccursOnDay(s,child,day));
 }
 
