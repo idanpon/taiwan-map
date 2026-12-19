@@ -1,13 +1,13 @@
 import {reviewTicketTime} from './route-ticket-timing.js';
 import {compactWhen} from './route-time.js';
-import {preparePurchase,purchaseKind,purchaseTitle,purchasesForTask} from './route-purchase.js';
+import {preparePurchase,purchaseKind,purchaseTitle,purchasesForTask,returnableTicket} from './route-purchase.js';
 import {createAttachmentEditor} from './route-attachments.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {byId,activeRows,ref,slotInput,instantInput,localInput} from './route-planning-model.js';
 import {live} from './planning-readiness.js';
 import {labelFor,parseJson,serviceStateLabels} from './planning-presentation.js';
 import {deadlineLabels} from './planning-deadline-view.js';
-import {input,area,select,check,form,values,kinds,needKinds,units,metadataFields,metadata,slotFields,createItemCommands,serviceFields,serviceInput} from './route-planning-forms.js';
+import {input,area,select,check,form,values,kinds,needKinds,units,metadataFields,editedMetadata,slotFields,createItemCommands,serviceFields,serviceInput} from './route-planning-forms.js';
 
 export function createRouteEditors(ctx){
  const {showForm,stage,getModel,getUsers,upload,getReturn}=ctx;
@@ -69,8 +69,21 @@ export function createRouteEditors(ctx){
  async function handle(action,id=''){
   if(action==='new')return edit('Новая запись',select('kind','Тип',kinds,'visit')+metadataFields({},getUsers())+slotFields(),createItemCommands);
   if(action==='edit-item'){
-   const i=row('items',id);
-   return edit('Название и заметка',metadataFields(i,getUsers(),{assignee:i.kind==='task'}),v=>one('edit_item','items',id,{data:metadata({...v,assignee_id:v.assignee_id??i.assignee_id})}),'item:'+id);
+   let base=row('items',id);
+   const title='Название и заметка';
+   return showForm(title,form(metadataFields(base,getUsers(),{assignee:base.kind==='task'})),async f=>{
+    const data=editedMetadata(base,values(f));
+    if(!Object.keys(data).length)throw Error('Изменений нет.');
+    const refreshForm=fresh=>{
+     const next=byId(fresh.sources,'items',id);
+     if(!next)return;
+     for(const el of f.elements){
+      if(el.name&&Object.hasOwn(next,el.name)&&!Object.hasOwn(data,el.name))el.value=next[el.name]??'';
+     }
+     base=next;
+    };
+    await stage(one('edit_item','items',id,{data,expected_version:base.version}),title,'item:'+id,{refreshForm});
+   });
   }
   if(action==='edit-slot'||action==='edit-advanced-slot'){
    const p=row('placements',id),snapshot=model(),item=row('items',p.item_id);
@@ -109,6 +122,14 @@ export function createRouteEditors(ctx){
     check('old_ticket_action','Добавить задачу по старому билету'),v=>
     one('close_reschedule_request','reschedule_requests',id,{outcome:'exchange_unavailable',old_ticket_action:Boolean(v.old_ticket_action)}),
     'placement:'+request.placement_id);
+  }
+  if(action==='ticket-return'||action==='ticket-unused'){
+   const ticket=returnableTicket(model(),id);
+   if(!ticket)throw Error('Билет или задача изменились. Откройте задачу заново.');
+   const refund=action==='ticket-return';
+   const commands=refund?one('set_service_state','services',ticket.id,{state:'cancelled'}):one('set_task_state','items',id,{state:'done'});
+   return stage(commands,refund?'Возврат подтверждён':'Оставить без использования','item:'+id,
+    {ticketReview:{taskId:id,serviceId:ticket.id}});
   }
   if(action==='complete-purchase'){
    const [needId,taskId]=id.split(':');

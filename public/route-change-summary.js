@@ -116,6 +116,14 @@ export function changeSummary(preview,sources){
   const task=sources.items.find(i=>i.id===c.after.task_id);
   return task?{title:task.title,description:c.before?'Задача обновится':'Появится задача',tone:'warning'}:null;
  }).filter(Boolean);
+ const closedReviews=new Set(preview.changes.filter(c=>c.collection==='items'&&c.id.startsWith('ticket-follow-up-')&&
+  c.after?.state==='done'&&c.before?.state!=='done').map(c=>c.id));
+ const outcomes=preview.changes.filter(c=>c.collection==='services'&&c.before?.route_disposition==='follow_up'&&
+  sources.service_tasks.some(l=>l.archived_at==null&&l.service_id===c.id&&closedReviews.has(l.task_id))&&
+  (c.after?.state==='cancelled'||c.after?.route_disposition==='unused')).map(({after})=>({
+   title:after.title,description:after.state==='cancelled'?'Билет перестанет действовать во всех вариантах. Задача закроется.':
+    'Билет останется действующим. Задача закроется.'
+ }));
  const choiceChanges=preview.changes.filter(c=>c.collection==='decisions');
  const ticketTasks=preview.changes.filter(c=>c.collection==='items'&&!c.before&&['open','in_progress'].includes(c.after?.state))
   .filter(c=>sources.needs.some(n=>n.purchase_task_id===c.id)||sources.services.some(service=>service.route_disposition==='follow_up'&&
@@ -128,7 +136,7 @@ export function changeSummary(preview,sources){
   !sources.services.some(service=>service.id===b.service_id&&service.kind==='stay')).map(b=>({
   title:labelFor(sources,'service',b.service_id),description:'Билет останется в реестре',symbol:'archive'
  })):[];
- return {html:services+shifts+stays.html+ticketUseSummary([...exchangeTasks,...ticketTasks,...stayTasks,...unusedTickets]),stayDatePlacements:stays.placementIds};
+ return {html:services+shifts+stays.html+ticketUseSummary([...outcomes,...exchangeTasks,...ticketTasks,...stayTasks,...unusedTickets]),stayDatePlacements:stays.placementIds};
 }
 
 export function routeCompositionSummary(command,before,after){

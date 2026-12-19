@@ -44,6 +44,11 @@ export const units={unspecified:'Уточнить',person:'Человек',room:
 export function slotFields(p={}){return select('precision','Точность времени',{unscheduled:'Пока без даты',day:'Даты',part_of_day:'Часть дня',approximate:'Примерное время',exact:'Точное время'},p.precision||'unscheduled')+`<div class="form-columns">${input('date_start','Начало / заселение',p.date_start,'date')}${input('date_end','Окончание / выезд',p.date_end,'date')}</div><div class="form-columns">${input('starts_at','Начало, местное время',localInput(p.starts_at,p.start_timezone),'datetime-local')}${input('ends_at','Окончание, местное время',localInput(p.ends_at,p.end_timezone),'datetime-local')}</div><div class="form-columns">${input('start_timezone','Пояс начала',p.start_timezone||'Asia/Taipei')}${input('end_timezone','Пояс окончания',p.end_timezone||p.start_timezone||'Asia/Taipei')}</div>`+select('part_of_day','Часть дня',{morning:'Утро',afternoon:'День',evening:'Вечер',night:'Ночь'},p.part_of_day||'morning')+'<p class="route-caption" data-slot-time-help>Точное время вводится в указанном часовом поясе.</p><p class="route-caption" data-slot-stay-help hidden>Даты проживания задаются до дня выезда, не включая его.</p>';}
 export function metadataFields(i={},users=[],{assignee=true}={}){return input('title','Название',i.title,'text','required maxlength="160"')+area('description','Описание',i.description)+area('note','Заметка участников',i.note)+select('priority','Приоритет',{low:'Низкий',normal:'Обычный',high:'Высокий',critical:'Срочный'},i.priority||'normal')+(assignee?select('assignee_id','Ответственный',{'':'Не назначен',...Object.fromEntries(users.map(u=>[u.id,u.name||u.display_name]))},i.assignee_id||''):'');}
 export const metadata=v=>({title:v.title,description:v.description,note:v.note,priority:v.priority,assignee_id:v.assignee_id||null});
+// A stale form must not silently restore fields changed by another editor.
+export function editedMetadata(base,values){
+ return Object.fromEntries(Object.entries(metadata(values)).filter(([key,value])=>
+  Object.hasOwn(values,key)&&(value??'')!==(base[key]??'')));
+}
 export function createItemCommands(v){
  const commands=[{key:'new',type:'create_item',data:{kind:v.kind,...metadata(v)}}];
  if(v.kind!=='task')commands.push({key:'slot',type:'upsert_placement',id:ref('new','placement'),expected_version:1,data:slotInput(v)});

@@ -22,8 +22,9 @@ export function reminderCard({mount,item,plan,notifications,api,esc,review,setDi
  function deviceInfo(){
   const s=notifications.status();
   const panel=section.querySelector('[data-reminder-devices]');if(!panel)return;
+  const canSchedule=eligible||rule?.enabled;
   panel.innerHTML=`<p class="muted">${esc(s.detail)}${s.others?' · Других подключённых устройств: '+s.others+'.':''}</p>
-   ${s.paused?'<p class="planning-warning">Пуши на всех ваших устройствах на паузе. Правило сохранится.</p>':s.noDevices?'<p class="planning-warning">Получать пуши пока некуда. Напоминание можно сохранить сейчас и подключить устройство позже.</p>':''}
+   ${!canSchedule?'':s.paused?'<p class="planning-warning">Пуши на всех ваших устройствах на паузе. Правило сохранится.</p>':s.noDevices?'<p class="planning-warning">Получать пуши пока некуда. Напоминание можно сохранить сейчас и подключить устройство позже.</p>':''}
    <button type="button" class="ui-button ui-button--quiet ui-button--compact" data-reminder-settings>Уведомления и устройства</button>`;
   panel.querySelector('[data-reminder-settings]').onclick=openSettings;
  }
@@ -34,6 +35,10 @@ export function reminderCard({mount,item,plan,notifications,api,esc,review,setDi
   if(error){section.innerHTML=heading()+`<p class="muted">${esc(error)}</p>`;return}
   const s=rule?.scheduled;
   const description=rule?.enabled?(rule.mode==='offset'?offsetLabel(rule.offset_minutes):'В '+(rule.adjusted&&s?s.time+' · время уточнено':rule.local_time)):'Напоминание выключено';
+  const unavailable=!active(item)?'Эта запись закрыта. Напоминание не отправляется.':
+   item._applicable===false?'Запись вне рабочего маршрута. Напоминание не отправляется.':
+   item._hasRouteTime&&!day&&exact===null?'Время в карточке относится к маршруту. У самой задачи нет даты для напоминания.':
+   'Чтобы включить напоминание, у записи должна быть дата или дата и время.';
   let note='';
   if(rule?.enabled&&rule.review){
    note=rule.review==='date_changed'?'Дата записи изменилась. Задайте время напоминания заново.':
@@ -41,7 +46,7 @@ export function reminderCard({mount,item,plan,notifications,api,esc,review,setDi
   }
   section.innerHTML=`${heading()}
    ${eligible||rule?.enabled?`<p><strong>${esc(description)}</strong>${rule?.enabled&&s?`<br>${esc(dateLabel(s.day))} · ${esc(s.time)} ${zoneBadge(s,esc)}`:''}</p>`:''}
-   ${!eligible?`<p class="muted">${active(item)?'Чтобы включить напоминание, у записи должна быть дата или дата и время.':'Эта запись закрыта. Напоминание не отправляется.'}</p>`:''}
+   ${!eligible?`<p class="muted">${unavailable}</p>`:''}
    ${note?`<p class="planning-warning"><strong>Уточните время.</strong> ${esc(note)}</p>`:''}
    ${rule?.enabled&&s&&s.at<=Date.now()?`<p class="muted">${rule.sent?'Напоминание передано push-сервису.':'Время напоминания уже прошло.'}</p>`:''}
    <div class="notification-actions">${eligible?`<button type="button" class="ui-button ui-button--quiet ui-button--compact" data-reminder-edit>${rule?.enabled?(rule.review?'Уточнить время':'Изменить напоминание'):'Настроить напоминание'}</button>`:'<button type="button" class="ui-button ui-button--quiet ui-button--compact" disabled>Настроить напоминание</button>'}

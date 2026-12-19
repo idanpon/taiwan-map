@@ -7,13 +7,26 @@ import {stayPlan} from '../public/route-stay-editor.js';
 import {detail,registry} from '../public/route-planning-details.js';
 import {attachmentBindings,attachmentUses,localAttachmentCommands} from '../public/route-attachments.js';
 import {viewedModel,calendarFacts,preparationRows,routeDayGroups,slotInput,instantInput,commandVersionTarget} from '../public/route-planning-model.js';
-import {createItemCommands,serviceInput} from '../public/route-planning-forms.js';
+import {createItemCommands,editedMetadata,serviceInput} from '../public/route-planning-forms.js';
 import {planningPlaceSummary} from '../public/planning-links.js';
 import {escapeHtml} from '../public/client-runtime.js';
 import {calendarDots} from '../public/planning-calendar-indicators.js';
 import {presentChanges,sourceLabels} from '../public/planning-presentation.js';
 import {addRouteOptionCommands,moveRouteCommands,newChoiceCommands,routeChoiceContext} from '../public/route-choice-actions.js';
 import {createRouteChoiceEditor} from '../public/route-choice-editor.js';
+
+test('retrying a note preserves another editor’s description and absent controls',async t=>{
+ const f=await routeFixture(t),id=manualRouteDemoScenario(f).museumPurchase.item;
+ const item=f.row('items',id);
+ const data=editedMetadata(item,{title:item.title,description:item.description||'',priority:item.priority,note:'Заметка о билетах'});
+ assert.deepEqual(data,{note:'Заметка о билетах'});
+ const concurrent=f.preview([f.change('items',id,'edit_item',{data:{description:'Сохранить на телефон'}})],f.users.other);
+ f.apply(concurrent,f.users.other);
+ f.write([f.change('items',id,'edit_item',{data})]);
+ assert.equal(f.row('items',id).description,'Сохранить на телефон');
+ assert.equal(f.row('items',id).note,data.note);
+ assert.deepEqual(editedMetadata(f.row('items',id),{note:''}),{note:''});
+});
 
 test('the variant picker preselects eligible placements, blocks an empty list and preserves explicit replacement',async t=>{
  const fixture=await routeFixture(t);

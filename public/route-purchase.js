@@ -12,6 +12,17 @@ export function purchaseTask(s,need){
  return open.length===1?open[0]:null;
 }
 
+// Only the service attached directly to the review task can be returned here.
+export function returnableTicket(model,taskId){
+ const s=model.sources,task=s.items.find(t=>t.id===taskId&&live(t));
+ if(!taskId.startsWith('ticket-follow-up-')||!task||!['open','in_progress'].includes(task.state)||
+    model.derived.tasks.some(t=>t.id===taskId&&t.blocked_by?.length))return null;
+ const links=s.service_tasks.filter(l=>live(l)&&l.task_id===taskId&&l.action==='review');
+ if(links.length!==1)return null;
+ return s.services.find(v=>live(v)&&v.id===links[0].service_id&&v.kind!=='stay'&&
+  v.state==='confirmed'&&v.route_disposition==='follow_up')||null;
+}
+
 export function purchasesForTask(s,taskId){
  return s.needs.filter(need=>live(need)&&need.lifecycle==='active'&&purchaseKind(need.kind)&&purchaseTask(s,need)?.id===taskId);
 }

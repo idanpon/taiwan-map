@@ -17,7 +17,8 @@ import {byId,activeRows,viewedModel,commandVersionTarget,excludedRoutePlacements
 import {detail,registry} from './route-planning-details.js';
 import {createRouteChoiceEditor} from './route-choice-editor.js';
 import {createRouteEditors} from './route-planning-editors.js';
-import {presentChanges,visibleChangeField,sourceLabels,labelFor,when,issueRefs,collectionLabels} from './planning-presentation.js';
+import {returnableTicket} from './route-purchase.js';
+import {presentChanges,sourceLabels,labelFor,when,issueRefs,collectionLabels} from './planning-presentation.js';
 import {reminderCard} from './planning-reminders-ui.js';
 import {createTimeReview} from './planning-time-ui.js';
 import {derivePlanning} from './planning-projection.js';
@@ -421,12 +422,12 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   clearTimeout(refreshTimer);if(next.next_evaluation_at){const captured=epoch;refreshTimer=setTimeout(async()=>{if(captured!==epoch||!model)return;try{const fresh=await api('/api/planning?model=3');if(captured!==epoch)return;update(fresh,allowed);render();if(current&&current.type!=='completion'&&!dirty&&!busy&&!preview.open)open(current.type,current.id,{push:false});}catch(e){toast(e.message);}},Math.min(2147483647,Math.max(500,next.next_evaluation_at-Date.now()+50)));}
  }
  const post=(path,value)=>api(path,{method:'POST',body:JSON.stringify(value)});
- async function stage(commands,title,after=null,{direct=false,notice=null}={}){
+ async function stage(commands,title,after=null,{direct=false,notice=null,ticketReview=null,refreshForm=null}={}){
   if(!allowed||busy)return;const captured=epoch;setBusy(true);
   try{
    const d=await post('/api/planning/changesets',{version:3,commands});
    if(captured!==epoch)return;
-   draft={...d,title,after,notice,idempotency_key:newRequestId()};
+   draft={...d,title,after,notice,ticketReview,refreshForm,idempotency_key:newRequestId()};
    await prepare({direct});
   }
   finally{setBusy(false);}
@@ -438,19 +439,11 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    await apply({direct:true});
   }else drawPreview();
  }
- function drawPreview(extra=''){
-  const p=draft.preview,s=structuredClone(model.sources);for(const c of p.changes){const rows=s[c.collection],i=rows.findIndex(r=>r.id===c.id);if(i<0)rows.push(c.after);else rows[i]=c.after;}
-  const decisionPreview=draft.commands.length===1&&['choose_working','accept_decision','reopen_decision','archive_option'].includes(draft.commands[0].type);
-  previewContent.classList.toggle('route-decision-preview',decisionPreview);
-  const applyLabel=draft.commands.length===1&&draft.commands[0].type==='accept_decision'?'Утвердить вариант':'Применить изменения';
-  const preparationOnly=draft.commands.every(c=>['complete_preparation_task','change_preparation_link','resolve_legacy_decision','set_task_state'].includes(c.type)),affected=new Set(p.changes.map(c=>c.id)),visibleIssues=p.issues.filter(i=>i.blocking||p.allowed_acknowledgements.includes(i.key)||!['TRANSITION_ESTIMATE','DISTANCE_UNKNOWN_DEFAULT','DISTANCE_INCOMPLETE'].includes(i.code)&&(issueRefs(i).some(r=>affected.has(r.id))||!(p.before_derived?.issues||[]).some(old=>JSON.stringify(old)===JSON.stringify(i)))),otherIssues=p.issues.filter(i=>!visibleIssues.includes(i));
-  const {html:summaryHtml,stayDatePlacements}=changeSummary(p,s),labels=sourceLabels(s);
-  const changes=presentChanges(p.changes.filter(c=>c.collection!=='task_completion_exceptions'&&!(preparationOnly&&['preparation_links','task_prerequisites','decision_prerequisites'].includes(c.collection))),s)
-   .map(c=>c.entity==='placements'&&stayDatePlacements.has(c.id)?{...c,fields:c.fields.filter(key=>!['date_start','date_end','stay_nights_json','participation'].includes(key))}:c)
-   .filter(c=>c.fields.length);
+ function changeRows(changes,s){
+  const labels=sourceLabels(s);
   const format=(v,key,row={})=>{
    if(key==='route_disposition')return ({follow_up:'Нужно разобраться с билетом',unused:'Оставлен без использования'})[v]||'—';
-   if(v==null)return '—';
+   if(v==null||v==='')return '—';
    if(key==='state'&&row.kind==='visit'&&Object.hasOwn(visitResults,v))return visitResults[v].label;
    if(['completed_at','archived_at'].includes(key)&&typeof v==='number')return new Date(v).toLocaleString('ru');
    if(key==='asset_id')return fileNames.get(v)||'Загруженный файл';
@@ -461,7 +454,19 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    if(typeof v==='object')return Object.entries(v).filter(([k])=>k!=='schema_version').map(([k,v])=>(fieldNames[k]||k)+': '+format(v,k)).join('; ');
    return labels[v]||valueNames[v]||String(v);
   };
-  const summary=(decisionPreview?routeCompositionSummary(draft.commands[0],model.sources,s):'')+summaryHtml,fieldDiff=changes.map(c=>`<section class="route-change"><h3>${esc(c.name)} <small>${esc(collectionLabels[c.entity]||'Связь')}</small></h3><dl>${c.fields.map(k=>`<dt>${esc(fieldNames[k]||k.replaceAll('_',' '))}</dt><dd>${c.before?esc(format(c.before[k],k,c.before))+' → ':''}${esc(format(c.after?.[k],k,c.after))}</dd>`).join('')}</dl></section>`).join('')||'<p>Изменений нет.</p>';
+  return changes.map(c=>`<section class="route-change"><h3>${esc(c.name)} <small>${esc(collectionLabels[c.entity]||'Связь')}</small></h3><dl>${c.fields.map(k=>`<dt>${esc(fieldNames[k]||k.replaceAll('_',' '))}</dt><dd>${c.before?esc(format(c.before[k],k,c.before))+' → ':''}${esc(format(c.after?.[k],k,c.after))}</dd>`).join('')}</dl></section>`).join('')||'<p>Изменений нет.</p>';
+ }
+ function drawPreview(extra=''){
+  const p=draft.preview,s=structuredClone(model.sources);for(const c of p.changes){const rows=s[c.collection],i=rows.findIndex(r=>r.id===c.id);if(i<0)rows.push(c.after);else rows[i]=c.after;}
+  const decisionPreview=draft.commands.length===1&&['choose_working','accept_decision','reopen_decision','archive_option'].includes(draft.commands[0].type);
+  previewContent.classList.toggle('route-decision-preview',decisionPreview);
+  const applyLabel=draft.commands.length===1&&draft.commands[0].type==='accept_decision'?'Утвердить вариант':'Применить изменения';
+  const preparationOnly=draft.commands.every(c=>['complete_preparation_task','change_preparation_link','resolve_legacy_decision','set_task_state'].includes(c.type)),affected=new Set(p.changes.map(c=>c.id)),visibleIssues=p.issues.filter(i=>i.blocking||p.allowed_acknowledgements.includes(i.key)||!['TRANSITION_ESTIMATE','DISTANCE_UNKNOWN_DEFAULT','DISTANCE_INCOMPLETE'].includes(i.code)&&(issueRefs(i).some(r=>affected.has(r.id))||!(p.before_derived?.issues||[]).some(old=>JSON.stringify(old)===JSON.stringify(i)))),otherIssues=p.issues.filter(i=>!visibleIssues.includes(i));
+  const {html:summaryHtml,stayDatePlacements}=changeSummary(p,s);
+  const changes=presentChanges(p.changes.filter(c=>c.collection!=='task_completion_exceptions'&&!(preparationOnly&&['preparation_links','task_prerequisites','decision_prerequisites'].includes(c.collection))),s)
+   .map(c=>c.entity==='placements'&&stayDatePlacements.has(c.id)?{...c,fields:c.fields.filter(key=>!['date_start','date_end','stay_nights_json','participation'].includes(key))}:c)
+   .filter(c=>c.fields.length);
+  const summary=(decisionPreview?routeCompositionSummary(draft.commands[0],model.sources,s):'')+summaryHtml,fieldDiff=changeRows(changes,s);
   const changeList=decisionPreview?`<div class="route-preview-changes">${fieldDiff}</div>`:fieldDiff;
   let detailedChanges=changeList;
   if(stayDatePlacements.size)detailedChanges=changes.length?disclosure('Другие изменения',changeList,{count:changes.length}):'';
@@ -480,9 +485,15 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   sync();checks.forEach(x=>x.onchange=sync);
   b.onclick=()=>{if(draft?.preview===p)apply({acknowledgements:checks.filter(x=>x.checked).flatMap(x=>groups[x.dataset.routeAck].keys)});};
  }
+ function previewFailed(message){
+  previewError.textContent=message;
+  for(const control of previewContent.querySelectorAll('[data-route-apply],[data-route-ack]'))control.disabled=true;
+  previewError.scrollIntoView({block:'nearest'});
+ }
  async function apply({direct=false,acknowledgements=[]}={}){
   if(busy||!draft?.preview.can_apply||acknowledgements.length!==draft.preview.allowed_acknowledgements.length)return;
-  setBusy(true);const b=previewContent.querySelector('[data-route-apply]');if(b)b.disabled=true;
+  setBusy(true);
+  for(const control of previewContent.querySelectorAll('[data-route-apply],[data-route-ack]'))control.disabled=true;
   try{
    let receipt;try{receipt=await post('/api/planning/changesets/'+draft.id+'/apply',{version:draft.version,fingerprint:draft.preview.fingerprint,idempotency_key:draft.idempotency_key,acknowledgements});}catch(e){if(!e.status||e.status>=500){const status=await api('/api/planning/changesets/'+draft.id);if(status.result)receipt=status.result;else throw e;}else throw e;}
    if(!receipt?.operation_id)throw Error('Результат пока не подтверждён. Обновите предпросмотр, чтобы проверить сохранение.');
@@ -509,9 +520,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    draft=null;
   }catch(e){
    if(direct&&!preview.open)drawPreview();
-   previewError.textContent=e.message+(e.status===409?' Ваш ввод сохранён. Обновите предпросмотр и сверьте новые данные.':'');
-   const applyButton=previewContent.querySelector('[data-route-apply]');
-   if(applyButton)applyButton.disabled=true;
+   previewFailed(e.status===409?e.message+' Обновите предпросмотр.':e.message);
   }
   finally{setBusy(false);}
  }
@@ -549,18 +558,39 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    const fresh=await api('/api/planning?model=3'),old=model,changed=[];draft={...draft,...status};const commands=structuredClone(draft.commands);
    for(const c of commands){const target=commandVersionTarget(c,old.sources);if(!target||!c.expected_version)continue;const previous=byId(old.sources,target.collection,target.id),current=byId(fresh.sources,target.collection,target.id);if(current&&current.version!==c.expected_version){if(!changed.some(r=>r.collection===target.collection&&r.id===target.id))changed.push({...target,before:previous||{},after:current});c.expected_version=current.version;}}
    update(fresh,allowed);render();
+   draft.refreshForm?.(fresh);
+   const review=draft.ticketReview;
+   if(review&&returnableTicket(fresh,review.taskId)?.id!==review.serviceId){
+    // The old answer must never be applied to a ticket now used by the route.
+    setBusy(false);draft=null;preview.close();
+    const task=byId(fresh.sources,'items',review.taskId);
+    if(!dirty&&dialog.open&&current?.type==='item'&&current.id===review.taskId){
+     if(!stack.some(entry=>entry.dirty))stack=[];
+     if(task&&task.archived_at==null)open('item',task.id,{push:false});
+     else dialog.close();
+    }
+    toast('Задача или билет изменились. Ваш ответ не применён.','warning');
+    return;
+   }
    const completion=commands.find(c=>c.type==='complete_preparation_task');if(completion){setBusy(false);preview.close();preparationEditors.handle('complete-preparation',completion.id,{resume:true});setDirty(true);return;}
    if(changed.length&&commands.some(c=>c.type==='replace_document'||c.type==='edit_document'||c.expected_document_version!==undefined)){
-    previewError.textContent='Связи вложения изменились. Закройте предпросмотр и снова выберите действие из строки вложения.';
+    previewFailed('Связи вложения изменились. Закройте предпросмотр и снова выберите действие из строки вложения.');
     return;
    }
    if(changed.length){setBusy(false);showConflict(changed,commands);return;}
    draft={...draft,...status};await prepare();
-  }catch(e){previewError.textContent=e.message;}finally{setBusy(false);}
+  }catch(e){previewFailed(e.message);}finally{setBusy(false);}
  }
  function showConflict(changed,commands){
-  previewContent.innerHTML='<p class="route-issue">Эти записи изменились после открытия формы. Сверьте чужие правки. Ваш ввод сохранён в форме за этим окном.</p>'+changed.map(c=>`<section><h3>${esc(labelFor(model.sources,c.collection,c.id))}</h3><p>${esc(when(c.before))} → ${esc(when(c.after))}</p>${['title','description','note','state','label','provider_name','reference'].filter(k=>c.before[k]!==c.after[k]&&visibleChangeField(model.sources,c.collection,c.after,k)).map(k=>`<p>${esc(fieldNames[k]||k)}: ${esc(c.before[k]||'—')} → ${esc(c.after[k]||'—')}</p>`).join('')}</section>`).join('')+btn('rebase-preview','','Сверил: проверить мой вариант заново','primary');
-  previewContent.querySelector('[data-route-action=rebase-preview]').onclick=async()=>{if(busy)return;setBusy(true);try{const d=await api('/api/planning/changesets/'+draft.id,{method:'PUT',body:JSON.stringify({version:3,expected_version:draft.version,commands})});draft={...draft,...d};await prepare();}catch(e){previewError.textContent=e.message;}finally{setBusy(false);}};
+  const changes=presentChanges(changed,model.sources).map(c=>({...c,fields:c.fields.filter(k=>Object.hasOwn(fieldNames,k))})).filter(c=>c.fields.length);
+  previewError.textContent='';
+  setHeading(preview,draft.title,{icon:icon('alert'),label:'Предпросмотр устарел',tone:'warning'});
+  previewContent.innerHTML='<p class="route-issue">Данные изменились. Сверьте изменения перед повторной проверкой.</p>'+
+   (changes.length?changeRows(changes,model.sources):changed.map(c=>`<p>${esc(labelFor(model.sources,c.collection,c.id))}</p>`).join(''))+
+   btn('rebase-preview','','Проверить мой вариант заново','primary');
+  preview.querySelector('.ui-overlay-body').scrollTop=0;
+  preview.querySelector('h2').focus({preventScroll:true});
+  previewContent.querySelector('[data-route-action=rebase-preview]').onclick=async()=>{if(busy)return;setBusy(true);try{const d=await api('/api/planning/changesets/'+draft.id,{method:'PUT',body:JSON.stringify({version:3,expected_version:draft.version,commands})});draft={...draft,...d};await prepare();}catch(e){previewFailed(e.message);}finally{setBusy(false);}};
  }
  async function upload(file){
   if(file.size>20*1024*1024||!['application/pdf','image/png','image/jpeg'].includes(file.type))throw Error('Нужен PDF, PNG или JPEG размером до 20 МБ.');

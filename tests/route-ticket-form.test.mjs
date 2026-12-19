@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import {routeFixture,ref,NOW} from './route-ui-fixture.mjs';
 import {deriveSchedule} from '../public/planning-schedule.js';
 import {routeUIScenario,manualRouteDemoScenario} from './route-ui-scenario.mjs';
-import {preparePurchase} from '../public/route-purchase.js';
+import {preparePurchase,returnableTicket} from '../public/route-purchase.js';
 import {detail,registry} from '../public/route-planning-details.js';
+import {changeSummary} from '../public/route-change-summary.js';
 import {preparationImpact} from '../public/route-preparation-view.js';
 import {ticketTimeCommands,ticketTimeReviewFields} from '../public/route-ticket-timing.js';
 import {normalizeAttachmentUrl} from '../public/route-attachment-fields.js';
@@ -261,6 +262,48 @@ test('a replaced museum time no longer conflicts with a spare ticket, but still 
  assert.equal(f.row('services',old).route_disposition,null);
  assert.ok(f.model().derived.schedule.constraints.some(c=>c.source_id===old));
  assert.ok(!f.model().derived.schedule.issues.some(i=>i.code==='TIME_CONSTRAINT_UNKNOWN'&&i.refs.some(r=>r.id===ids.museum.placement)));
+});
+
+for(const refund of [true,false])test('old ticket from preparation: '+(refund?'confirmed refund':'keep unused'),async t=>{
+ const f=await routeFixture(t),ids=manualRouteDemoScenario(f);
+ const choose=option_id=>f.write([f.change('decisions',ids.morningChoice.decision,'choose_working',{option_id,manual_route:true})]);
+ choose(ids.workshops.option);
+ const serviceId=ids.museumTicket.service,needId=ids.museumNeed.need;
+ const {booking_id}=f.row('services',serviceId);
+ const document=f.write([
+  {key:'file',type:'create_document',data:{kind:'link',title:'Квитанция',external_url:'https://example.com/receipt'}},
+  {key:'attach',type:'attach_document',expected_version:0,document_id:ref('file','document'),booking_id,service_id:serviceId}
+ ]).file.document;
+ const taskId=f.model().sources.service_tasks.find(l=>l.service_id===serviceId&&l.action==='review').task_id;
+ const purchase=f.row('needs',needId).purchase_task_id;
+ const taskHtml=edit=>detail(f.model(),'item',taskId,edit).html;
+ const buttons=/Возврат подтверждён|Оставить без использования/g;
+ assert.deepEqual(taskHtml(true).match(buttons),['Возврат подтверждён','Оставить без использования']);
+ assert.doesNotMatch(taskHtml(false),buttons);
+ assert.doesNotMatch(detail(f.model(),'item',purchase,true).html,buttons);
+ assert.equal(returnableTicket(f.model(),taskId).id,serviceId);
+ const commands=[refund?f.change('services',serviceId,'set_service_state',{state:'cancelled'}):
+  f.change('items',taskId,'set_task_state',{state:'done'})];
+ assert.throws(()=>f.preview(commands,f.users.viewer));
+ const draft=f.preview(commands);
+ assert.match(changeSummary(draft.preview,f.model().sources).html,refund?/перестанет действовать во всех вариантах/:/останется действующим/);
+ assert.equal(f.row('services',serviceId).state,'confirmed');
+ assert.equal(f.row('items',taskId).state,'open');
+ f.apply(draft);
+ assert.equal(f.row('items',taskId).state,'done');
+ assert.equal(f.row('items',ids.museumPurchase.item).state,'done');
+ assert.equal(f.row('items',purchase).state,'open');
+ assert.equal(f.row('services',serviceId).state,refund?'cancelled':'confirmed');
+ assert.equal(f.row('services',serviceId).route_disposition,refund?null:'unused');
+ assert.equal(returnableTicket(f.model(),taskId),null);
+ assert.match(taskHtml(true),/data-id="service:/);
+ assert.ok(f.model().sources.booking_documents.some(d=>d.document_id===document&&d.service_id===serviceId&&d.archived_at==null));
+ assert.match(taskHtml(false),/Квитанция/);
+ assert.doesNotMatch(taskHtml(true),/Вернуть в работу/);
+ assert.doesNotMatch(taskHtml(true),buttons);
+ choose(ids.museums.option);
+ assert.equal(f.row('items',purchase).state,refund?'open':'done');
+ assert.equal(f.model().derived.needs.find(n=>n.id===needId).status,refund?'missing':'satisfied');
 });
 
 test('the integrated demo purchase keeps the one explicitly recorded museum ticket',async t=>{
