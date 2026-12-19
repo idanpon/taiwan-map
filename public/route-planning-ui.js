@@ -39,6 +39,10 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  let stopCalendar;
  let calendarRowAdjustment=0;
  let visibleDayFrame=0;
+ let preparationDay;
+ function mobilePreparation(){
+  return preparationHtml(model,{modal:true,mode:prepMode,day:preparationDay,search:display.search,state:display.state,allowed});
+ }
  const makeDialog=(id,title)=>{const d=document.createElement('dialog');d.id=id;d.className='ui-panel ui-overlay ui-sheet route-sheet';d.setAttribute('aria-labelledby',id+'-title');d.innerHTML=`<header class="ui-overlay-heading"><div class="route-dialog-toolbar"><button type="button" class="ui-button ui-button--quiet route-button" data-route-back>${icon('back')}<span>Назад</span></button><button type="button" class="ui-button ui-button--quiet route-button" data-route-close aria-label="Закрыть">${icon('close')}</button></div><div class="route-dialog-identity">${entityHeading(title,{icon:icon('clipboard-check'),label:'Маршрут и подготовка'},{id:id+'-title'})}</div></header><div class="ui-overlay-body"><div data-route-content></div><p class="ui-error" data-route-error role="alert"></p></div>`;document.body.append(d);return d;};
  const dialog=makeDialog('route-planning-dialog','Маршрут и подготовка'),preview=makeDialog('route-planning-preview','Предпросмотр изменений'),content=dialog.querySelector('[data-route-content]'),error=dialog.querySelector('[data-route-error]'),body=dialog.querySelector('.ui-overlay-body'),previewContent=preview.querySelector('[data-route-content]'),previewError=preview.querySelector('[data-route-error]');
  const headingState=new WeakMap();
@@ -193,6 +197,11 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   const label=routeDayLabel(day);
   button.querySelector('span').textContent=label;
   button.setAttribute('aria-label','Календарь, день в ленте '+label);
+  if(compact.matches&&prepMode!=='trip'){
+   const caption=canvas.querySelector('.route-mobile-tools [data-route-action=preparation]>span');
+   const count=preparationCount(model,{mode:prepMode,day,search:display.search,state:display.state});
+   caption.textContent='Подготовка · '+count;
+  }
  }
  function syncMobileTools(){
   if(!model||!compact.matches||display.calendarOpen)return;
@@ -310,11 +319,6 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   display.focusDay=day;
   display.calendarMonth=day.slice(0,7);
   setVisibleDay(day);
-  const caption=canvas.querySelector('.route-mobile-tools [data-route-action=preparation]>span');
-  if(caption&&compact.matches){
-   const count=preparationCount(model,{mode:prepMode,day,search:display.search,state:display.state});
-   caption.textContent='Подготовка · '+count;
-  }
  }
  function setMobileCalendar(open,{drag=false}={}){
   if(display.calendarOpen===open)return;
@@ -657,7 +661,11 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    return browseOption(decision,option,trigger);
   }
   if(name==='reset-view'){choices={};render();canvas.querySelector('.route-more summary')?.focus({preventScroll:true});return;}
-  if(name==='preparation')return show('Подготовка',preparationHtml(model,{modal:true,mode:prepMode,day:display.focusDay,search:display.search,state:display.state,allowed}));
+  if(name==='preparation'){
+   syncMobileTools();
+   preparationDay=compact.matches?display.visibleDay:display.focusDay;
+   return show('Подготовка',mobilePreparation());
+  }
   if(name==='excluded'){
    const rows=excludedRoutePlacements(model.sources);
    return show('Исключённые пункты',rows.length?'<div class="route-composition-list">'+rows.map(p=>
@@ -701,7 +709,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    prepMode=e.target.value;
    render();
    if(dialog.open&&!current&&!content.querySelector('form')){
-    content.innerHTML=preparationHtml(model,{modal:true,mode:prepMode,day:display.focusDay,search:display.search,state:display.state,allowed});
+    content.innerHTML=mobilePreparation();
     content.querySelector('[data-route-prep-filter]')?.focus({preventScroll:true});
    }
   }else if(e.target.matches('select[data-route-filter]'))render({[e.target.dataset.routeFilter]:e.target.value});

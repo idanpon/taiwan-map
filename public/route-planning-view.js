@@ -200,7 +200,7 @@ export function routeHtml(model,{focusDay,visibleDay=focusDay,today,calendarMont
   }).join('');
  };
  const prep={mode:prepMode,day:focusDay,search,state,allowed};
- const taskCount=preparationCount(model,prep);
+ const taskCount=preparationCount(model,{...prep,day:visibleDay});
  const groups=root?routeDayGroups(viewed,root.id,{focusDay,...filters}):[];
  const days=groups.map(([date,entries])=>{
   const filtered=!entries.length&&hasFilters;

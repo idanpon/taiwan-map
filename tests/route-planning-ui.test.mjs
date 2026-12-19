@@ -278,6 +278,17 @@ test('real route cards derive readiness, calendar nights and comparison without 
  assert.equal(preparationRows(m,{state:'active'}).length,1);assert.equal(preparationRows(m,{mode:'linked_day',day:'2035-01-05',state:'active'}).length,1);assert.equal(preparationRows(m,{mode:'scheduled_day',day:'2035-01-05',state:'active'}).length,0);
  assert.match(planningPlaceSummary(m,'taipei-101',escapeHtml),/#placement=/);
 });
+test('mobile preparation tracks the visible day while the desktop list keeps the selected day',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),m=f.model(),day='2035-01-05',other='2035-01-10';
+ m.derived.deadlines.push({task_id:ids.hotelTask.item,local_date:day});
+ for(const prepMode of ['linked_day','scheduled_day','trip']){
+  for(const [focusDay,visibleDay] of [[day,other],[other,day]]){
+   const html=routeHtml(m,{focusDay,visibleDay,prepMode});
+   assert.equal(html.match(/Подготовка · (\d+)/)[1],prepMode==='trip'||visibleDay===day?'1':'0');
+   assert.equal(html.match(/Подготовка <span>· (\d+)/)[1],prepMode==='trip'||focusDay===day?'1':'0');
+  }
+ }
+});
 test('form commands preserve metadata, exact zones and reject DST ambiguity; route completion stays separate from task completion',async t=>{
  const f=await routeFixture(t);const commands=createItemCommands({kind:'visit',title:'New',description:'description',note:'private note',priority:'normal',precision:'exact',starts_at:'2035-01-04T16:00',ends_at:'2035-01-04T17:00',start_timezone:'Asia/Taipei',end_timezone:'Asia/Taipei'});
  const ids=f.write(commands);assert.equal(f.row('placements',ids.new.placement).starts_at,'2035-01-04T08:00:00.000Z');assert.equal(f.row('items',ids.new.item).note,'private note');
