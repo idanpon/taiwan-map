@@ -100,10 +100,19 @@ function matchesState(item,state){
 }
 export function preparationRows(model,{mode='trip',day,search='',state='active'}={}){
  const s=model.sources,query=searchable(search);
+ // A released night no longer has a placement on that day. Its start date
+ // remains on the service task, independently of any deadline.
+ const cancellations=new Set();
+ if(mode==='linked_day')for(const link of s.service_tasks){
+  if(!live(link)||!link.stay_followup_json)continue;
+  const follow=JSON.parse(link.stay_followup_json);
+  if((follow.resolved??follow.sent??follow.nights).includes(day))cancellations.add(link.task_id);
+ }
  const legacy=s.items.filter(i=>live(i)&&i.kind==='decision'&&!s.decisions.some(d=>d.id===i.id)).map(i=>({...i,derived:{applicable:true,blocked_by:[]}}));
  return [...model.derived.tasks.map(d=>({...byId(s,'items',d.id),derived:d})),...legacy].filter(t=>searchRecord(s,t,query)&&matchesState(t,state)).filter(t=>{
   if(mode==='trip')return true;
   if(mode==='scheduled_day')return model.derived.deadlines.some(d=>d.task_id===t.id&&(d.local_date===day||d.at&&civil(d.at,byId(s,'deadlines',d.id)?.timezone||'Asia/Taipei').day===day))||t.kind==='decision'&&t.date_start===day;
+  if(cancellations.has(t.id))return true;
   const related=reachablePreparationItems(s,t.id),needIds=s.need_tasks.filter(l=>live(l)&&related.has(l.task_id)).map(l=>l.need_id);
   return s.placements.some(p=>activePlacement(s,p)&&placementDays(p,byId(s,'items',p.item_id)).includes(day)&&(related.has(p.item_id)||s.need_targets.some(l=>live(l)&&needIds.includes(l.need_id)&&l.placement_id===p.id)));
  });

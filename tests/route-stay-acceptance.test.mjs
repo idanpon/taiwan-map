@@ -25,6 +25,13 @@ test('switching a working stay shows the cancellation task and keeps only covere
  assert.match(html,/Убрать из брони ночь 6–7 января/);
  assert.doesNotMatch(html,/Билет останется в реестре/);
  const impact=proposal.preview.issues.find(i=>i.code==='ROUTE_BOOKING_IMPACT');
+ const groups=acknowledgementGroups(proposal.preview,short.sources);
+ assert.equal(groups.length,1);
+ assert.equal(groups[0].label,'Учитываю изменения по брони');
+ assert.equal(groups[0].keys.length,2);
+ assert.deepEqual(groups[0].keys.toSorted(),proposal.preview.allowed_acknowledgements.toSorted());
+ assert.match(groups[0].details[0],/По плану 4–6 января, по брони 4–7 января/);
+ assert.match(groups[0].details[1],/6–7 января/);
  const warning=issuesHtml([impact],short.sources);
  assert.match(warning,/6–7 января/);
  assert.doesNotMatch(warning,/2035-01-06/);
@@ -32,12 +39,28 @@ test('switching a working stay shows the cancellation task and keeps only covere
  const cancellation=short.sources.service_tasks.find(l=>l.stay_followup_json).task_id;
  const listed=(m,options)=>preparationRows(m,options).some(t=>t.id===cancellation);
  assert(listed(short));
+ assert(listed(short,{mode:'linked_day',day:date(6)}));
+ assert(!listed(short,{mode:'linked_day',day:date(7)}));
  assert(!listed(short,{mode:'scheduled_day',day:date(6)}));
  f.write([choose(ids.normal.option)]);
  const restored=f.model();
  assert.deepEqual(covered(restored),[true,true,true]);
  assert(!listed(restored));
+ assert(!listed(restored,{mode:'linked_day',day:date(6)}));
  assert.deepEqual(restored.sources.services,original.sources.services);
+});
+test('one cancellation covering several nights follows their start days and retains the sent dates',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),stay=()=>f.row('placements',ids.hotel.placement);
+ const plan=end=>stayPlan(f.model(),stay(),{...segment,end:date(end),segment:{...segment,end:stay().date_end}});
+ f.write(plan(5).commands);
+ const id=f.model().sources.service_tasks.find(l=>l.stay_followup_json).task_id;
+ const counts=()=>[4,5,6,7].map(n=>preparationRows(f.model(),{mode:'linked_day',day:date(n)}).filter(t=>t.id===id).length);
+ assert.deepEqual(counts(),[0,1,1,0]);
+ f.write([f.change('items',id,'set_task_state',{state:'in_progress'})]);
+ f.write(plan(7).commands);
+ assert.deepEqual(counts(),[0,1,1,0]);
+ f.write([f.change('items',id,'set_task_state',{state:'done',stay_outcome:'impossible'})]);
+ assert.deepEqual(counts(),[0,0,0,0]);
 });
 test('shortening a planned stay preserves supplier dates and restores coverage after reload',async t=>{
  const f=await routeFixture(t),ids=routeUIScenario(f);
@@ -157,6 +180,10 @@ test('one checkbox covers both hotel changes while an unrelated warning still re
  assert.deepEqual(groups(['river','other']).map(g=>g.keys),[['river'],['other']]);
  issues.push(warning('same','p','c'));
  assert.deepEqual(groups(['river','same']).map(g=>g.keys),[['river'],['same']]);
+ issues.push({key:'release',code:'ROUTE_BOOKING_IMPACT',values:{booking_id:'two',service_id:'b',lost_nights:[date(8)]}});
+ assert.deepEqual(groups(['release','same']).map(g=>g.keys),[['release'],['same']]);
+ assert.deepEqual(groups(['release','other','river']).map(g=>g.keys),[['other'],['river','release']]);
+ assert.deepEqual(groups(['release','park','other','river']).map(g=>g.keys),[['park','river','release'],['other']]);
 });
 test('checkout can meet a daytime choice, but extending across it shows the actual windows in order',async t=>{
  const f=await routeFixture(t),ids=extendedStayScenario(f);
