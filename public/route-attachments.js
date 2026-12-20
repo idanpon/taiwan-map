@@ -3,7 +3,7 @@ import {live} from './planning-readiness.js';
 import {labelFor} from './planning-presentation.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {input,select,form,values} from './route-planning-forms.js';
-import {preparePurchase} from './route-purchase.js';
+import {preparePurchase,prepareVariantPurchase,variantPurchase} from './route-purchase.js';
 import {routeIcon as icon,routeIssueList} from './route-ui.js';
 import {attachmentFields,bindAttachmentFields,normalizeAttachmentUrl} from './route-attachment-fields.js';
 
@@ -60,12 +60,12 @@ export function localAttachmentCommands(s,{bookingId,serviceId,documentId,replac
 export function createAttachmentEditor({showForm,stage,getModel,upload,getReturn}){
  return (action,id)=>{
   const [owner,ownerId,documentId,needId]=id.split(':');
-  const taskMode=['task','purchase'].includes(owner),purchaseId=owner==='purchase'?ownerId:needId;
-  const taskId=owner==='task'?ownerId:null;
+  const variant=owner==='variant-purchase',taskMode=variant||['task','purchase'].includes(owner),purchaseId=owner==='purchase'?ownerId:needId;
+  const taskId=owner==='task'?ownerId:variant?variantPurchase(getModel(),ownerId)?.task?.id:null;
   const bookingId=taskMode?null:owner,serviceId=taskMode?null:ownerId;
   const s=getModel().sources;
   const doc=documentId?byId(s,'documents',documentId):null;
-  const after=getReturn?.()||(taskId?'item:'+taskId:purchaseId?'purchase:'+purchaseId:serviceId?'service:'+serviceId:'booking:'+bookingId);
+  const after=getReturn?.()||(variant?'variant-purchase:'+ownerId:taskId?'item:'+taskId:purchaseId?'purchase:'+purchaseId:serviceId?'service:'+serviceId:'booking:'+bookingId);
   const appearance={icon:icon('paperclip'),label:'Вложения',tone:'accent'};
   const {shared,labels}=doc?attachmentUses(s,documentId):{shared:false,labels:[]};
   const locations=labels.length?`<ul class="route-attachment-uses">${labels.map(label=>'<li>'+esc(label)+'</li>').join('')}</ul>`:'';
@@ -117,7 +117,7 @@ export function createAttachmentEditor({showForm,stage,getModel,upload,getReturn
    if(taskMode){
     if(taskLinks.some(l=>l.document_id===replacement))throw Error('Это вложение уже в задаче.');
     if(replacing)commands.push(taskDetach('Вложение заменено в задаче'));
-    const owner=purchaseId?preparePurchase(getModel().sources,purchaseId,taskId):{commands:[],task_id:taskId};
+    const owner=variant?prepareVariantPurchase(getModel(),ownerId):purchaseId?preparePurchase(getModel().sources,purchaseId,taskId):{commands:[],task_id:taskId};
     return [...owner.commands,...commands,{key:'attachment',type:'attach_task_document',expected_version:0,
      document_id:replacement,task_id:owner.task_id}];
    }

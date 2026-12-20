@@ -1,13 +1,13 @@
-import {attachmentCountLabel,serviceReview,alternativeFitLabels} from './route-ticket-summary.js';
+import {attachmentCountLabel,serviceReview,alternativeFitLabels,followUpHints} from './route-ticket-summary.js';
 import {nightRanges,nightLabel,plannedNights,bookedNights} from './planning-stay-nights.js';
 import {compactWhen} from './route-time.js';
 import {byEndpoint,endpointName,placeText,transportInfo} from './route-transport.js';
 import {preparationRelations,preparationStates} from './route-preparation-view.js';
-import {routeIcon as icon,pill,pills,statePill,readinessPill,itemAppearance,placeAppearance,disclosure} from './route-ui.js';
+import {routeIcon as icon,routeIssueList,pill,pills,statePill,readinessPill,itemAppearance,placeAppearance,disclosure} from './route-ui.js';
 import {softRow} from './soft-row.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {byId,activeRows,placementPreparation,bookingServices,ticketRequirements,excludedRoutePlacements} from './route-planning-model.js';
-import {purchaseKind,purchaseTask,purchaseTitle,purchasesForTask,returnableTicket} from './route-purchase.js';
+import {purchaseKind,purchaseTask,variantPurchaseLink,variantPurchase,purchaseTitle,purchasesForTask,assignedPurchase,returnableTicket} from './route-purchase.js';
 import {attachmentBindings} from './route-attachments.js';
 import {activePlacement,live,matchTime} from './planning-readiness.js';
 import {labelFor,when,readinessLabels,serviceStateLabels,parseJson,issueRefs,routeOptions} from './planning-presentation.js';
@@ -22,7 +22,7 @@ function transportFacts(item){
  return facts.length?'<dl class="route-facts">'+facts.map(([key,value])=>`<dt>${key}</dt><dd>${esc(value)}</dd>`).join('')+'</dl>':'';
 }
 function detailBody(model,type,id,allowed){
- const s=model.sources,row=byId(s,({item:'items',placement:'placements','placement-preparation':'placements',purchase:'needs',need:'needs',booking:'bookings',service:'services',decision:'decisions',option:'options',deadline:'deadlines',document:'documents'})[type],id);
+ const s=model.sources,row=byId(s,({item:'items',placement:'placements','placement-preparation':'placements','variant-purchase':'need_targets',purchase:'needs',need:'needs',booking:'bookings',service:'services',decision:'decisions',option:'options',deadline:'deadlines',document:'documents'})[type],id);
  if(!row)return {title:'Запись недоступна',html:'<p>Обновите план или вернитесь назад.</p>'};
  const edit=(action,label='Изменить')=>allowed?btn(action,id,label):'',title=labelFor(s,type,id);
  const relatedIssues=model.derived.issues.filter(i=>issueRefs(i).some(r=>r.id===id));
@@ -81,7 +81,7 @@ function detailBody(model,type,id,allowed){
    need.required_units&&need.unit_type==='room'?['Номеров',need.required_units]:null].filter(Boolean);
   return facts.length?`<dl class="route-purchase-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>`:'';
  }).join('');
- const purchaseAttachments=(taskId,needs,services=[])=>{
+ const purchaseAttachments=(taskId,needs,services=[],variant='')=>{
   const rows=new Map();
   for(const l of (s.task_documents||[]).filter(l=>live(l)&&l.task_id===taskId))rows.set(l.document_id,{link:l,owner:{taskId}});
   for(const service of services)for(const l of attachmentBindings(s,service.booking_id,service.id)){
@@ -89,8 +89,8 @@ function detailBody(model,type,id,allowed){
   }
   const list=[...rows.values()].sort((a,b)=>a.link.created_at-b.link.created_at||a.link.id.localeCompare(b.link.id))
    .map(({link,owner})=>attachmentList([link],owner,true)).join('');
-  const legacy=needs.find(need=>!need.purchase_task_id);
-  const owner=taskId?'task:'+taskId+(legacy?'::'+legacy.id:''):'purchase:'+needs[0]?.id;
+  const legacy=needs.find(need=>!need.purchase_task_id&&!assignedPurchase(s,taskId,need.id));
+  const owner=variant?'variant-purchase:'+variant:taskId?'task:'+taskId+(legacy?'::'+legacy.id:''):'purchase:'+needs[0]?.id;
   const action=allowed?`<button type="button" class="ui-button ui-button--soft ui-button--block route-button route-purchase-upload" data-route-action="new-document" data-id="${esc(owner)}">${icon(list?'plus':'paperclip')}<span>${list?'Добавить ещё файл':'Добавить файл'}</span></button>`:'';
   return section('Вложения',(list?`<div class="ui-soft-list route-attachment-list">${list}</div>`:'')+action||'<p class="route-caption">Вложений пока нет.</p>');
  };
@@ -121,12 +121,13 @@ function detailBody(model,type,id,allowed){
  };
  const preparationSection=(placementId,needs,{purchase=false}={})=>{
   const requirements=ticketRequirements(model,{placementId,state:''});
-  const purchaseLinks=requirements.filter(r=>purchase||r.status!=='satisfied'||r.need.purchase_task_id).map(r=>{
+  const purchaseLinks=requirements.filter(r=>purchase||r.status!=='satisfied'||r.need.purchase_task_id||variantPurchaseLink(model,r.need,placementId)).map(r=>{
    const activeRequest=activeRows(s,'reschedule_requests').find(request=>request.placement_id===placementId&&request.state==='open'&&(request.ticket_subjects_json==null||JSON.parse(request.ticket_subjects_json).some(x=>x.need_ids.includes(r.need.id)))&&
     s.items.some(t=>live(t)&&t.id===request.task_id&&['open','in_progress'].includes(t.state)));
    const task=activeRequest?byId(s,'items',activeRequest.task_id):purchaseTask(s,r.need);
-   const title=task?.title||purchaseTitle(r.need);
-   const to=task?'item:'+task.id:'purchase:'+r.need.id;
+   const variant=!activeRequest&&variantPurchaseLink(model,r.need,placementId);
+   const title=variant?(r.status==='satisfied'?r.need.label:purchaseTitle(r.need)):task?.title||purchaseTitle(r.need);
+   const to=variant||(task?'item:'+task.id:'purchase:'+r.need.id);
    const state=r.status==='satisfied'?pill('Готово','success'):r.status==='unknown'||r.status==='partial'?readinessPill('needs_review'):pill(r.need.kind==='accommodation'?'Нужна бронь':'Нужны билеты','warning');
    return softRow({title,icon:icon(r.need.kind==='accommodation'?'bed-double':'ticket'),iconTone:r.status==='satisfied'?'success':'warning',
     metaHtml:state,attributes:`data-route-action="open" data-id="${esc(to)}"`});
@@ -134,11 +135,28 @@ function detailBody(model,type,id,allowed){
   const other=needs.filter(n=>!purchaseKind(n.kind)).map(n=>entityRow('need',n.id)).join('');
   return purchaseLinks||other?section(purchase?'Подготовка пункта':'Подготовка',`<div class="ui-soft-list">${purchaseLinks+other}</div>`):'';
  };
+ if(type==='variant-purchase'){
+  const current=variantPurchase(model,id);
+  if(!current)return {title:'Вариант изменился',html:'<p>Откройте пункт маршрута заново.</p>'};
+  const {p,need,coverage,task}=current;
+  const option=byId(s,'options',byId(s,'scopes',p.scope_id).option_id);
+  const number=routeOptions(s,option.item_id).findIndex(o=>o.id===option.id)+1;
+  const ready=['waived','satisfied'].includes(coverage.status);
+  const matching=new Set(coverage.units.flatMap(u=>u.candidates.filter(c=>!c.incomplete&&!c.pending&&
+   [c.kind,c.place,c.time,c.state,c.quantity].every(v=>v==='match')).map(c=>c.service_id)));
+  const services=activeRows(s,'services').filter(v=>matching.has(v.id));
+  const owner=task&&(ready||task.state!=='done')?task.id:null;
+  const records=services.map(v=>entityRow('service',v.id,compactWhen(v))).join('');
+  return {title:byId(s,'items',p.item_id).title,html:
+   `<p class="route-caption">Вариант ${number} · ${ready?'Всё готово':purchaseTitle(need)}</p>`+
+   purchaseFacts([need])+purchaseSchedule([p])+(records?section(need.kind==='accommodation'?'Бронь':'Билеты',records):'')+
+   (!ready?purchaseAttachments(owner,[need],[],id)+(allowed?btn('complete-variant-purchase',id,'Отметить выполненной','primary','check'):''):'')};
+ }
  if(type==='purchase'){
   const task=purchaseTask(s,row);
   if(task)return detail(model,'item',task.id,allowed);
   const targetIds=new Set(activeRows(s,'need_targets').filter(l=>l.need_id===id).map(l=>l.placement_id));
-  const placements=s.placements.filter(p=>live(p)&&targetIds.has(p.id));
+  const placements=s.placements.filter(p=>activePlacement(s,p)&&targetIds.has(p.id));
   const serviceIds=new Set(activeRows(s,'need_services').filter(l=>l.need_id===id).map(l=>l.service_id));
   const pastServices=activeRows(s,'services').filter(v=>serviceIds.has(v.id));
   return {title:purchaseTitle(row)+' · '+row.label,html:pills([pill('Открыта','warning')])+purchaseFacts([row])+purchaseSchedule(placements)+
@@ -146,7 +164,7 @@ function detailBody(model,type,id,allowed){
  }
  if(type==='placement-preparation'){
   const {scheduleIssues}=placementStatus(model,row),prep=placementPreparation(s,id),needs=prep.needs.filter(n=>n.lifecycle==='active');
-  const already=new Set(activeRows(s,'need_tasks').filter(l=>l.relation==='produce'&&needs.some(n=>n.id===l.need_id&&n.purchase_task_id)).map(l=>l.task_id));
+  const already=new Set(activeRows(s,'need_tasks').filter(l=>l.relation==='produce'&&needs.some(n=>n.id===l.need_id&&purchaseKind(n.kind))).map(l=>l.task_id));
   const tasks=prep.tasks.filter(t=>!already.has(t.id));
   const purchaseTime=`<div class="route-ticket-need"><p class="route-detail-time">${icon('clock')}${esc(compactWhen(row,{year:true,transport:byId(s,'items',row.item_id)?.kind==='transport'}))}<span class="route-caption">Дата и время для билета</span></p>${allowed?btn('edit-slot',id,'Изменить время маршрута','quiet','clock'):''}</div>`;
   return {title:labelFor(s,'placement',id),html:
@@ -206,7 +224,9 @@ function detailBody(model,type,id,allowed){
   const taskNeeds=new Set([...activeRows(s,'need_tasks').filter(l=>l.task_id===id).map(l=>l.need_id),
    ...activeRows(s,'needs').filter(n=>n.purchase_task_id===id).map(n=>n.id)]);
   const taskServiceIds=new Set([...activeRows(s,'need_services').filter(l=>taskNeeds.has(l.need_id)),...activeRows(s,'service_tasks').filter(l=>l.task_id===id)].map(l=>l.service_id));
-  const taskServices=activeRows(s,'services').filter(service=>taskServiceIds.has(service.id));
+  const scoped=activeRows(s,'need_tasks').some(l=>l.need_id&&l.purchase_placement_id&&taskNeeds.has(l.need_id));
+  const taskServices=activeRows(s,'services').filter(service=>taskServiceIds.has(service.id)&&
+   (!scoped||!service.purchased_for_task_id||service.purchased_for_task_id===id||s.service_tasks.some(l=>live(l)&&l.task_id===id&&l.service_id===service.id)));
   const purchases=purchasesForTask(s,id);
   const exchangeRequests=activeRows(s,'reschedule_requests').filter(r=>r.task_id===id&&r.state==='open');
   const isExchange=exchangeRequests.length>0;
@@ -214,14 +234,15 @@ function detailBody(model,type,id,allowed){
   const followUp=ticketReview&&taskServices.some(v=>v.route_disposition==='follow_up');
   const cancellation=activeRows(s,'service_tasks').filter(l=>l.task_id===id&&l.stay_followup_json);
   const taskOpen=allowed&&['open','in_progress'].includes(row.state);
-  const sentAction=allowed&&row.state==='open'?`<div class="route-actions">${btn('stay-result',id+':sent','Отметить отправку запроса','quiet')}</div>`:'';
   const cancelDetails=cancellation.length?section('Бронь и ночи',cancellation.map(l=>{
    const data=JSON.parse(l.stay_followup_json);
    return entityRow('service',l.service_id,nightRanges(data.sent||data.nights).map(nightLabel).join(', '));
-  }).join('')+sentAction):'';
+  }).join('')):'';
   const outcomes=(label,actions)=>`<div class="route-actions">
    <div class="ui-button-group ui-button-group--actions" role="group" aria-label="${label}">${actions}</div>
   </div>`;
+  const warnings=(followUp||cancellation.length)&&['open','in_progress'].includes(row.state)?
+   followUpHints(model,id).map(h=>routeIssueList([h.context,h.label].filter(Boolean).join(' · '),[{when:h.when,title:h.message}])).join(''):'';
   const cancelOutcomes=cancellation.length&&taskOpen?outcomes('Результат отмены брони',
    btn('stay-result',id+':cancelled','Отмена подтверждена','primary')+
    btn('stay-result',id+':impossible','Отменить не удалось','soft')):'';
@@ -232,12 +253,12 @@ function detailBody(model,type,id,allowed){
   const completion=cancellation.length||ticketOutcomes?'':taskOpen&&model.capabilities?.preparation_recovery?
    btn(straightforward?'complete-purchase':'complete-preparation',straightforward?'task:'+id:id,
     d?.blocked_by?.length?'Завершить…':exchangeRequests.some(r=>r.ticket_subjects_json)?'Отметить обмен выполненным':followUp?'Оставить без использования':'Отметить выполненной',d?.blocked_by?.length?'soft':'primary','check'):
-   allowed&&!ticketReview&&row.state==='done'?btn('task-state',id,'Вернуть в работу','soft','undo'):'';
+   allowed&&!ticketReview&&!cancellation.length&&row.state==='done'?btn('task-state',id,'Вернуть в работу','soft','undo'):'';
   const scheduledIds=new Set(d?.ticket_placement_ids||[]);
   const scheduleRows=purchaseSchedule(s.placements.filter(p=>live(p)&&scheduledIds.has(p.id)));
   return {title,reminder:{...row,_applicable:Boolean(d?.applicable),_hasRouteTime:Boolean(scheduleRows)},html:pills(badges)+description(row)+
-   purchaseFacts(purchases)+scheduleRows+cancelDetails+(ticketReview?section('Билет',`<div class="ui-soft-list">${taskServices.map(service=>entityRow('service',service.id)).join('')}</div>`):'')+(purchases.length||isExchange||taskServices.length?purchaseAttachments(id,purchases,taskServices):'')+cancelOutcomes+ticketOutcomes+
-   `<div class="route-actions route-task-actions${purchases.length||isExchange||followUp?' route-purchase-actions':''}">${completion}${allowed&&!d?.blocked_by?.length?exchangeRequests.filter(r=>r.ticket_subjects_json).map(r=>btn('exchange-unavailable',r.id,'Обмен невозможен','quiet')).join(''):''}${edit('edit-item','Изменить задачу')}</div>`+preparationRelations(model,id,allowed)+(!purchases.length&&s.need_tasks.some(l=>live(l)&&l.task_id===id)?section('Для чего нужна',linked('need_tasks',l=>l.task_id===id,'need_id','need')):'')+(s.need_task_results.some(l=>live(l)&&l.task_id===id)?section('Результат для потребностей',linked('need_task_results',l=>l.task_id===id,'need_id','need')):'')+(activeRows(s,'deadline_rules').some(r=>r.task_id===id)?section('Относительные сроки',lines(activeRows(s,'deadline_rules').filter(r=>r.task_id===id).map(r=>`<p>${link('placement',r.anchor_placement_id,labelFor(s,'placement',r.anchor_placement_id))} · ${r.offset_days??r.offset_minutes} ${r.offset_days==null?'мин':'дн'} от ${r.anchor==='start'?'начала':'окончания'}${allowed?btn('remove-deadline-rule',r.id,'Убрать привязку'):''}</p>`))):'')+(activeRows(s,'deadlines').some(d=>d.task_id===id)?deadlines('task_id',id):'')+(allowed?`<details class="preparation-section preparation-next"><summary>Настройки задачи</summary><div class="route-actions">${purchases.map(need=>btn('edit-need',need.id,purchases.length===1?'Изменить требования':'Требования · '+need.label,'quiet','pencil')).join('')}${cancellation.length?'':edit('task-state','Состояние задачи')}${edit('task-links','Настроить связи')}${edit('task-scope','Область подготовки')}${btn('new-deadline','task_id:'+id,'Добавить срок')}</div></details>`:'')+'<section data-route-reminder></section>'+related};
+   purchaseFacts(purchases)+scheduleRows+cancelDetails+(ticketReview?section('Билет',`<div class="ui-soft-list">${taskServices.map(service=>entityRow('service',service.id,compactWhen(service))).join('')}</div>`):'')+(purchases.length||isExchange||taskServices.length?purchaseAttachments(id,purchases,taskServices):'')+warnings+cancelOutcomes+ticketOutcomes+
+   `<div class="route-actions route-task-actions${purchases.length||isExchange||followUp?' route-purchase-actions':''}">${completion}${allowed&&!d?.blocked_by?.length?exchangeRequests.filter(r=>r.ticket_subjects_json).map(r=>btn('exchange-unavailable',r.id,'Обмен невозможен','quiet')).join(''):''}${edit('edit-item','Изменить задачу')}</div>`+preparationRelations(model,id,allowed)+(!purchases.length&&s.need_tasks.some(l=>live(l)&&l.task_id===id)?section('Для чего нужна',linked('need_tasks',l=>l.task_id===id,'need_id','need')):'')+(s.need_task_results.some(l=>live(l)&&l.task_id===id)?section('Результат для потребностей',linked('need_task_results',l=>l.task_id===id,'need_id','need')):'')+(activeRows(s,'deadline_rules').some(r=>r.task_id===id)?section('Относительные сроки',lines(activeRows(s,'deadline_rules').filter(r=>r.task_id===id).map(r=>`<p>${link('placement',r.anchor_placement_id,labelFor(s,'placement',r.anchor_placement_id))} · ${r.offset_days??r.offset_minutes} ${r.offset_days==null?'мин':'дн'} от ${r.anchor==='start'?'начала':'окончания'}${allowed?btn('remove-deadline-rule',r.id,'Убрать привязку'):''}</p>`))):'')+(activeRows(s,'deadlines').some(d=>d.task_id===id)?deadlines('task_id',id):'')+(allowed?`<details class="preparation-section preparation-next"><summary>Настройки задачи</summary><div class="route-actions">${purchases.map(need=>btn('edit-need',need.id,purchases.length===1?'Изменить требования':'Требования · '+need.label,'quiet','pencil')).join('')}${cancellation.length||ticketReview?'':edit('task-state','Состояние задачи')}${edit('task-links','Настроить связи')}${edit('task-scope','Область подготовки')}${btn('new-deadline','task_id:'+id,'Добавить срок')}</div></details>`:'')+'<section data-route-reminder></section>'+related};
  }
  if(type==='need'){
   const d=model.derived.needs.find(n=>n.id===id),ticket=['admission','transport'].includes(row.kind);
@@ -332,7 +353,7 @@ export function registry(model){
 export function detail(model,type,id,allowed){
  const card=detailBody(model,type,id,allowed),s=model.sources;
  const item=type==='item'?byId(s,'items',id):type==='placement'?byId(s,'items',byId(s,'placements',id)?.item_id):type==='decision'?byId(s,'items',id):null;
- const names={purchase:['ticket','Покупка','accent'],'placement-preparation':['ticket','Подготовка пункта','neutral'],need:['clipboard-check','Подготовка','neutral'],booking:['ticket','Бронь','accent'],service:['ticket','Билет / бронь','accent'],document:['file','Вложения','accent'],option:['decision','Вариант участка','decision'],deadline:['clock','Срок','neutral']},[symbol,label,tone]=names[type]||['clipboard-check','Подготовка','neutral'];
+ const names={'variant-purchase':['ticket','Подготовка','accent'],purchase:['ticket','Покупка','accent'],'placement-preparation':['ticket','Подготовка пункта','neutral'],need:['clipboard-check','Подготовка','neutral'],booking:['ticket','Бронь','accent'],service:['ticket','Билет / бронь','accent'],document:['file','Вложения','accent'],option:['decision','Вариант участка','decision'],deadline:['clock','Срок','neutral']},[symbol,label,tone]=names[type]||['clipboard-check','Подготовка','neutral'];
  card.appearance=item?itemAppearance(s,item,type==='placement'?byId(s,'placements',id):null):{icon:icon(symbol),label,tone};
  card.html=card.html.replaceAll('<section data-route-reminder></section>',disclosure('Мои напоминания','<section data-route-reminder></section>'));
  return card;

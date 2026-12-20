@@ -1,5 +1,5 @@
-import {live,activePlacement} from './planning-readiness.js';
-import {byId,viewedModel} from './route-planning-model.js';
+import {live,activePlacement,purchaseContext,derivePreparation} from './planning-readiness.js';
+import {byId} from './route-planning-model.js';
 import {routeOptions} from './planning-presentation.js';
 import {nightLabel,nightRanges} from './planning-stay-nights.js';
 const plural=new Intl.PluralRules('ru');
@@ -26,22 +26,75 @@ export function serviceReview(model,service){
  return ['pending','held'].includes(service.state)?'Проверьте подтверждение у поставщика':'';
 }
 
-// Option coverage uses the same projection as its preparation footer.
+// One lightweight projection per alternative, shared by the register and tasks.
 const compared=new WeakMap();
-export function alternativeFitLabels(model,service,placementId){
- const s=model.sources,result=new Set();
- if(service.state!=='confirmed'||service.route_disposition==='unused')return [];
+const list=new Intl.ListFormat('ru');
+const matches=c=>!c.incomplete&&!c.pending&&[c.kind,c.time,c.place,c.state,c.quantity].every(x=>x==='match');
+function alternativeUses(model,service,{placementId,nights,removed}={}){
+ const s=model.sources,result=[];
+ if(service.state!=='confirmed'||service.route_disposition==='unused')return result;
  const needs=new Set(s.need_services.filter(l=>live(l)&&l.service_id===service.id).map(l=>l.need_id));
  let cache=compared.get(model);if(!cache){cache=new Map();compared.set(model,cache);}
  for(const link of s.need_targets.filter(l=>live(l)&&needs.has(l.need_id))){
   const p=byId(s,'placements',link.placement_id);
   if(!live(p)||p.participation!=='included'||placementId&&p.id!==placementId||activePlacement(s,p))continue;
   const option=byId(s,'options',byId(s,'scopes',p.scope_id)?.option_id),d=byId(s,'decisions',option?.item_id);
-  if(!live(option)||!live(d)||d.resolution==='accepted'||routeOptions(s,d.id).length<2)continue;
-  if(!cache.has(option.id))cache.set(option.id,viewedModel(model,{[d.id]:option.id}).derived.needs);
+  if(!live(option)||!live(d)||d.resolution==='accepted')continue;
+  const options=routeOptions(s,d.id),number=options.findIndex(o=>o.id===option.id)+1;
+  if(!number||options.length<2)continue;
+  if(!cache.has(option.id)){
+   const view=purchaseContext(s,p);
+   if(!view)continue;
+   cache.set(option.id,derivePreparation(view,model.evaluated_at,{usePurchaseState:false}).needs);
+  }
   const target=cache.get(option.id).find(n=>n.id===link.need_id)?.targets.find(t=>t.placement_id===p.id);
-  const fits=target?.units.some(u=>u.candidates.some(c=>c.service_id===service.id&&!c.incomplete&&!c.pending&&[c.kind,c.time,c.place,c.state,c.quantity].every(x=>x==='match')));
-  if(fits)result.add('Подходит для варианта '+(routeOptions(s,d.id).findIndex(o=>o.id===option.id)+1));
+  for(const u of target?.units||[]){
+   if(nights&&!nights.includes(u.night))continue;
+   const candidate=u.candidates.find(c=>c.service_id===service.id);
+   if(!candidate)continue;
+   const fit=matches(candidate);
+   if(!fit&&[candidate.kind,candidate.time,candidate.place,candidate.state,candidate.quantity].includes('mismatch'))continue;
+   const other=u.candidates.filter(c=>matches(c)&&!removed?.has(c.service_id)).reduce((sum,c)=>sum+c.units,0);
+   result.push({decision:d.id,number,night:u.night,fit,covered:other>=(u.required_units??1)});
+  }
  }
- return [...result];
+ return result;
+}
+function fitLabel(uses){
+ const numbers=[...new Set(uses.map(u=>u.number))].sort((a,b)=>a-b).map(String);
+ return 'Подходит для '+(numbers.length===1?'варианта ':'вариантов ')+list.format(numbers);
+}
+export function alternativeFitLabels(model,service,placementId){
+ const uses=alternativeUses(model,service,{placementId}).filter(u=>u.fit);
+ return [...Map.groupBy(uses,u=>u.decision).values()].map(fitLabel);
+}
+
+export function followUpHints(model,taskId){
+ const s=model.sources,links=s.service_tasks.filter(l=>live(l)&&l.task_id===taskId&&(l.stay_followup_json||l.action==='review'));
+ const removed=new Set(links.map(l=>l.service_id)),hints=[];
+ for(const link of links){
+  const service=byId(s,'services',link.service_id);
+  if(!live(service)||!link.stay_followup_json&&service.route_disposition!=='follow_up')continue;
+  const data=JSON.parse(link.stay_followup_json||'null');
+  const uses=alternativeUses(model,service,{nights:data?.sent||data?.nights,removed});
+  const groups=Map.groupBy(uses,u=>JSON.stringify([u.decision,u.fit,u.covered,u.night]));
+  const rows=new Map();
+  for(const group of groups.values()){
+   const {decision,fit,covered,night}=group[0];
+   const numbers=list.format([...new Set(group.map(u=>u.number))].sort((a,b)=>a-b).map(String));
+   const label=fit?fitLabel(group):'Проверьте '+(group.length===1?'вариант ':'варианты ')+numbers;
+   const message=!fit?'Проверьте условия перед отменой.':covered?'Есть подходящая замена.':
+    night?'После отмены понадобится бронь на эти даты.':'После возврата понадобится другой билет.';
+   const key=JSON.stringify([decision,label,message]);
+   if(!rows.has(key))rows.set(key,{decision,label,message,days:[]});
+   if(night)rows.get(key).days.push(night);
+  }
+  const multiple=new Set(uses.map(u=>u.decision)).size>1;
+  for(const {decision,label,message,days} of rows.values()){
+   const dates=nightRanges(days).map(nightLabel).join(', ');
+   const context=multiple?byId(s,'items',decision)?.title:'';
+   hints.push({label,when:dates,context,message});
+  }
+ }
+ return hints;
 }

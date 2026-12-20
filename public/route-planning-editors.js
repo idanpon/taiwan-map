@@ -1,6 +1,6 @@
 import {reviewTicketTime} from './route-ticket-timing.js';
 import {compactWhen} from './route-time.js';
-import {preparePurchase,purchaseKind,purchaseTitle,purchasesForTask,returnableTicket} from './route-purchase.js';
+import {prepareVariantPurchase,preparePurchase,purchaseKind,purchaseTitle,purchasesForTask,assignedPurchase,returnableTicket} from './route-purchase.js';
 import {createAttachmentEditor} from './route-attachments.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {byId,activeRows,ref,slotInput,instantInput,localInput} from './route-planning-model.js';
@@ -131,10 +131,15 @@ export function createRouteEditors(ctx){
    return stage(commands,refund?'Возврат подтверждён':'Оставить без использования','item:'+id,
     {ticketReview:{taskId:id,serviceId:ticket.id}});
   }
+  if(action==='complete-variant-purchase'){
+   const owner=prepareVariantPurchase(model(),id);
+   return stage([...owner.commands,{key:'complete',type:'set_task_state',id:owner.task_id,expected_version:owner.version,state:'done'}],
+    'Завершить покупку','variant-purchase:'+id);
+  }
   if(action==='complete-purchase'){
    const [needId,taskId]=id.split(':');
    const s=sources();
-   const owner=taskId?{commands:purchasesForTask(s,taskId).filter(n=>!n.purchase_task_id)
+   const owner=taskId?{commands:purchasesForTask(s,taskId).filter(n=>!n.purchase_task_id&&!assignedPurchase(s,taskId,n.id))
     .flatMap((n,index)=>preparePurchase(s,n.id,taskId,'purchase'+index).commands),task_id:taskId,version:row('items',taskId).version}:preparePurchase(s,needId);
    return stage([...owner.commands,{key:'complete',type:'set_task_state',id:owner.task_id,expected_version:owner.version,state:'done'}],
     'Завершить задачу',getReturn?.()||(taskId?'item:'+taskId:'purchase:'+needId));

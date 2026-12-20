@@ -1,4 +1,6 @@
+import {variantPurchase,prepareVariantPurchase} from '../public/route-purchase.js';
 import test from 'node:test';
+import {run} from '../src/sqlite.mjs';
 import assert from 'node:assert/strict';
 import {routeFixture,ref} from './route-ui-fixture.mjs';
 import {routeUIScenario,extendedStayScenario} from './route-ui-scenario.mjs';
@@ -8,6 +10,7 @@ import {stayPlan} from '../public/route-stay-editor.js';
 import {plannedNights,stayDays,bookedNights,stayDateFields} from '../public/planning-stay-nights.js';
 import {routeDayGroups,slotInput,viewedModel,calendarFacts,preparationRows} from '../public/route-planning-model.js';
 import {placementCard,routeHtml,issuesHtml} from '../public/route-planning-view.js';
+import {detail} from '../public/route-planning-details.js';
 const date=n=>'2035-01-'+String(n).padStart(2,'0');
 const segment={start:date(4),end:date(7)};
 test('switching a working stay shows the cancellation task and keeps only covered nights in the calendar',async t=>{
@@ -49,6 +52,11 @@ test('switching a working stay shows the cancellation task and keeps only covere
  assert(!listed(restored,{mode:'linked_day',day:date(6)}));
  assert.deepEqual(restored.sources.services,original.sources.services);
 });
+// Reproduce a pending request persisted before the two-outcome editor.
+function legacySent(f,id){
+ run(f.db,"UPDATE planning_items SET state='in_progress' WHERE id=?",id);
+ run(f.db,"UPDATE planning_service_tasks SET stay_followup_json=json_set(stay_followup_json,'$.sent',json_extract(stay_followup_json,'$.nights')) WHERE task_id=?",id);
+}
 test('one cancellation covering several nights follows their start days and retains the sent dates',async t=>{
  const f=await routeFixture(t),ids=routeUIScenario(f),stay=()=>f.row('placements',ids.hotel.placement);
  const plan=end=>stayPlan(f.model(),stay(),{...segment,end:date(end),segment:{...segment,end:stay().date_end}});
@@ -56,7 +64,11 @@ test('one cancellation covering several nights follows their start days and reta
  const id=f.model().sources.service_tasks.find(l=>l.stay_followup_json).task_id;
  const counts=()=>[4,5,6,7].map(n=>preparationRows(f.model(),{mode:'linked_day',day:date(n)}).filter(t=>t.id===id).length);
  assert.deepEqual(counts(),[0,1,1,0]);
- f.write([f.change('items',id,'set_task_state',{state:'in_progress'})]);
+ const html=detail(f.model(),'item',id,true).html;
+ assert.match(html,/Отмена подтверждена[\s\S]*Отменить не удалось/);
+ assert.doesNotMatch(html,/Отметить отправку|:sent|Состояние задачи/);
+ assert.throws(()=>f.preview([f.change('items',id,'set_task_state',{state:'in_progress'})]),/результат отмены/);
+ legacySent(f,id);
  f.write(plan(7).commands);
  assert.deepEqual(counts(),[0,1,1,0]);
  f.write([f.change('items',id,'set_task_state',{state:'done',stay_outcome:'impossible'})]);
@@ -130,7 +142,7 @@ test('a confirmed partial cancellation stays cancelled when the plan comes back'
  const f=await routeFixture(t),ids=routeUIScenario(f),p=()=>f.row('placements',ids.hotel.placement);
  f.write(stayPlan(f.model(),p(),{...segment,end:date(6),segment}).commands);
  const task=f.model().sources.service_tasks.find(l=>l.stay_followup_json).task_id;
- f.write([f.change('items',task,'set_task_state',{state:'in_progress'})]);
+ legacySent(f,task);
  const returned=stayPlan(f.model(),p(),{...segment,segment:{...segment,end:date(6)}});
  assert.match(returned.messages,/Нужна проверка[\s\S]*6–7 января/);
  assert.doesNotMatch(returned.messages,/Бронь есть на эти ночи|Нужна бронь на новые ночи/);
@@ -434,4 +446,33 @@ test('growing a neighbouring choice previews a common night from unequal stay va
  const restored=timeline(ids.lastChoiceB.option);
  assert(restored.some(entry=>hotel(entry)&&entry.date===date(21)));
  assert.deepEqual(f.row('services',booking.id),booking);
+});
+
+test('a spare stay books only the missing night, with consequences visible before cancellation',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f);
+ const choose=option_id=>f.write([f.change('decisions',ids.decision.decision,'choose_working',{option_id,manual_route:true})]);
+ choose(ids.early.option);
+ const model=f.model(),id=model.sources.service_tasks.find(l=>l.stay_followup_json).task_id;
+ const html=detail(model,'item',id,true).html;
+ assert.match(html,/Подходит для варианта 1/);
+ assert.doesNotMatch(html,/Запрос отправлен|Отметить отправку|Состояние задачи/);
+ const proposal=f.preview([f.change('items',id,'set_task_state',{state:'done',stay_outcome:'cancelled'})]);
+ f.apply(proposal);
+ const current=f.model();
+ const summary=changeSummary(proposal.preview,current.sources,model).html;
+ assert.match(summary,/Подходит для варианта 1/);
+ assert.match(summary,/6–7 января/);
+ assert.doesNotMatch(summary,/stay_followup|resolved|nights/);
+ const target=current.sources.need_targets.find(l=>variantPurchase(current,l.id)?.p.date_end===date(7));
+ const owner=prepareVariantPurchase(current,target.id);
+ f.write([...owner.commands,{key:'confirm',type:'set_task_state',id:owner.task_id,expected_version:owner.version,state:'done'}]);
+ const after=f.model();
+ const extra=after.sources.services.filter(v=>!current.sources.services.some(u=>u.id===v.id));
+ assert.deepEqual(extra.map(v=>[v.date_start,v.date_end]),[[date(6),date(7)]]);
+ const task=after.sources.service_tasks.find(l=>l.service_id===extra[0].id).task_id;
+ assert.match(detail(after,'item',task,true).html,/Подходит для варианта 1/);
+ assert.equal(variantPurchase(after,target.id).coverage.status,'satisfied');
+ choose(ids.normal.option);
+ assert.equal(f.row('items',task).state,'done');
+ assert.equal(calendarFacts(f.model(),date(6)).housing,true);
 });

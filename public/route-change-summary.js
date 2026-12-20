@@ -1,3 +1,4 @@
+import {followUpHints} from './route-ticket-summary.js';
 import {ticketUseSummary} from './route-ticket-review.js';
 import {compactWhen} from './route-time.js';
 import {escapeHtml as esc} from './client-runtime.js';
@@ -97,7 +98,7 @@ function stayDateShifts(changes,sources,items){
 }
 
 // Use the same placement IDs to remove dates already shown in the summary.
-export function changeSummary(preview,sources){
+export function changeSummary(preview,sources,beforeModel){
  const createdServices=preview.changes.filter(c=>c.collection==='services'&&!c.before&&c.after);
  const services=createdServices.map(c=>{
   const service=c.after,needs=sources.need_services.filter(l=>l.archived_at==null&&l.service_id===service.id).map(l=>labelFor(sources,'need',l.need_id));
@@ -125,14 +126,30 @@ export function changeSummary(preview,sources){
    title:after.title,description:after.state==='cancelled'?'Билет перестанет действовать во всех вариантах. Задача закроется.':
     'Билет останется действующим. Задача закроется.'
  }));
+ const resolved=preview.changes.filter(c=>c.collection==='service_tasks'&&c.before?.stay_followup_json&&c.after?.stay_followup_json)
+  .map(c=>({...JSON.parse(c.after.stay_followup_json),link:c.after})).filter(result=>result.outcome);
+ for(const {link,resolved:nights,outcome} of resolved){
+  const summary=outcome==='cancelled'?'Отмена подтверждена':'Отменить не удалось. Бронь остаётся действующей';
+  outcomes.push({title:labelFor(sources,'service',link.service_id),description:rangesText(nights)+' · '+summary,symbol:'bed-double'});
+ }
+ if(beforeModel){
+  const cancelled=preview.changes.filter(c=>c.collection==='services'&&c.after?.state==='cancelled'&&c.before?.route_disposition==='follow_up');
+  const ids=new Set(resolved.filter(r=>r.outcome==='cancelled').map(r=>r.link.task_id));
+  for(const link of sources.service_tasks)if(closedReviews.has(link.task_id)&&cancelled.some(c=>c.id===link.service_id))ids.add(link.task_id);
+  for(const id of ids)for(const h of followUpHints(beforeModel,id))outcomes.push({
+   title:[h.context,h.label].filter(Boolean).join(' · '),description:[h.when,h.message].filter(Boolean).join(' · '),tone:'warning'});
+ }
  const choiceChanges=preview.changes.filter(c=>c.collection==='decisions');
+ const afterModel={sources,evaluated_at:beforeModel?.evaluated_at};
+ const newTaskDescription=id=>['Появится задача',...followUpHints(afterModel,id).map(h=>
+  [h.context,h.when,h.label].filter(Boolean).join(' · '))].join('. ');
  const ticketTasks=preview.changes.filter(c=>c.collection==='items'&&!c.before&&['open','in_progress'].includes(c.after?.state))
   .filter(c=>sources.needs.some(n=>n.purchase_task_id===c.id)||sources.services.some(service=>service.route_disposition==='follow_up'&&
    sources.service_tasks.some(link=>link.archived_at==null&&link.service_id===service.id&&link.task_id===c.id)))
-  .map(c=>({title:c.after.title,description:'Появится задача',tone:'warning'}));
+  .map(c=>({title:c.after.title,description:newTaskDescription(c.id),tone:'warning'}));
  const stayTasks=preview.changes.filter(c=>c.collection==='items'&&!c.before&&c.after?.state==='open'&&
   sources.service_tasks.some(l=>l.archived_at==null&&l.task_id===c.id&&l.stay_followup_json))
-  .map(c=>({title:c.after.title,description:'Появится задача',tone:'warning',symbol:'bed-double'}));
+  .map(c=>({title:c.after.title,description:newTaskDescription(c.id),tone:'warning',symbol:'bed-double'}));
  const unusedTickets=choiceChanges.length?(preview.route_impact?.bookings||[]).filter(b=>b.needs_action&&
   !sources.services.some(service=>service.id===b.service_id&&service.kind==='stay')).map(b=>({
   title:labelFor(sources,'service',b.service_id),description:'Билет останется в реестре',symbol:'archive'

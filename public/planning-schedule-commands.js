@@ -2,7 +2,7 @@ import {rememberedTicketFit,recordTicketFit} from './planning-ticket-reviews.js'
 import { invalid, closed, validId, reference, checkVersion, textField, zoneValid } from './planning-domain-common.js';
 import { validDate, dayInZone } from './planning-model.js';
 import { instant } from './planning-preparation.js';
-import { live, activePlacement, matchTime } from './planning-readiness.js';
+import { live, activePlacement, placementPurchase, matchTime } from './planning-readiness.js';
 import { transition, transitionContext, boundServices, canonical } from './planning-transitions.js';
 import { deriveSchedule, placementConstraints, scheduleIssue } from './planning-schedule.js';
 import { groupShift } from './planning-group-shift.js';
@@ -72,7 +72,7 @@ export function ticketsForTimeReview(s,p,now){
 }
 export function purchasesForTimeReview(s,p){
   const needs=new Set(s.need_targets.filter(l=>live(l)&&l.placement_id===p.id).map(l=>l.need_id));
-  const taskIds=new Set(s.needs.filter(n=>live(n)&&n.lifecycle==='active'&&needs.has(n.id)&&n.purchase_task_id).map(n=>n.purchase_task_id));
+  const taskIds=new Set(s.needs.filter(n=>live(n)&&n.lifecycle==='active'&&needs.has(n.id)).map(n=>placementPurchase(s,n,p.id)).filter(Boolean));
   for(const r of s.reschedule_requests.filter(r=>live(r)&&r.placement_id===p.id&&r.state==='open'))taskIds.add(r.task_id);
   const attachments=new Set((s.task_documents||[]).filter(live).map(l=>l.task_id));
   const bookedTasks=new Set((s.services||[]).filter(live).map(v=>v.purchased_for_task_id));
@@ -141,7 +141,7 @@ export function scheduleContext(ctx){
           const subjects=services.map(service=>({service_id:service.id,need_ids:needs.filter(n=>
             s.need_services.some(l=>live(l)&&l.need_id===n.id&&l.service_id===service.id)).map(n=>n.id)}));
           for(const choice of (c.purchase_choices||[]).filter(entry=>!entry.fits)){
-            subjects.push({purchase_task_id:choice.task_id,need_ids:needs.filter(n=>n.purchase_task_id===choice.task_id).map(n=>n.id)});
+            subjects.push({purchase_task_id:choice.task_id,need_ids:needs.filter(n=>placementPurchase(s,n,p.id)===choice.task_id).map(n=>n.id)});
           }
           if(!subjects.length)return;
           c={...c,ticket_subjects_json:JSON.stringify(subjects)};

@@ -1,6 +1,6 @@
 import { invalid, closed, validId, reference, checkVersion, textField, zoneValid } from './planning-domain-common.js';
 import { validDate, dayInZone } from './planning-model.js';
-import { live, serviceState, nights, placeMatchContext, derivePreparation } from './planning-readiness.js';
+import { activeNeedTargets, purchaseContext, live, serviceState, nights, placeMatchContext, derivePreparation } from './planning-readiness.js';
 import { recalculateDeadlines, validateDeadline, validateDeadlineRule } from './planning-targets.js';
 import { scopeAncestor } from './planning-scopes.js';
 
@@ -9,7 +9,7 @@ const bookingFields=['category','provider_name','reference','note','source_urls'
 const serviceFields=['kind','state','title','validity','starts_at','ends_at','start_timezone','end_timezone','date_start','date_end','capacity_units','unit_type','hold_expires_at','arrival_lead_minutes','exit_allowance_minutes','terms','source_url','replaces_service_id'];
 export const preparationFields={
   create_need:['id','scope_id','data'],edit_need:['id','expected_version','data'],set_need_lifecycle:['id','expected_version','lifecycle','reason'],
-  ensure_preparation:['need_id','expected_version','task_id','data','as_result','purchase'],set_task_state:['id','expected_version','state','stay_outcome'],set_route_state:['id','expected_version','state'],
+  ensure_preparation:['placement_id','placement_version','need_id','expected_version','task_id','data','as_result','purchase'],set_task_state:['id','expected_version','state','stay_outcome'],set_route_state:['id','expected_version','state'],
   set_task_activation:['id','expected_version','activation'],
   archive_item:['id','expected_version'],restore_item:['id','expected_version'],
   record_booking:['id','data'],edit_booking:['id','expected_version','data'],
@@ -142,7 +142,25 @@ export function preparationContext(ctx){
     for(const c of commands.filter(c=>c.type==='ensure_preparation')){
       const need=ref(c.need_id,'need');version(need,c,'needs');
       if(need.lifecycle!=='active')invalid('NEED_NOT_ACTIVE','Сначала восстановите потребность.');
-      const available=s.need_tasks.filter(l=>live(l)&&l.need_id===need.id&&l.relation==='produce').map(l=>s.items.find(i=>i.id===l.task_id)).filter(t=>live(t)&&['open','in_progress'].includes(t.state));
+      if(c.placement_id!==undefined){
+        const p=ref(c.placement_id,'placement'),view=purchaseContext(s,p);
+        if(!c.purchase||c.as_result||c.task_id||!['admission','transport','accommodation'].includes(need.kind)||
+           !view||view===s||p.version!==c.placement_version||!activeNeedTargets(view,need).some(q=>q.id===p.id))
+          invalid('PURCHASE_TARGET_CHANGED','Пункт или вариант изменился. Откройте покупку заново.',409);
+        const links=s.need_tasks.filter(l=>live(l)&&l.need_id===need.id&&l.relation==='produce');
+        const current=activeNeedTargets(s,need);
+        const existing=links.find(l=>l.task_id===need.purchase_task_id);
+        if(existing&&!existing.purchase_placement_id&&current.length===1){
+          existing.purchase_placement_id=current[0].id;mark('need_tasks',existing);
+        }
+        if(links.some(l=>l.purchase_placement_id===p.id&&['open','in_progress'].includes(ref(l.task_id,'item').state)))
+          invalid('PURCHASE_ALREADY_LINKED','Для этого варианта уже есть задача покупки.',409);
+        const task=createItem(resolved[c.key].item,null,{kind:'task',title:c.data?.title||need.label,...c.data,task_activation:'linked_needs'});
+        const link=add('need_tasks',resolved[c.key].link,{need_id:need.id,task_id:task.id,relation:'produce',purchase_placement_id:p.id});
+        parents(link);
+        continue;
+      }
+      const available=s.need_tasks.filter(l=>live(l)&&l.need_id===need.id&&l.relation==='produce'&&(!l.purchase_placement_id||l.task_id===need.purchase_task_id)).map(l=>s.items.find(i=>i.id===l.task_id)).filter(t=>live(t)&&['open','in_progress'].includes(t.state));
       if(!c.purchase&&!c.task_id&&available.length>1)invalid('AMBIGUOUS_PREPARATION','Для потребности уже есть несколько задач. Укажите нужную.');
       let task=c.task_id?ref(c.task_id,'item'):available.length===1?available[0]:null;
       if(task&&(task.kind!=='task'||!['open','in_progress'].includes(task.state)))invalid('TASK_NOT_OPEN','Нужна незавершённая задача подготовки.');

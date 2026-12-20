@@ -1,4 +1,4 @@
-import { live, serviceState } from './planning-readiness.js';
+import { live, serviceState, appliesToPlacement } from './planning-readiness.js';
 
 export const BUFFER_POLICY_VERSION=1;
 export const canonical=value=>Array.isArray(value)?'['+value.map(canonical).join(',')+']':value&&typeof value==='object'?'{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical(value[k])).join(',')+'}':JSON.stringify(value);
@@ -19,8 +19,7 @@ export function boundServices(s,p,now){
   const links=(s.need_services||[]).filter(l=>live(l)&&needIds.has(l.need_id));
   return s.services.filter(v=>{
     if(!live(v)||!['held','confirmed'].includes(serviceState(v,now)))return false;
-    const slot=JSON.parse(v.terms_json).ticket_slot;
-    return links.some(l=>l.service_id===v.id&&(slot?.need_id!==l.need_id||slot.placement_id===p.id));
+    return links.some(l=>l.service_id===v.id&&appliesToPlacement(s,l.need_id,p,v));
   });
 }
 function endpoint(s,p,side){

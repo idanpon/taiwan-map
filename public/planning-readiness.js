@@ -4,7 +4,7 @@ export {nights} from './planning-stay-nights.js';
 import {taskConditions} from './planning-preparation-graph.js';
 // Deterministic projection of explicit links. No network, AI, persistence or implicit clock.
 import { dayInZone } from './planning-model.js';
-import { scopeActive, decisionSatisfied } from './planning-scopes.js';
+import { scopeActive, scopePath, decisionSatisfied } from './planning-scopes.js';
 
 export const live = row => row && row.archived_at == null;
 const rows = (s, key) => (s[key] || []).filter(live);
@@ -17,6 +17,31 @@ export function activePlacement(s, p) {
 export function activeNeedTargets(s, need) {
   return scopeActive(s,need.scope_id)?rows(s,'need_targets').filter(t=>t.need_id===need.id).map(t=>s.placements.find(p=>p.id===t.placement_id)).filter(p=>activePlacement(s,p)):[];
 }
+// A recorded purchase only applies to another departure if its terms or a review support that use.
+export function appliesToPlacement(s,needId,p,service){
+  const slot=terms(service).ticket_slot;
+  if(slot?.need_id===needId&&slot.placement_id!==p.id)return false;
+  return service.kind==='stay'||!service.purchased_for_task_id||service.validity!=='unknown'||
+    !rows(s,'need_tasks').some(l=>l.need_id===needId&&l.task_id===service.purchased_for_task_id&&l.purchase_placement_id&&l.purchase_placement_id!==p.id)||
+    rememberedTicketFit(s,p,service)===1;
+}
+export function placementPurchase(s,need,placementId){
+  const links=rows(s,'need_tasks').filter(l=>l.need_id===need.id&&l.relation==='produce'&&l.purchase_placement_id);
+  if(!links.length)return need.purchase_task_id;
+  const matches=links.filter(l=>l.purchase_placement_id===placementId).map(l=>s.items.find(t=>live(t)&&t.id===l.task_id));
+  return matches.find(t=>t&&['open','in_progress'].includes(t.state))?.id||
+    matches.filter(t=>t?.state==='done').sort((a,b)=>b.completed_at-a.completed_at)[0]?.id||null;
+}
+// Project one placement without mutating the saved choice or copying the trip.
+export function purchaseContext(s,p){
+  if(activePlacement(s,p))return s;
+  if(!live(p))return null;
+  const options=new Set(scopePath(s,p.scope_id).map(sc=>sc.option_id).filter(Boolean));
+  const choices=new Map(s.options.filter(o=>live(o)&&options.has(o.id)).map(o=>[o.item_id,o.id]));
+  const projected={...s,decisions:s.decisions.map(d=>choices.has(d.id)&&d.resolution!=='accepted'?
+    {...d,working_option_id:choices.get(d.id)}:d)};
+  return activePlacement(projected,p)?projected:null;
+}
 export function taskApplicable(s, task) {
   if (!live(task)) return false;
   // Work to reconcile an actual purchase survives route/need deactivation.
@@ -24,6 +49,9 @@ export function taskApplicable(s, task) {
   const scope=s.scopes.find(x=>x.id===task.activation_scope_id);
   if (!live(scope)||!scopeActive(s,scope.id)) return false;
   if (task.task_activation!=='linked_needs') return true;
+  const scoped=rows(s,'need_tasks').filter(l=>l.task_id===task.id&&l.purchase_placement_id);
+  if(scoped.length)return scoped.some(l=>rows(s,'needs').some(n=>n.id===l.need_id&&n.lifecycle==='active'&&
+    activeNeedTargets(s,n).some(p=>p.id===l.purchase_placement_id)));
   const linked=new Set(rows(s,'need_tasks').filter(l=>l.task_id===task.id).map(l=>l.need_id));
   return rows(s,'needs').some(n=>(linked.has(n.id)||n.purchase_task_id===task.id)&&n.lifecycle==='active'&&activeNeedTargets(s,n).length);
 }
@@ -133,8 +161,7 @@ export function derivePreparation(s, now, {usePurchaseState=true}={}) {
         if(exempt)continue;
         for(const link of rows(s,'need_services').filter(l=>l.need_id===need.id)){
           const service=rows(s,'services').find(x=>x.id===link.service_id);if(!service)continue;
-          const slot=terms(service).ticket_slot;
-          if(slot?.need_id===need.id&&slot.placement_id!==p.id)continue;
+          if(!appliesToPlacement(s,need.id,p,service))continue;
           const c=candidate(s,need,p,link,service,night,now);candidates.push(c);unit.candidates.push(c);
         }
       }
@@ -194,7 +221,7 @@ export function derivePreparation(s, now, {usePurchaseState=true}={}) {
         const uncertain=assessable.some(c=>![c.kind,c.state,c.time,c.place,c.quantity].includes('mismatch')&&(c.pending||[c.state,c.time,c.place,c.quantity].includes('unknown')));
         const amount=good.reduce((sum,c)=>sum+c.units,0);
         unit.covered_units=amount;unit.required_units=need.required_units;
-        const required=need.required_units??(need.purchase_task_id?1:null);
+        const required=need.required_units??(need.purchase_task_id||good.some(c=>s.services.some(v=>v.id===c.service_id&&v.purchased_for_task_id))?1:null);
         unit.status=amount>0&&required!=null&&amount>=required?'satisfied':amount>0?'partial':uncertain?'unknown':assessable.some(c=>c.state!=='mismatch')?'mismatch':'missing';
         // Housing marker represents a real confirmed place/night, not group quantity readiness.
         if(need.kind==='accommodation')for(const c of unit.candidates.filter(c=>!c.pending&&c.kind==='match'&&c.state==='match'&&c.time==='match'&&c.place==='match'&&c.quantity!=='mismatch')){
@@ -202,8 +229,9 @@ export function derivePreparation(s, now, {usePurchaseState=true}={}) {
         }
       }
       if(target.units.length)target.status=aggregate(target.units.map(u=>u.status));
-      if(usePurchaseState&&need.purchase_task_id){
-        const task=rows(s,'items').find(t=>t.id===need.purchase_task_id);
+      const owner=placementPurchase(s,need,target.placement_id);
+      if(usePurchaseState&&owner){
+        const task=rows(s,'items').find(t=>t.id===owner);
         const concrete=target.units.some(u=>u.candidates.length);
         const awaitingChange=rows(s,'reschedule_requests').some(r=>r.placement_id===target.placement_id&&r.state==='open'&&
           (r.ticket_subjects_json==null||JSON.parse(r.ticket_subjects_json).some(subject=>subject.need_ids.includes(need.id)))&&
@@ -216,7 +244,8 @@ export function derivePreparation(s, now, {usePurchaseState=true}={}) {
         else if(awaitingChange&&target.status==='satisfied')target.status='unknown';
         else if(task?.state!=='done'){
           if(!concrete||target.status==='satisfied')target.status='missing';
-        }else if(!concrete&&!task.id.startsWith('ticket-purchase-'))target.status='satisfied';
+        }else if(!concrete&&!task.id.startsWith('ticket-purchase-')&&
+          !rows(s,'need_tasks').some(l=>l.task_id===task.id&&l.purchase_placement_id))target.status='satisfied';
       }
       if(!['satisfied','waived'].includes(target.status))issue('NEED_'+target.status.toUpperCase(),{need_id:n.id,placement_id:target.placement_id});
     }
@@ -231,7 +260,9 @@ export function derivePreparation(s, now, {usePurchaseState=true}={}) {
       ...rows(s,'need_targets').filter(l=>ticketNeeds.has(l.need_id)).map(l=>l.placement_id),
       ...rows(s,'reschedule_requests').filter(r=>r.task_id===task.id&&r.state==='open').map(r=>r.placement_id)
     ]);
-    const ticketPlacements=rows(s,'placements').filter(p=>ticketPlacementIds.has(p.id)&&activePlacement(s,p)).map(p=>p.id);
+    const assigned=rows(s,'need_tasks').filter(l=>l.task_id===task.id&&l.purchase_placement_id);
+    const ticketPlacements=rows(s,'placements').filter(p=>ticketPlacementIds.has(p.id)&&(assigned.length?
+      assigned.some(l=>l.purchase_placement_id===p.id):activePlacement(s,p))).map(p=>p.id);
     tasks.push({id:task.id,state:task.state,applicable:taskApplicable(s,task),ticket_placement_ids:ticketPlacements,blocked_by:missing,blocked_by_decisions:unmet.filter(e=>s.items.find(i=>i.id===e.from)?.kind==='decision').map(e=>({decision_id:e.from,required_option_id:e.option})),
       completion_exceptions:conditions.filter(e=>e.exception).map(e=>e.exception.id),
       need_ids:needIds,service_ids:rows(s,'service_tasks').filter(l=>l.task_id===task.id).map(l=>l.service_id)});

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {routeFixture,ref,NOW} from './route-ui-fixture.mjs';
 import {deriveSchedule} from '../public/planning-schedule.js';
 import {routeUIScenario,manualRouteDemoScenario} from './route-ui-scenario.mjs';
-import {preparePurchase,returnableTicket} from '../public/route-purchase.js';
+import {viewedModel} from '../public/route-planning-model.js';
+import {placementCard} from '../public/route-planning-view.js';
+import {variantPurchase,prepareVariantPurchase,preparePurchase,returnableTicket} from '../public/route-purchase.js';
 import {detail,registry} from '../public/route-planning-details.js';
 import {changeSummary} from '../public/route-change-summary.js';
 import {preparationImpact} from '../public/route-preparation-view.js';
@@ -313,4 +315,113 @@ test('the integrated demo purchase keeps the one explicitly recorded museum tick
  assert.equal(service.purchased_for_task_id,museumPurchase.item);
  const review=ticketTimeReviewFields(f.model(),p,shifted(p,15));
  assert.deepEqual(review.tickets.map(v=>v.id),[service.id]);
+});
+
+function trainChoices(f){
+ const r=routeUIScenario(f),idx=r.decision.decision;
+ const at=day=>({precision:'exact',starts_at:'2035-01-0'+day+'T02:00:00.000Z',ends_at:'2035-01-0'+day+'T03:00:00.000Z',start_timezone:'Asia/Taipei',end_timezone:'Asia/Taipei'});
+ const x=f.write([{key:'train',type:'create_item',scope_id:r.normal.scope,data:{kind:'transport',title:'Поезд'}},
+ {key:'time',type:'upsert_placement',id:ref('train','placement'),expected_version:1,data:at(7)},
+ {key:'n',type:'create_need',data:{kind:'transport',label:'Билеты на поезд',criteria:{schema_version:1,ticket_count:2}}},
+ {key:'task',type:'ensure_preparation',need_id:ref('n','need'),expected_version:1,purchase:true,data:{title:'Купить билеты на поезд'}},
+ {key:'target',type:'set_need_target',expected_version:0,need_id:ref('n','need'),placement_id:ref('train','placement'),data:{}}]);
+ const added=f.write([{key:'copy',type:'add_variant_placement',item_id:x.train.item,expected_version:f.row('items',x.train.item).version,option_id:r.early.option,source_placement_id:x.train.placement},
+ {key:'time',type:'upsert_placement',id:ref('copy','placement'),expected_version:1,data:at(6)}]);
+ const pid=added.copy.placement, tid=f.model().sources.need_targets.find(l=>l.placement_id===pid).id;
+ const choose=option_id=>f.write([f.change('decisions',idx,'choose_working',{option_id,manual_route:true})]);
+ const reserve=()=>viewedModel(f.model(),{[idx]:r.early.option});
+ const followUps=()=>f.model().sources.items.filter(t=>t.state==='open'&&t.id.startsWith('ticket-follow-up-'));
+ const buy=()=>{
+  const owner=prepareVariantPurchase(f.model(),tid);
+  return f.preview([...owner.commands,{key:'complete',type:'set_task_state',id:owner.task_id,expected_version:owner.version,state:'done'}]);
+ };
+ return {r,x,tid,pid,reserve,choose,followUps,buy};
+}
+
+test('the reserve train keeps its own date and attachments through working option changes',async t=>{
+ const f=await routeFixture(t),{r,x,tid,pid,reserve,choose,followUps,buy}=trainChoices(f);
+ const card=(model,p)=>placementCard(model,f.row('placements',p));
+ assert.match(card(reserve(),pid),new RegExp('variant-purchase:'+tid));
+ const view=allowed=>detail(f.model(),'variant-purchase',tid,allowed).html;
+ assert.doesNotMatch(view(false),/complete-variant-purchase|new-document/);
+ assert.match(view(true),/Вариант 2[\s\S]*6 янв\./);
+ const owner=prepareVariantPurchase(f.model(),tid);
+ assert.throws(()=>f.preview([{...owner.commands[0],placement_version:999}]),/Пункт или вариант изменился/);
+ const draft=f.write([...owner.commands,...attachment(owner.task_id,'Только 6 января')]);
+ assert.match(view(true),/Только 6 января/);
+ assert.equal(prepareVariantPurchase(f.model(),tid).task_id,draft.purchase.item);
+ assert.equal(followUps().length,0);
+ assert.match(card(reserve(),pid),/0 из 1/);
+ const proposal=buy(),before=f.model();
+ f.apply(proposal);
+ assert.match(changeSummary(proposal.preview,f.model().sources,before).html,/Подходит для варианта 2/);
+ assert.match(card(f.model(),x.train.placement),/0 из 1/);
+ assert.doesNotMatch(card(f.model(),x.train.placement),/Нужна проверка/);
+ assert.match(card(reserve(),pid),/1 из 1/);
+ assert.doesNotMatch(detail(f.model(),'item',x.task.item,true).html,/Только 6 января/);
+ assert.equal(f.row('items',x.task.item).state,'open');
+ assert.equal(followUps().length,1);
+ const review=followUps()[0],ticket=returnableTicket(f.model(),review.id);
+ assert.equal(ticket.date_start,'2035-01-06');
+ assert.throws(()=>f.preview([f.change('items',review.id,'set_task_state',{state:'in_progress'})]),/результат возврата билета/);
+ assert.match(detail(f.model(),'item',review.id,true).html,/Только 6 января[\s\S]*Подходит для варианта 2/);
+ choose(r.early.option);
+ assert.equal(followUps().length,0);
+ assert.equal(returnableTicket(f.model(),review.id),null);
+ assert.equal(f.row('needs',x.n.need).purchase_task_id,draft.purchase.item);
+ assert.equal(f.model().derived.tasks.find(d=>d.id===x.task.item).applicable,false);
+ assert.equal(variantPurchase(f.model(),tid),null);
+ choose(r.normal.option);
+ assert.equal(f.row('needs',x.n.need).purchase_task_id,x.task.item);
+ assert.equal(followUps().length,1);
+ assert.equal(returnableTicket(f.model(),followUps()[0].id).id,ticket.id);
+ assert.equal(f.model().sources.booking_documents.filter(l=>l.service_id===ticket.id).length,1);
+});
+
+test('removing the unused alternative keeps the purchase and its review without a stale warning',async t=>{
+ const f=await routeFixture(t),{r,tid,followUps,buy}=trainChoices(f);
+ f.apply(buy());
+ const [review]=followUps(),before=f.model(),ticket=returnableTicket(before,review.id);
+ assert.match(detail(before,'item',review.id,true).html,/Подходит для варианта 2/);
+ f.write([f.change('options',r.early.option,'archive_option')]);
+ assert.deepEqual(followUps().map(t=>t.id),[review.id]);
+ assert.equal(returnableTicket(f.model(),review.id).id,ticket.id);
+ assert.doesNotMatch(detail(f.model(),'item',review.id,true).html,/Подходит для варианта/);
+ assert.throws(()=>prepareVariantPurchase(f.model(),tid),/Покупка изменилась/);
+});
+
+test('a ticket purchased on the working train does not move to a different departure',async t=>{
+ const f=await routeFixture(t),{r,x,pid,reserve,choose,followUps}=trainChoices(f);
+ f.write(attachment(x.task.item,'Только 7 января'));
+ f.write([f.change('items',x.task.item,'set_task_state',{state:'done'})]);
+ assert.match(placementCard(reserve(),f.row('placements',pid)),/0 из 1/);
+ choose(r.early.option);
+ assert.equal(followUps().length,1);
+ const next=f.row('needs',x.n.need).purchase_task_id;
+ assert.ok(next&&next!==x.task.item);
+ assert.doesNotMatch(detail(f.model(),'item',next,true).html,/Только 7 января/);
+ f.write([f.change('items',next,'set_task_state',{state:'done'})]);
+ choose(r.normal.option);
+ assert.equal(followUps().length,1);
+ assert.equal(returnableTicket(f.model(),followUps()[0].id).date_start,'2035-01-06');
+ assert.equal(f.model().sources.services.filter(v=>v.title==='Поезд').length,2);
+});
+
+test('a visit that only exists in a spare option reuses its own task without adding it to the working list',async t=>{
+ const f=await routeFixture(t),r=routeUIScenario(f);
+ const at=day=>({precision:'exact',starts_at:'2035-01-0'+day+'T02:00:00.000Z',ends_at:'2035-01-0'+day+'T03:00:00.000Z',start_timezone:'Asia/Taipei',end_timezone:'Asia/Taipei'});
+ const x=f.write([{key:'event',type:'create_item',scope_id:r.early.scope,data:{kind:'visit',title:'Вход в галерею'}},{key:'time',type:'upsert_placement',id:ref('event','placement'),expected_version:1,data:at(6)},{key:'n',type:'create_need',data:{kind:'admission',label:'Билет в галерею'}},{key:'task',type:'ensure_preparation',need_id:ref('n','need'),expected_version:1,purchase:true,data:{title:'Купить билет в галерею'}},{key:'target',type:'set_need_target',expected_version:0,need_id:ref('n','need'),placement_id:ref('event','placement'),data:{}}]);
+ const tid=f.model().sources.need_targets.find(l=>l.placement_id===x.event.placement).id;
+ const taskId=x.task.item;
+ assert.equal(f.model().derived.tasks.find(d=>d.id===taskId).applicable,false);
+ const owner=prepareVariantPurchase(f.model(),tid);
+ assert.equal(owner.task_id,taskId);
+ f.write([f.change('items',taskId,'set_task_state',{state:'done'})]);
+ assert.equal(variantPurchase(f.model(),tid).coverage.status,'satisfied');
+ const reviews=()=>f.model().sources.items.filter(t=>t.state==='open'&&t.id.startsWith('ticket-follow-up-'));
+ assert.equal(reviews().length,1);
+ assert.match(detail(f.model(),'item',reviews()[0].id,true).html,/Подходит для варианта 2/);
+ f.write([f.change('decisions',r.decision.decision,'choose_working',{option_id:r.early.option,manual_route:true})]);
+ assert.equal(reviews().length,0);
+ assert.equal(f.row('items',taskId).state,'done');
 });

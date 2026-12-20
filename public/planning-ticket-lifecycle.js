@@ -1,6 +1,6 @@
 import {plannedNights,bookedNights,nightLabel,nightRanges} from './planning-stay-nights.js';
 import {invalid,reference} from './planning-domain-common.js';
-import {activeNeedTargets,activePlacement,derivePreparation,live,matchTime,matchPlace} from './planning-readiness.js';
+import {activeNeedTargets,placementPurchase,purchaseContext,activePlacement,derivePreparation,live,matchTime,matchPlace} from './planning-readiness.js';
 import {recordTicketFit,rememberedTicketFit} from './planning-ticket-reviews.js';
 
 const purchaseKinds={admission:'admission',transport:'transport',accommodation:'stay'};
@@ -33,6 +33,7 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
  const completed=new Set(s.items.filter(task=>task.kind==='task'&&task.state==='done'&&
   before.items.find(i=>i.id===task.id)?.state!=='done').map(task=>task.id));
  const reopened=new Set(commands.filter(c=>c.type==='set_task_state'&&c.state==='open').map(c=>reference(c.id,ids,'item')));
+ const purchased=new Set();
  const beforeReadiness=derivePreparation(before,now,{usePurchaseState:false});
  const manualRoute=commands.some(c=>c.manual_route===true);
  const changedChoice=commands.some(c=>['choose_working','accept_decision','clear_working'].includes(c.type));
@@ -78,6 +79,7 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
   add('need_services','ticket-binding-',{need_id:need.id,service_id:service.id,allocated_units:need.required_units??1,
    use_mode:'exclusive',context_note:'',place_match_override:'none',place_match_context_hash:null});
   retainTaskFiles(task,service);
+  if(!previous)purchased.add(service.id);
   if(previous){previous.state='superseded';mark('services',previous);}
   return service;
  }
@@ -94,20 +96,24 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
  // A supplier cancellation is explicit. Calendar changes only reconcile the task.
  const stayLinks=s.service_tasks.filter(l=>live(l)&&l.stay_followup_json);
  const parseFollow=l=>JSON.parse(l.stay_followup_json);
- for(const c of commands.filter(c=>c.type==='set_task_state')){
-  const links=stayLinks.filter(l=>l.task_id===reference(c.id,ids,'item'));
+ for(const c of commands.filter(c=>c.type==='set_task_state'||c.type==='complete_preparation_task')){
+  const taskId=reference(c.id,ids,'item');
+  if(c.type==='set_task_state'&&taskId.startsWith('ticket-follow-up-')&&
+     by('service_tasks','task_id',taskId).some(l=>l.action==='review')&&c.state!=='done')
+   invalid('TICKET_OUTCOME_REQUIRED','Укажите результат возврата билета.');
+  const links=stayLinks.filter(l=>l.task_id===taskId);
   if(!links.length){if(c.stay_outcome)invalid('STAY_TASK_REQUIRED','Нужна задача по отмене брони.');continue;}
-  if(c.state==='done'&&!['cancelled','impossible'].includes(c.stay_outcome))invalid('STAY_OUTCOME_REQUIRED','Укажите результат отмены у поставщика.');
-  if(c.stay_outcome&&!['cancelled','impossible'].includes(c.stay_outcome))invalid('INVALID_STAY_OUTCOME','Укажите результат отмены.');
-  if(c.stay_outcome&&c.state!=='done')invalid('INVALID_STAY_OUTCOME','Результат указывают при завершении задачи.');
+  if(c.state!=='done'||!['cancelled','impossible'].includes(c.stay_outcome))invalid('STAY_OUTCOME_REQUIRED','Укажите результат отмены у поставщика.');
+  if(!open(before.items.find(t=>t.id===links[0].task_id)))invalid('STAY_TASK_CLOSED','Задача по брони уже закрыта.',409);
   for(const link of links){
    const entry=parseFollow(link),service=row('services',link.service_id);
-   if(c.state==='in_progress'&&!entry.sent)entry.sent=entry.nights;
+   // Older versions saved the exact nights already sent to the hotel.
+   entry.resolved=entry.sent||entry.nights;
+   entry.outcome=c.stay_outcome;
    if(c.stay_outcome==='cancelled'&&service){
-    service.cancelled_nights_json=JSON.stringify([...new Set([...JSON.parse(service.cancelled_nights_json||'[]'),...(entry.sent||entry.nights)])].sort());
+    service.cancelled_nights_json=JSON.stringify([...new Set([...JSON.parse(service.cancelled_nights_json||'[]'),...entry.resolved])].sort());
     mark('services',service);
    }
-   if(c.stay_outcome){entry.outcome=c.stay_outcome;entry.resolved=entry.sent||entry.nights;}
    link.stay_followup_json=JSON.stringify(entry);mark('service_tasks',link);
   }
  }
@@ -146,6 +152,50 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
   }
  }
 
+ // A draft for an alternative must not complete the working purchase. Keep the
+ // working pointer in sync for existing clients and for the general task list.
+ // Keep an existing working purchase with its original departure if a choice changes.
+ for(const need of s.needs.filter(n=>live(n)&&n.purchase_task_id)){
+  const link=by('need_tasks','need_id',need.id).find(l=>l.task_id===need.purchase_task_id&&l.relation==='produce');
+  if(!link||link.purchase_placement_id)continue;
+  const targets=by('need_targets','need_id',need.id);
+  const old=before.needs.find(n=>n.id===need.id);
+  const prev=old?activeNeedTargets(before,old):[];
+  const p=prev.length===1?prev[0]:null;
+  if(p&&targets.length>1&&targets.some(l=>l.placement_id===p.id)&&
+     (completed.has(link.task_id)||by('task_documents','task_id',link.task_id).length||by('services','purchased_for_task_id',link.task_id).length)){
+   link.purchase_placement_id=p.id;mark('need_tasks',link);
+  }
+  if(!p&&targets.length===1&&!activeNeedTargets(s,need).length&&completed.has(link.task_id)){
+   link.purchase_placement_id=targets[0].placement_id;mark('need_tasks',link);
+  }
+ }
+ const scoped=s.need_tasks.filter(l=>live(l)&&l.purchase_placement_id&&l.relation==='produce');
+ for(const need of activeNeeding()){
+  if(!scoped.some(l=>l.need_id===need.id))continue;
+  const [p]=activeNeedTargets(s,need);
+  const selected=placementPurchase(s,need,p.id);
+  if(need.purchase_task_id!==selected){need.purchase_task_id=selected;mark('needs',need);}
+ }
+ function issuePurchase(task,need,p,target){
+  if(need.kind!=='accommodation'){ticketResult(task,need,p);return;}
+  const missing=target.units.filter(u=>!['satisfied','waived'].includes(u.status)&&!u.candidates.some(c=>c.pending)).map(u=>u.night);
+  let booking=null;
+  for(const range of nightRanges(missing)){
+   const service=ticketResult(task,need,p,null,range,booking);booking=row('bookings',service.booking_id);
+  }
+ }
+ for(const link of scoped.filter(l=>completed.has(l.task_id))){
+  const p=row('placements',link.purchase_placement_id),need=row('needs',link.need_id);
+  const view=purchaseContext(s,p);
+  if(!view||need?.lifecycle!=='active'||!activeNeedTargets(view,need).some(q=>q.id===p.id))
+   invalid('PURCHASE_TARGET_CHANGED','Пункт или вариант изменился. Откройте покупку заново.',409);
+  if(view===s)continue;
+  const target=derivePreparation(view,now,{usePurchaseState:false}).needs.find(n=>n.id===need.id).targets.find(t=>t.placement_id===p.id);
+  if(!target||['satisfied','waived'].includes(target.status))
+   invalid('PURCHASE_ALREADY_COVERED','Эта покупка больше не нужна. Обновите карточку.',409);
+  issuePurchase(row('items',link.task_id),need,p,target);
+ }
  for(const need of activeNeeding()){
   const task=row('items',need.purchase_task_id);
   if(completed.has(task?.id))adoptTicket(task,need,activeNeedTargets(s,need)[0]);
@@ -156,17 +206,17 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
   const p=activeNeedTargets(s,need)[0];
   const covered=needCovered(projected,need.id);
   if(completed.has(task?.id)&&!covered){
-   if(need.kind==='accommodation'){
-    const target=projected.needs.find(n=>n.id===need.id)?.targets.find(v=>v.placement_id===p.id);
-    const missing=target?.units.filter(u=>u.status!=='satisfied'&&u.status!=='waived'&&!u.candidates.some(c=>c.pending)).map(u=>u.night)||plannedNights(p);
-    let booking=null;
-    for(const range of nightRanges(missing)){
-     const service=ticketResult(task,need,p,null,range,booking);booking=row('bookings',service.booking_id);
-    }
-   }else ticketResult(task,need,p);
+   const target=projected.needs.find(n=>n.id===need.id)?.targets.find(t=>t.placement_id===p.id);
+   if(target)issuePurchase(task,need,p,target);
    continue;
   }
-  if(covered&&task?.id.startsWith('ticket-purchase-')&&!reopened.has(task.id))complete(task);
+  if(covered){
+   if((task?.id.startsWith('ticket-purchase-')||scoped.some(l=>l.task_id===task?.id))&&!reopened.has(task.id))complete(task);
+   // A generated replacement is no longer needed when the original ticket works again.
+   const previous=before.needs.find(n=>n.id===need.id)?.purchase_task_id;
+   if(previous?.startsWith('ticket-purchase-')&&previous!==task?.id&&!by('task_documents','task_id',previous).length&&
+      !reopened.has(previous))complete(row('items',previous));
+  }
  }
  projected=derivePreparation(s,now,{usePurchaseState:false});
  for(const need of activeNeeding()){
@@ -185,14 +235,16 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
   const pendingBefore=s.reschedule_requests.some(r=>live(r)&&r.ticket_subjects_json&&subjects(r).some(part=>part.need_ids.includes(need.id)));
   const newlyActive=!oldNeed||!activeNeedTargets(before,oldNeed).length||oldNeed.lifecycle!=='active';
   // Existing explicit producing tasks keep their own completion semantics and entry point.
-  if(!task&&by('need_tasks','need_id',need.id).some(l=>l.relation==='produce'&&open(row('items',l.task_id))))continue;
+  if(!task&&by('need_tasks','need_id',need.id).some(l=>l.relation==='produce'&&!l.purchase_placement_id&&open(row('items',l.task_id))))continue;
   if(!task&&!newlyActive&&!pendingBefore&&!switchedIn&&!(oldNeed&&needCovered(beforeReadiness,need.id)))continue;
   if(task?.state==='done'&&!by('need_services','need_id',need.id).length&&!pendingBefore)continue;
   const base=need.kind==='accommodation'?'Забронировать жильё':'Купить билеты';
   const ticketLabel=need.kind!=='accommodation'&&/^билеты?(?=\s|$)/iu.test(need.label);
   const title=(ticketLabel?'Купить '+need.label.replace(/^Б/,'б'):base+': '+need.label).slice(0,300);
   const replacement=createItem(nextId('items','ticket-purchase-'),null,{kind:'task',title,task_activation:'linked_needs'});
-  add('need_tasks','ticket-purchase-link-',{need_id:need.id,task_id:replacement.id,relation:'produce'});
+  const scopedNeed=scoped.some(l=>l.need_id===need.id);
+  add('need_tasks','ticket-purchase-link-',{need_id:need.id,task_id:replacement.id,relation:'produce',
+   ...(scopedNeed?{purchase_placement_id:activeNeedTargets(s,need)[0].id}:{})});
   need.purchase_task_id=replacement.id;mark('needs',need);
  }
 
@@ -212,7 +264,7 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
    const oldPlan=prior?parseFollow(prior):null;
    const unused=actual?.effective_state==='confirmed'?actual.unused_nights.filter(day=>!ignored.has(day)):[];
    // Unassigned historical bookings do not spontaneously acquire cancellation tasks.
-   if(!oldPlan&&!unused.some(day=>oldUse.has(day)))continue;
+   if(!oldPlan&&!purchased.has(service.id)&&!unused.some(day=>oldUse.has(day)))continue;
    const outstanding=oldPlan?.sent?oldPlan.sent:unused;
    if(!outstanding.length&& !prior)continue;
    if(!task&&outstanding.length)task=createItem(nextId('items','stay-cancel-'),null,{kind:'task',title:'Отменить бронь'});
@@ -245,7 +297,8 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
   }else if(!inUse(current)&&!service.route_disposition){
    const inExchange=s.reschedule_requests.some(r=>live(r)&&r.state==='open'&&subjects(r).some(part=>part.service_id===service.id));
    const detachedByChoice=commands.some(c=>['archive_item','archive_placement','set_participation','set_route_state'].includes(c.type));
-   if(!inExchange&&(service.purchased_for_task_id||manualRoute||changedChoice||detachedByChoice)&&inUse(beforeReadiness.services.find(v=>v.id===service.id)))oldTicketTask(service);
+   const lostUse=(service.purchased_for_task_id||manualRoute||changedChoice||detachedByChoice)&&inUse(beforeReadiness.services.find(v=>v.id===service.id));
+   if(!inExchange&&(lostUse||purchased.has(service.id)))oldTicketTask(service);
   }
   if(service.route_disposition==='follow_up'&&by('service_tasks','service_id',service.id).some(l=>completed.has(l.task_id))){
    service.route_disposition='unused';mark('services',service);

@@ -1,8 +1,8 @@
-import {attachmentCountLabel,serviceReview} from './route-ticket-summary.js';
+import {attachmentCountLabel,serviceReview,followUpHints} from './route-ticket-summary.js';
 import {choiceHasOwnPlacements} from './planning-choice-windows.js';
 import {sidebarHeightDivider,sidebarWidthDivider} from './sidebar-resize.js';
 import {calendarDots} from './planning-calendar-indicators.js';
-import {purchaseKind,purchaseTask,purchaseTitle} from './route-purchase.js';
+import {purchaseKind,purchaseTask,purchaseTitle,variantPurchaseLink} from './route-purchase.js';
 import {compactWhen} from './route-time.js';
 import {preparationItemRow} from './route-preparation-view.js';
 import {escapeHtml as esc} from './client-runtime.js';
@@ -50,13 +50,14 @@ function readinessRow(model,p,{status,scheduleIssues}){
   if(!target||target.status==='waived')continue;
   const request=s.reschedule_requests.find(r=>live(r)&&r.state==='open'&&r.placement_id===p.id&&r.ticket_subjects_json&&JSON.parse(r.ticket_subjects_json).some(part=>part.need_ids.includes(n.id)));
   const task=request?byId(s,'items',request.task_id):purchaseTask(s,n);
-  if(n.purchase_task_id){
+  if(purchaseKind(n.kind)){
    for(const link of s.need_tasks.filter(l=>live(l)&&l.need_id===n.id&&l.relation==='produce'))represented.add(link.task_id);
   }
   if(task)represented.add(task.id);
   const result=n.kind==='task_result'?s.need_task_results.filter(r=>live(r)&&r.need_id===n.id):[];
   for(const r of result)represented.add(r.task_id);
-  checks.push({target:task?'item:'+task.id:result.length===1?'item:'+result[0].task_id:purchaseKind(n.kind)?'purchase:'+n.id:'need:'+n.id,
+  const variant=!request&&variantPurchaseLink(model,n,p.id);
+  checks.push({target:variant||(task?'item:'+task.id:result.length===1?'item:'+result[0].task_id:purchaseKind(n.kind)?'purchase:'+n.id:'need:'+n.id),
    ready:target.status==='satisfied',review:['mismatch','unknown'].includes(target.status)});
  }
  for(const t of tasks.filter(t=>!represented.has(t.id)&&t.state!=='cancelled'))checks.push({target:'item:'+t.id,ready:t.state==='done'});
@@ -90,7 +91,11 @@ export function placementCard(model,p,{compact=false,shared=false,stayPhase='',d
 export function taskCard(t,model){
  const s=model.sources,deadline=model.derived.deadlines.find(d=>d.task_id===t.id),assignee=s.users.find(u=>u.id===t.assignee_id);
  const metaHtml=statePill(t.state,t.kind)+(t.derived.blocked_by?.length?pill('Есть условия','warning','lock'):'')+(t.derived.completion_exceptions?.length?pill('Исключение','warning','info'):'')+(['high','critical'].includes(t.priority)?pill(t.priority==='critical'?'Срочно':'Высокий приоритет',t.priority==='critical'?'danger':'neutral','alert'):'')+(deadline?`<span>${esc(when(deadline))}</span>`:'')+(assignee?`<span>${esc(assignee.display_name)}</span>`:'');
- return preparationItemRow(s,t.id,{metaHtml});
+ const hints=['open','in_progress'].includes(t.state)?followUpHints(model,t.id):[];
+ const review=t.id.startsWith('ticket-follow-up-')&&s.service_tasks.find(l=>live(l)&&l.task_id===t.id&&l.action==='review');
+ const service=review&&byId(s,'services',review.service_id);
+ const info=(service?`<span>${esc(compactWhen(service))}</span>`:'')+hints.map(h=>`<span>${esc([h.context,h.when,h.label].filter(Boolean).join(' · '))}</span>`).join('');
+ return preparationItemRow(s,t.id,{metaHtml:metaHtml+info});
 }
 export function ticketRequirementRow(requirement){
  const {need,status,context}=requirement;

@@ -1,3 +1,4 @@
+import {activePlacement} from './planning-readiness.js';
 import {newRequestId,fileHash} from './browser-crypto.js';
 import {installRouteVisitSwipe} from './route-visit-swipe.js';
 import {installRouteMoreMenu} from './route-more-menu.js';
@@ -17,6 +18,7 @@ import {byId,activeRows,viewedModel,commandVersionTarget,excludedRoutePlacements
 import {detail,registry} from './route-planning-details.js';
 import {createRouteChoiceEditor} from './route-choice-editor.js';
 import {createRouteEditors} from './route-planning-editors.js';
+import {nightLabel,nightRanges} from './planning-stay-nights.js';
 import {returnableTicket} from './route-purchase.js';
 import {presentChanges,sourceLabels,labelFor,when,issueRefs,collectionLabels} from './planning-presentation.js';
 import {reminderCard} from './planning-reminders-ui.js';
@@ -451,6 +453,11 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  function changeRows(changes,s){
   const labels=sourceLabels(s);
   const format=(v,key,row={})=>{
+   if(key==='cancelled_nights_json'&&v)return nightRanges(JSON.parse(v)).map(nightLabel).join(', ')||'—';
+   if(key==='stay_followup_json'&&v){
+    const data=JSON.parse(v),result=({cancelled:'Отмена подтверждена',impossible:'Отменить не удалось'})[data.outcome];
+    return [nightRanges(data.resolved??data.sent??data.nights).map(nightLabel).join(', '),result].filter(Boolean).join(' · ')||'—';
+   }
    if(key==='route_disposition')return ({follow_up:'Нужно разобраться с билетом',unused:'Оставлен без использования'})[v]||'—';
    if(v==null||v==='')return '—';
    if(key==='state'&&row.kind==='visit'&&Object.hasOwn(visitResults,v))return visitResults[v].label;
@@ -470,8 +477,20 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   const decisionPreview=draft.commands.length===1&&['choose_working','accept_decision','reopen_decision','archive_option'].includes(draft.commands[0].type);
   previewContent.classList.toggle('route-decision-preview',decisionPreview);
   const applyLabel=draft.commands.length===1&&draft.commands[0].type==='accept_decision'?'Утвердить вариант':'Применить изменения';
-  const preparationOnly=draft.commands.every(c=>['complete_preparation_task','change_preparation_link','resolve_legacy_decision','set_task_state'].includes(c.type)),affected=new Set(p.changes.map(c=>c.id)),visibleIssues=p.issues.filter(i=>i.blocking||p.allowed_acknowledgements.includes(i.key)||!['TRANSITION_ESTIMATE','DISTANCE_UNKNOWN_DEFAULT','DISTANCE_INCOMPLETE'].includes(i.code)&&(issueRefs(i).some(r=>affected.has(r.id))||!(p.before_derived?.issues||[]).some(old=>JSON.stringify(old)===JSON.stringify(i)))),otherIssues=p.issues.filter(i=>!visibleIssues.includes(i));
-  const {html:summaryHtml,stayDatePlacements}=changeSummary(p,s);
+  const preparationOnly=draft.commands.every(c=>['complete_preparation_task','change_preparation_link','resolve_legacy_decision','set_task_state'].includes(c.type)),affected=new Set(p.changes.map(c=>c.id));
+  const purchased=p.changes.filter(c=>c.collection==='services'&&!c.before&&c.after?.purchased_for_task_id).map(c=>c.after);
+  const reserves=activeRows(s,'need_tasks').filter(l=>l.purchase_placement_id&&purchased.some(v=>v.purchased_for_task_id===l.task_id)&&
+   !activePlacement(s,byId(s,'placements',l.purchase_placement_id)));
+  const visibleIssues=p.issues.filter(i=>{
+   if(i.blocking||p.allowed_acknowledgements.includes(i.key))return true;
+   // The new task already explains this spare purchase. Keep the working train's warning in the route section.
+   if(i.code==='SERVICE_NOT_USED_BY_PLAN'&&purchased.some(v=>v.id===i.refs.service_id&&reserves.some(l=>l.task_id===v.purchased_for_task_id)))return false;
+   if(i.code==='NEED_MISSING'&&reserves.some(l=>l.need_id===i.refs.need_id&&l.purchase_placement_id!==i.refs.placement_id))return false;
+   return !['TRANSITION_ESTIMATE','DISTANCE_UNKNOWN_DEFAULT','DISTANCE_INCOMPLETE'].includes(i.code)&&
+    (issueRefs(i).some(r=>affected.has(r.id))||!(p.before_derived?.issues||[]).some(old=>JSON.stringify(old)===JSON.stringify(i)));
+  });
+  const otherIssues=p.issues.filter(i=>!visibleIssues.includes(i));
+  const {html:summaryHtml,stayDatePlacements}=changeSummary(p,s,model);
   const changes=presentChanges(p.changes.filter(c=>c.collection!=='task_completion_exceptions'&&!(preparationOnly&&['preparation_links','task_prerequisites','decision_prerequisites'].includes(c.collection))),s)
    .map(c=>c.entity==='placements'&&stayDatePlacements.has(c.id)?{...c,fields:c.fields.filter(key=>!['date_start','date_end','stay_nights_json','participation'].includes(key))}:c)
    .filter(c=>c.fields.length);
@@ -568,9 +587,13 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    for(const c of commands){const target=commandVersionTarget(c,old.sources);if(!target||!c.expected_version)continue;const previous=byId(old.sources,target.collection,target.id),current=byId(fresh.sources,target.collection,target.id);if(current&&current.version!==c.expected_version){if(!changed.some(r=>r.collection===target.collection&&r.id===target.id))changed.push({...target,before:previous||{},after:current});c.expected_version=current.version;}}
    update(fresh,allowed);render();
    draft.refreshForm?.(fresh);
-   const review=draft.ticketReview;
-   if(review&&returnableTicket(fresh,review.taskId)?.id!==review.serviceId){
-    // The old answer must never be applied to a ticket now used by the route.
+   const stay=commands.find(c=>c.stay_outcome);
+   const stayNights=s=>activeRows(s,'service_tasks').filter(l=>l.task_id===stay.id&&l.stay_followup_json)
+    .map(l=>l.service_id+':'+l.stay_followup_json).sort().join('|');
+   const review=draft.ticketReview||(stay&&{taskId:stay.id});
+   if(stay?stayNights(old.sources)!==stayNights(fresh.sources)||!['open','in_progress'].includes(byId(fresh.sources,'items',stay.id)?.state):
+    review&&returnableTicket(fresh,review.taskId)?.id!==review.serviceId){
+    // Never reapply an answer to different nights or to a ticket now used by the route.
     setBusy(false);draft=null;preview.close();
     const task=byId(fresh.sources,'items',review.taskId);
     if(!dirty&&dialog.open&&current?.type==='item'&&current.id===review.taskId){
@@ -578,7 +601,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
      if(task&&task.archived_at==null)open('item',task.id,{push:false});
      else dialog.close();
     }
-    toast('Задача или билет изменились. Ваш ответ не применён.','warning');
+    toast(stay?'Задача или ночи изменились. Ваш ответ не применён.':'Задача или билет изменились. Ваш ответ не применён.','warning');
     return;
    }
    const completion=commands.find(c=>c.type==='complete_preparation_task');if(completion){setBusy(false);preview.close();preparationEditors.handle('complete-preparation',completion.id,{resume:true});setDirty(true);return;}
@@ -610,7 +633,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   getDay:()=>display.focusDay,getViewedOption:id=>choices[id],getReturn:()=>current?current.type+':'+current.id:null});
  const preparationEditors=createPreparationEditors({showForm,stage,getModel:()=>model});
  const editors=createRouteEditors({showForm,stage,getModel:()=>model,getUsers,upload,
-  getReturn:()=>['placement-preparation','purchase','item'].includes(current?.type)?current.type+':'+current.id:null});
+  getReturn:()=>['placement-preparation','variant-purchase','purchase','item'].includes(current?.type)?current.type+':'+current.id:null});
  async function commitManualMove(p,fit){
   const snapshot=model,s=snapshot.sources,title=byId(s,'items',p.item_id).title;
   const noticeFor=slot=>{
@@ -722,8 +745,8 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   if(name==='refresh-completion'){update(await api('/api/planning?model=3'),allowed);render();preparationEditors.handle('complete-preparation',id,{resume:true});setDirty(true);return;}
   if(name==='stay-result'){
    const [itemId,result]=id.split(':'),item=model.sources.items.find(i=>i.id===itemId);
-   if(!item||!['sent','cancelled','impossible'].includes(result))return;
-   return stage([{key:'outcome',type:'set_task_state',id:itemId,expected_version:item.version,state:result==='sent'?'in_progress':'done',...(result==='sent'?{}:{stay_outcome:result})}],'Обновить бронь','item:'+itemId);
+   if(!item||!['cancelled','impossible'].includes(result))return;
+   return stage([{key:'outcome',type:'set_task_state',id:itemId,expected_version:item.version,state:'done',stay_outcome:result}],'Обновить бронь','item:'+itemId);
   }
   if(name==='route-state'||name==='visit-result'){
    const [placementId,state]=id.split(':'),p=byId(model.sources,'placements',placementId),item=byId(model.sources,'items',p?.item_id);
@@ -786,12 +809,12 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   navigateMonth:moveMonth});
  return {update,render,refreshDay,open,edit:()=>editors.handle('new',''),canLeave:canClose,get active(){return Boolean(model)},get blocked(){return busy||dirty||dialog.open||preview.open},refreshDevices:()=>reminder?.updateDevices(),openHash(){
   const params=new URLSearchParams(location.hash.slice(1)),row=history.state?.routeRow;
-  for(const type of ['item','placement','placement-preparation','purchase','need','booking','service','decision','option','document','deadline'])if(params.has(type)){
+  for(const type of ['item','placement','placement-preparation','variant-purchase','purchase','need','booking','service','decision','option','document','deadline'])if(params.has(type)){
    const id=params.get(type),routeContext=row?.type===type&&row.id===id?{day:row.day,fromCommon:row.fromCommon}:undefined;
    open(type,id,{routeContext});
    break;
   }
  },reset(){epoch++;optionStrips.disconnect();closeMoreMenu();stopSidebarResize?.();stopSidebarResize=null;stopCalendar?.();stopCalendar=null;calendarRowAdjustment=0;divider?.remove();divider=null;widthOwner.style.removeProperty('--sidebar-width-factor');visitSwipe.close();optionSwipe.cancel();dateSwipe.cancel();manualMove.reset();clearTimeout(refreshTimer);model=null;display={};choices={};prepMode='trip';draft=null;preparationEditors.reset();fileNames.clear();stack=[];setDirty(false);setBusy(false);discard.close();filePreview.close();preview.close();inspector.close();dialog.close();canvas.classList.remove('route-canvas');}};
 }
-const fieldNames={route_disposition:'Билет вне маршрута',purchase_task_id:'Задача покупки',purchased_for_task_id:'Задача покупки',previous_item_id:'Предыдущий шаг',next_item_id:'Зависимая задача',selected_option_id:'Выбранный вариант',title:'Название',description:'Описание',note:'Заметка',state:'Состояние',label:'Название',kind:'Тип',priority:'Приоритет',assignee_id:'Ответственный',date_start:'Дата начала',date_end:'Дата окончания',starts_at:'Начало',ends_at:'Окончание',start_timezone:'Пояс начала',end_timezone:'Пояс окончания',precision:'Точность',part_of_day:'Часть дня',intended_duration_minutes:'Длительность, мин',order_key:'Порядок',commitment:'Утверждение времени',participation:'Участие',item_id:'Запись',placement_id:'Пункт',need_id:'Потребность',task_id:'Задача',service_id:'Услуга',booking_id:'Бронь',document_id:'Документ',option_id:'Вариант',decision_id:'Решение',working_option_id:'Рабочий вариант',accepted_option_id:'Принятый вариант',resolution:'Решение',provider_name:'Поставщик',reference:'Номер брони',category:'Категория',source_urls:'Источники',source_url:'Источник',validity:'Условия времени',capacity_units:'Количество',required_units:'Требуется единиц',allocated_units:'Используется единиц',unit_type:'Единицы',terms_json:'Условия',criteria_json:'Условия готовности',scope_id:'Участок',activation_scope_id:'Область подготовки',task_activation:'Применимость задачи',owner_scope_id:'Общий участок',owner_decision_id:'Владелец вариантов',archived_at:'Архивировано',completed_at:'Выполнено',at:'Момент',local_date:'Дата',timezone:'Часовой пояс',mode:'Способ',origin:'Источник срока',selection:'Выбор',role:'Роль места',place_id:'Место',label_snapshot:'Название места',expected_version:'Версия',relation:'Связь',required_task_id:'Блокирующая задача',required_option_id:'Необходимый вариант',other_option_id:'Другой вариант',reason:'Причина',external_url:'Ссылка',replaces_document_id:'Предыдущая версия',replaces_service_id:'Предыдущая услуга',asset_id:'Загруженный файл',hold_expires_at:'Временная бронь до',arrival_lead_minutes:'Прибыть заранее, мин',exit_allowance_minutes:'После окончания, мин',use_mode:'Использование',context_note:'Пояснение',lifecycle:'Актуальность',minimum_minutes:'Минимальный интервал',minutes:'Минуты',route_checked:'Маршрут проверен',from_placement_id:'От пункта',to_placement_id:'До пункта',action:'Действие',cancellation_policy:'Отмена',change_policy:'Изменения',notes:'Условия',min_duration_minutes:'Минимальная длительность',max_duration_minutes:'Максимальная длительность'};
+const fieldNames={stay_followup_json:'Ночи и результат',cancelled_nights_json:'Отменённые ночи',route_disposition:'Билет вне маршрута',purchase_task_id:'Задача покупки',purchased_for_task_id:'Задача покупки',previous_item_id:'Предыдущий шаг',next_item_id:'Зависимая задача',selected_option_id:'Выбранный вариант',title:'Название',description:'Описание',note:'Заметка',state:'Состояние',label:'Название',kind:'Тип',priority:'Приоритет',assignee_id:'Ответственный',date_start:'Дата начала',date_end:'Дата окончания',starts_at:'Начало',ends_at:'Окончание',start_timezone:'Пояс начала',end_timezone:'Пояс окончания',precision:'Точность',part_of_day:'Часть дня',intended_duration_minutes:'Длительность, мин',order_key:'Порядок',commitment:'Утверждение времени',participation:'Участие',item_id:'Запись',placement_id:'Пункт',need_id:'Потребность',task_id:'Задача',service_id:'Услуга',booking_id:'Бронь',document_id:'Документ',option_id:'Вариант',decision_id:'Решение',working_option_id:'Рабочий вариант',accepted_option_id:'Принятый вариант',resolution:'Решение',provider_name:'Поставщик',reference:'Номер брони',category:'Категория',source_urls:'Источники',source_url:'Источник',validity:'Условия времени',capacity_units:'Количество',required_units:'Требуется единиц',allocated_units:'Используется единиц',unit_type:'Единицы',terms_json:'Условия',criteria_json:'Условия готовности',scope_id:'Участок',activation_scope_id:'Область подготовки',task_activation:'Применимость задачи',owner_scope_id:'Общий участок',owner_decision_id:'Владелец вариантов',archived_at:'Архивировано',completed_at:'Выполнено',at:'Момент',local_date:'Дата',timezone:'Часовой пояс',mode:'Способ',origin:'Источник срока',selection:'Выбор',role:'Роль места',place_id:'Место',label_snapshot:'Название места',expected_version:'Версия',relation:'Связь',required_task_id:'Блокирующая задача',required_option_id:'Необходимый вариант',other_option_id:'Другой вариант',reason:'Причина',external_url:'Ссылка',replaces_document_id:'Предыдущая версия',replaces_service_id:'Предыдущая услуга',asset_id:'Загруженный файл',hold_expires_at:'Временная бронь до',arrival_lead_minutes:'Прибыть заранее, мин',exit_allowance_minutes:'После окончания, мин',use_mode:'Использование',context_note:'Пояснение',lifecycle:'Актуальность',minimum_minutes:'Минимальный интервал',minutes:'Минуты',route_checked:'Маршрут проверен',from_placement_id:'От пункта',to_placement_id:'До пункта',action:'Действие',cancellation_policy:'Отмена',change_policy:'Изменения',notes:'Условия',min_duration_minutes:'Минимальная длительность',max_duration_minutes:'Максимальная длительность'};
 const valueNames={order:'Связь по порядку',required:'Обязательная задача',file:'Файл',link:'Внешняя ссылка',open:'Открыто',in_progress:'В работе',done:'Выполнено',cancelled:'Отменено',confirmed:'Подтверждено',held:'Временная бронь',pending:'Ожидает подтверждения',used:'Использовано',superseded:'Заменено',tentative:'Предварительно',approved:'Утверждено',included:'Включено',excluded:'Исключено',exact:'Точное',approximate:'Примерное',day:'Дата',unscheduled:'Без даты',exact_start:'Фиксировано начало',exact_interval:'Фиксирован интервал',date_range:'Диапазон дат',open_window:'Допустимое окно',unknown:'Неизвестно',active:'Требуется',retired:'Больше не требуется',waived:'Отказались',visit:'Посещение',task:'Подготовка',stay:'Проживание',transport:'Транспорт',decision:'Решение',accepted:'Принято',normal:'Обычный',person:'Человек',room:'Номер',group:'Группа',unspecified:'Не указаны',admission:'Вход',accommodation:'Проживание',exclusive:'Одно использование',shared:'Многоразовое',chosen:'Выбрано',candidate:'Кандидат',allowed:'Разрешено',forbidden:'Запрещено'};

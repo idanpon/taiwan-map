@@ -617,6 +617,7 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-issue-title { display:flex; align-items:flex-start; gap:8px; }
 .route-issue-title>svg { width:18px; height:18px; margin-top:2px; flex:none; }
 .route-issue--list { margin:0; }
+.route-sheet .route-section+.route-issue--list { margin-top:var(--ui-space-4); }
 .route-sheet .route-issue+.route-issue--list { margin-top:var(--ui-space-2); }
 .route-issue-list { margin:var(--ui-space-1) 0 0; padding-inline-start:26px; list-style:none; }
 .route-issue-list li { display:flex; flex-wrap:wrap; column-gap:var(--ui-space-2); overflow-wrap:anywhere; }

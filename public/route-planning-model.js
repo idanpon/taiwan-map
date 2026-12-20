@@ -3,7 +3,7 @@ import {transportInfo} from './route-transport.js';
 import {plannedNights,stayDays} from './planning-stay-nights.js';
 import {civilDayStart} from './trip-timezones.js';
 import {reachablePreparationItems} from './planning-preparation-graph.js';
-import {live,activePlacement,nights} from './planning-readiness.js';
+import {live,activePlacement,nights,appliesToPlacement} from './planning-readiness.js';
 import {comparisonSources,scopePath,scopeActive} from './planning-scopes.js';
 import {derivePlanning} from './planning-projection.js';
 import {civil,localInstants} from './trip-timezones.js';
@@ -20,12 +20,13 @@ export function placementScheduleIssues(schedule,id){
 export function placementPreparation(s,placementId){
  const needIds=new Set(activeRows(s,'need_targets').filter(t=>t.placement_id===placementId).map(t=>t.need_id));
  const needs=activeRows(s,'needs').filter(n=>needIds.has(n.id));
- const taskIds=new Set(activeRows(s,'need_tasks').filter(t=>needIds.has(t.need_id)).map(t=>t.task_id));
- const serviceIds=new Set(activeRows(s,'need_services').filter(t=>needIds.has(t.need_id)).map(t=>t.service_id));
+ const taskIds=new Set(activeRows(s,'need_tasks').filter(t=>needIds.has(t.need_id)&&(!t.purchase_placement_id||t.purchase_placement_id===placementId)).map(t=>t.task_id));
+ const bindings=activeRows(s,'need_services').filter(t=>needIds.has(t.need_id));
+ const p=byId(s,'placements',placementId);
  return {
   needs,
   tasks:activeRows(s,'items').filter(t=>taskIds.has(t.id)),
-  services:activeRows(s,'services').filter(service=>serviceIds.has(service.id))
+  services:activeRows(s,'services').filter(v=>bindings.some(l=>l.service_id===v.id&&appliesToPlacement(s,l.need_id,p,v)))
  };
 }
 
@@ -78,7 +79,7 @@ export function viewedModel(model,choices={}){
  const valid=Object.entries(choices).filter(([id,option])=>model.sources.decisions.some(d=>live(d)&&d.id===id&&d.resolution!=='accepted')&&model.sources.options.some(o=>live(o)&&o.id===option&&o.item_id===id));
  if(!valid.length)return model;
  const sources=comparisonSources(model.sources,valid.map(([decision_id,option_id])=>({decision_id,option_id})));
- return {...model,sources,derived:derivePlanning(sources,model.evaluated_at)};
+ return {...model,workingSources:model.workingSources||model.sources,sources,derived:derivePlanning(sources,model.evaluated_at)};
 }
 // A flight can land on an earlier local date. Only calendar bounds are
 // sorted, never the endpoints or their UTC instants.
