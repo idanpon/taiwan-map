@@ -10,6 +10,18 @@ export function scopePath(s,id){
   return path.reverse();
 }
 export const scopeAncestor=(s,ancestor,id)=>scopePath(s,id).some(x=>x.id===ancestor);
+// A placement in another open tab is still available, even when it is not working.
+export function excludedPlacementGroups(s){
+  const items=new Set(s.items.filter(live).map(i=>i.id));
+  const eligible=new Set(s.scopes.filter(sc=>scopePath(s,sc.id).every(scope=>{
+    if(!live(scope)||!scope.option_id)return live(scope);
+    const option=s.options.find(o=>o.id===scope.option_id);
+    const decision=s.decisions.find(d=>d.id===option?.item_id);
+    return live(option)&&(decision?.resolution!=='accepted'||decision.accepted_option_id===option.id);
+  })).map(sc=>sc.id));
+  const groups=Map.groupBy(s.placements.filter(p=>live(p)&&items.has(p.item_id)),p=>p.item_id);
+  return [...groups.values()].filter(rows=>!rows.some(p=>p.participation==='included'&&eligible.has(p.scope_id)));
+}
 export function scopeActive(s,id){
   const path=scopePath(s,id);if(!path.length||path[0].parent_scope_id)return false;
   return path.every(scope=>{

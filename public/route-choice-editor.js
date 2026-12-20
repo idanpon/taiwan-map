@@ -3,7 +3,7 @@ import {compactWhen} from './route-time.js';
 import {btn} from './route-planning-view.js';
 import {byId,activeRows,instantInput,localInput,slotInput,routeDateSource} from './route-planning-model.js';
 import {routeOptionName,routeOptions} from './planning-presentation.js';
-import {routeIssueList} from './route-ui.js';
+import {itemAppearance,routeIssueList} from './route-ui.js';
 import {input,form,values,check,formPreview} from './route-planning-forms.js';
 import {variantTargetList} from './route-variant-targets.js';
 import {addRouteOptionCommands,choiceRanges,routeInterval,routeChoiceContext,moveRouteCommands,newChoiceCommands} from './route-choice-actions.js';
@@ -95,7 +95,7 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
     differentChoice?'в другой выбор':createWith.length||showTargets&&mode!=='copy'?'в выбор маршрута':'';
    const notice=destination?{message:item.title+' · перенесено '+destination,day:data.date_start}:null;
    await stage(commands,name,after,{direct:!createWith.length,notice});
-  });
+  },mode==='restore'?{appearance:{...itemAppearance(s,item,p),label:item.title}}:{});
   function sync(){
    const fields=values(f),problem=timeProblem(fields);
    let data;
@@ -142,7 +142,7 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
      intersects(original.range,routeInterval(other,routeItem(s,other)?.kind)))||original.outside.length);
     detachSet=true;
    }else if(!showDetach){detach=false;detachSet=false;}
-   const createChoice=!target&&!owner&&outside.length;
+   const createChoice=!target&&(!owner||mode==='restore')&&outside.length>0;
    if(!createChoice)create=false;
    const replaceText=replacing.map(q=>'«'+routeItem(s,q).title+'»').join(', ');
    const rows=options.map(o=>({...o,hint:!o.conflict&&replaceText?(chosen.has(o.id)?'Будет заменён пункт '+replaceText:'Останется '+replaceText):undefined}));
@@ -175,7 +175,9 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
     (detach?'':routeIssueList(newShared.length===1?'Войдёт во все варианты':'Войдут во все варианты',warningRows(newShared)))+
     (replacing.length?routeIssueList('В отмеченных вариантах заменятся пункты',warningRows(outside.filter(o=>replacing.some(q=>q.id===o.id)))):'')+
     (showTargets&&options.some(o=>o.conflict)&&!replacing.length&&mode!=='copy'?'<p class="route-issue">В это время есть пересечения с пунктами выбора.</p>':'')+
-    (createChoice?routeIssueList('В это время уже запланировано',warningRows(outside)):'');
+    (createChoice?routeIssueList('В это время уже запланировано',warningRows(outside),{
+     description:create?'Эти пункты останутся в рабочем варианте. «'+item.title+'» попадёт во второй вариант.':'Выберите другое время или создайте выбор.'
+    }):'');
    const preview=formPreview({controls,messages});
    if(preview!==lastPreview){
     const focused=document.activeElement?.matches('[data-route-choice-fit] input')?document.activeElement:null;
@@ -184,7 +186,7 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
     if(focused)[...fit.querySelectorAll('input')].find(e=>e.name===focused.name&&e.value===focused.value)?.focus({preventScroll:true});
    }
    currentContext={...context,data,showTargets,keepCommon,splitCommon};
-   submit.disabled=Boolean(blocking.length||insideEntries.length||(mode==='copy'||showTargets)&&!selected.size);
+   submit.disabled=Boolean(blocking.length||insideEntries.length||createChoice&&!create||(mode==='copy'||showTargets)&&!selected.size);
 
    const key=data.starts_at+'/'+data.ends_at;
    if(key!==reviewTime){

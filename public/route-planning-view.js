@@ -16,6 +16,17 @@ import {transportCaption} from './route-transport.js';
 import {serviceStateLabels,labelFor,issueText,issueRefs,routeDecisionTitle,routeOptionName} from './planning-presentation.js';
 export const btn=actionButton;
 export const link=(type,id,label)=>btn('open',type+':'+id,esc(label));
+export function excludedList(s,rows,allowed){
+ if(!rows.length)return '<p class="route-caption">Исключённых пунктов нет.</p>';
+ const start=p=>p.starts_at||p.date_start||'';
+ const entries=rows.toSorted((a,b)=>start(a).localeCompare(start(b))).map(p=>{
+  const item=byId(s,'items',p.item_id),appearance=itemAppearance(s,item,p);
+  const action=allowed?`<button type="button" class="ui-button ui-soft-row-action" title="Вернуть в маршрут" data-route-action="include-placement" data-id="${esc(p.id)}" aria-label="Вернуть в маршрут · ${esc(item.title)}">${icon('undo')}</button>`:'';
+  return softRow({title:item.title,icon:appearance.icon,iconTone:appearance.tone,tone:appearance.color,
+   meta:compactWhen(p,{transport:item.kind==='transport'}),attributes:`data-route-action="open" data-id="placement:${esc(p.id)}"`,action});
+ });
+ return '<div class="ui-soft-list">'+entries.join('')+'</div>';
+}
 export const section=(title,html)=>`<section class="route-section"><h3>${esc(title)}</h3>${html}</section>`;
 export function issuesHtml(issues,s,current=null){
  const symbols={placement:'visit',item:'clipboard-check',service:'ticket',booking:'ticket',decision:'decision',option:'decision',need:'clipboard-check'};

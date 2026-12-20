@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routeFixture,ref} from './route-ui-fixture.mjs';
 import {extendedStayScenario,manualRouteDemoScenario,routeUIScenario} from './route-ui-scenario.mjs';
-import {routeHtml,placementCard,preparationHtml} from '../public/route-planning-view.js';
+import {routeHtml,placementCard,preparationHtml,excludedList} from '../public/route-planning-view.js';
 import {stayPlan} from '../public/route-stay-editor.js';
 import {detail,registry} from '../public/route-planning-details.js';
 import {attachmentBindings,attachmentUses,localAttachmentCommands} from '../public/route-attachments.js';
-import {viewedModel,calendarFacts,preparationRows,routeDayGroups,slotInput,instantInput,commandVersionTarget} from '../public/route-planning-model.js';
+import {viewedModel,calendarFacts,preparationRows,routeDayGroups,slotInput,instantInput,commandVersionTarget,excludedRoutePlacements} from '../public/route-planning-model.js';
 import {createItemCommands,editedMetadata,serviceInput} from '../public/route-planning-forms.js';
 import {planningPlaceSummary} from '../public/planning-links.js';
 import {escapeHtml} from '../public/client-runtime.js';
@@ -14,6 +14,7 @@ import {calendarDots} from '../public/planning-calendar-indicators.js';
 import {presentChanges,sourceLabels} from '../public/planning-presentation.js';
 import {addRouteOptionCommands,moveRouteCommands,newChoiceCommands,routeChoiceContext} from '../public/route-choice-actions.js';
 import {createRouteChoiceEditor} from '../public/route-choice-editor.js';
+import {newOptionPreview} from '../public/route-change-summary.js';
 
 test('retrying a note preserves another editor’s description and absent controls',async t=>{
  const f=await routeFixture(t),id=manualRouteDemoScenario(f).museumPurchase.item;
@@ -66,6 +67,7 @@ test('the variant picker preselects eligible placements, blocks an empty list an
    get pending(){return !pending.hidden;},
    get disabled(){return submit.disabled;},
    toggle:(id,checked)=>change({name:'target_option',value:id,checked}),
+   create:checked=>change({name:'create_choice',checked}),
    time(start,duration='5'){Object.assign(form.fields,{start,duration});change({name:'start'});},
    single(){form.elements.all_variants.checked=false;change(form.elements.all_variants);},
    addNew(){handlers.get('click').forEach(listener=>listener({
@@ -139,6 +141,16 @@ test('the variant picker preselects eligible placements, blocks an empty list an
  const restore=open('include-placement',ids.walkOver.placement);
  assert.deepEqual(restore.selected(),allOptions);
  assert.deepEqual((await restore.save()).map(command=>command.type),['set_participation','upsert_placement']);
+ restore.time('15:30');
+ assert.equal(restore.disabled,true);
+ assert.match(restore.preview,/Чайная церемония/);
+ restore.create(true);
+ assert.equal(restore.disabled,false);
+ assert.ok((await restore.save()).some(c=>c.type==='create_decision'));
+ restore.create(false);
+ assert.equal(restore.disabled,true);
+ restore.time('17:00');
+ assert.equal(restore.disabled,false);
 
  const model=fixture.model(),walk=fixture.row('placements',ids.walkOver.placement);
  fixture.write(moveRouteCommands(model,walk,slotInput({
@@ -153,6 +165,58 @@ test('the variant picker preselects eligible placements, blocks an empty list an
  assert.deepEqual(copy.selected(),[ids.localMarket.option]);
  copy.time('11:00');
  assert.deepEqual(copy.selected(),[ids.localMarket.option]);
+});
+
+test('restoring the museum uses the last working time, independent of browsing, edit order and equal timestamps',async t=>{
+ const f=await routeFixture(t),ids=manualRouteDemoScenario(f),id=ids.morningChoice.decision;
+ const decide=(type,fields)=>f.write([f.change('decisions',id,type,fields)]);
+ const choose=option=>decide('choose_working',{option_id:option.option,manual_route:true});
+ const museum=async()=>{
+  const {data:m}=await f.call('/api/planning?model=3','GET',undefined,'viewer');
+  return excludedRoutePlacements(m.sources,m.working).find(p=>p.item_id===ids.museum.item);
+ };
+ assert.equal(await museum(),undefined);
+ viewedModel(f.model(),{[id]:ids.workshops.option});
+ choose(ids.localMarket);
+ assert.equal(await museum(),undefined);
+ decide('accept_decision');
+ assert.equal((await museum()).id,ids.museum.placement);
+ decide('reopen_decision');
+ choose(ids.workshops);
+ choose(ids.localMarket);
+ decide('accept_decision');
+ assert.equal((await museum()).id,ids.museumworkshops.placement);
+ const m=f.model();
+ const rows=excludedRoutePlacements(m.sources,m.working);
+ assert.equal(rows.filter(p=>p.item_id===ids.museum.item).length,1);
+ const viewer=excludedList(m.sources,rows.toReversed(),false);
+ assert.match(viewer,/Музей изящных искусств[\s\S]*10:30[\s\S]*Гончарная мастерская[\s\S]*Выставка иллюстраций/);
+ assert.doesNotMatch(viewer,/include-placement/);
+ assert.match(excludedList(m.sources,rows,true),/aria-label="Вернуть в маршрут · Музей изящных искусств"/);
+ assert.equal(f.row('services',ids.museumTicket.service).state,'confirmed');
+});
+
+test('new choice preview matches saved placements including an archived alternative and an inherited coffee',async t=>{
+ const f=await routeFixture(t),ids=manualRouteDemoScenario(f),id=ids.morningChoice.decision;
+ const preview=commands=>{
+  const p=f.preview(commands);
+  assert.equal(p.preview.can_apply,true);
+  f.apply(p);
+  const s=f.model().sources;
+  return newOptionPreview(presentChanges(p.preview.changes,s).reverse(),s);
+ };
+ const added=preview(addRouteOptionCommands(f.model().sources,id));
+ assert.match(added.html,/Вариант 4[\s\S]*Кофе в музейном квартале/);
+ assert.doesNotMatch(added.html,/Музей изящных искусств/);
+ assert.deepEqual(added.changes,[]);
+ f.write([f.change('decisions',id,'accept_decision')]);
+ const market=f.row('placements',ids.market.placement);
+ const created=preview(moveRouteCommands(f.model(),market,null,{createWith:[ids.museum.placement],restore:true}));
+ assert.match(created.html,/Вариант 1 · рабочий[\s\S]*Музей изящных искусств[\s\S]*10:00–11:00[\s\S]*Вариант 2[\s\S]*Рынок Дунмэнь/);
+ assert.match(created.html,/из прежних вариантов[\s\S]*10:30–11:00/);
+ assert.deepEqual(created.changes,[]);
+ assert.equal(f.row('items',ids.museumPurchase.item).state,'done');
+ assert.equal(f.row('services',ids.museumTicket.service).state,'confirmed');
 });
 
 test('the demo saves the real choice commands through preview, apply and a fresh route read',async t=>{

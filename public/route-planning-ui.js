@@ -4,7 +4,7 @@ import {activePlacement} from './planning-readiness.js';
 import {newRequestId,fileHash} from './browser-crypto.js';
 import {installRouteVisitSwipe} from './route-visit-swipe.js';
 import {installRouteMoreMenu} from './route-more-menu.js';
-import {changeSummary,routeCompositionSummary,acknowledgementGroups,bookingImpactText} from './route-change-summary.js';
+import {changeSummary,newOptionPreview,routeCompositionSummary,acknowledgementGroups,bookingImpactText} from './route-change-summary.js';
 import {mountPdfPreview} from './route-pdf-preview.js';
 import {routeIcon as icon,entityHeading,iconBadge,disclosure,pill,visitResults,visitResultActions} from './route-ui.js';
 import {createPreparationEditors} from './route-preparation-editors.js';
@@ -15,7 +15,7 @@ import {installRouteCalendarNavigation,installRouteOptionNavigation} from './pla
 import {installSheetSwipe} from './sheet-swipe.js';
 import {installSidebarWidthResize} from './sidebar-resize.js';
 import {installRouteCalendarResize,installRouteCalendarTooltip} from './route-planning-calendar.js';
-import {calendar as routeCalendar,routeDayLabel,routeHtml,preparationCount,preparationHtml,deadlineTaskList,btn,link,section,issuesHtml} from './route-planning-view.js';
+import {calendar as routeCalendar,routeDayLabel,routeHtml,preparationCount,preparationHtml,deadlineTaskList,excludedList,btn,section,issuesHtml} from './route-planning-view.js';
 import {byId,activeRows,viewedModel,commandVersionTarget,excludedRoutePlacements,routeDateSource} from './route-planning-model.js';
 import {detail,registry} from './route-planning-details.js';
 import {createRouteChoiceEditor} from './route-choice-editor.js';
@@ -483,7 +483,8 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  function drawPreview(extra=''){
   const p=draft.preview,s=structuredClone(model.sources);for(const c of p.changes){const rows=s[c.collection],i=rows.findIndex(r=>r.id===c.id);if(i<0)rows.push(c.after);else rows[i]=c.after;}
   const decisionPreview=draft.commands.length===1&&['choose_working','accept_decision','reopen_decision','archive_option'].includes(draft.commands[0].type);
-  previewContent.classList.toggle('route-decision-preview',decisionPreview);
+  const creatingOptions=draft.commands.some(c=>c.type==='add_option');
+  previewContent.classList.toggle('route-decision-preview',decisionPreview||creatingOptions);
   const applyLabel=draft.commands.length===1&&draft.commands[0].type==='accept_decision'?'Утвердить вариант':'Применить изменения';
   const preparationOnly=draft.commands.every(c=>['complete_preparation_task','change_preparation_link','resolve_legacy_decision','set_task_state'].includes(c.type)),affected=new Set(p.changes.map(c=>c.id));
   const purchased=p.changes.filter(c=>c.collection==='services'&&!c.before&&c.after?.purchased_for_task_id).map(c=>c.after);
@@ -499,13 +500,14 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   });
   const otherIssues=p.issues.filter(i=>!visibleIssues.includes(i));
   const {html:summaryHtml,stayDatePlacements}=changeSummary(p,s,model);
-  const changes=presentChanges(p.changes.filter(c=>c.collection!=='task_completion_exceptions'&&!(preparationOnly&&['preparation_links','task_prerequisites','decision_prerequisites'].includes(c.collection))),s)
+  const presented=presentChanges(p.changes.filter(c=>c.collection!=='task_completion_exceptions'&&!(preparationOnly&&['preparation_links','task_prerequisites','decision_prerequisites'].includes(c.collection))),s)
    .map(c=>c.entity==='placements'&&stayDatePlacements.has(c.id)?{...c,fields:c.fields.filter(key=>!['date_start','date_end','stay_nights_json','participation'].includes(key))}:c)
    .filter(c=>c.fields.length);
-  const summary=(decisionPreview?routeCompositionSummary(draft.commands[0],model.sources,s):'')+summaryHtml,fieldDiff=changeRows(changes,s);
-  const changeList=decisionPreview?`<div class="route-preview-changes">${fieldDiff}</div>`:fieldDiff;
+  const {html:addedOptions,changes}=creatingOptions?newOptionPreview(presented,s):{html:'',changes:presented};
+  const summary=(decisionPreview?routeCompositionSummary(draft.commands[0],model.sources,s):addedOptions)+summaryHtml,fieldDiff=changeRows(changes,s);
+  const changeList=decisionPreview||creatingOptions?`<div class="route-preview-changes">${fieldDiff}</div>`:fieldDiff;
   let detailedChanges=changeList;
-  if(stayDatePlacements.size)detailedChanges=changes.length?disclosure('Другие изменения',changeList,{count:changes.length}):'';
+  if(stayDatePlacements.size||addedOptions)detailedChanges=changes.length?disclosure('Другие изменения',changeList,{count:changes.length}):'';
   else if(summary||decisionPreview||preparationOnly)detailedChanges=disclosure('Все изменения',changeList,{count:changes.length});
   const groups=acknowledgementGroups(p,s);
   const acknowledgements=groups.map(({details,label},i)=>{
@@ -746,11 +748,8 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    return show('Подготовка',mobilePreparation());
   }
   if(name==='excluded'){
-   const rows=excludedRoutePlacements(model.sources);
-   return show('Исключённые пункты',rows.length?'<div class="route-composition-list">'+rows.map(p=>
-    `<div class="route-composition-row"><div><strong>${link('placement',p.id,labelFor(model.sources,'placement',p.id))}</strong>
-    <small>${esc(dropWhen(p))}</small></div>${allowed?btn('include-placement',p.id,'Вернуть в маршрут','quiet','undo'):''}</div>`).join('')+'</div>':
-    '<p class="route-caption">Исключённых пунктов нет.</p>');
+   const rows=excludedRoutePlacements(model.sources,model.working);
+   return show('Исключённые пункты',excludedList(model.sources,rows,allowed));
   }
   if(name==='registry')return show('Билеты и брони',(allowed?btn('new-booking','','＋ Бронь'):'')+registry(model));
   if(name==='download')return download(id);

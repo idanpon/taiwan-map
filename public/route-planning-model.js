@@ -4,7 +4,7 @@ import {plannedNights,stayDays} from './planning-stay-nights.js';
 import {civilDayStart} from './trip-timezones.js';
 import {reachablePreparationItems} from './planning-preparation-graph.js';
 import {live,activePlacement,nights,appliesToPlacement} from './planning-readiness.js';
-import {comparisonSources,scopePath,scopeActive} from './planning-scopes.js';
+import {comparisonSources,scopePath,scopeActive,excludedPlacementGroups} from './planning-scopes.js';
 import {derivePlanning} from './planning-projection.js';
 import {civil,localInstants} from './trip-timezones.js';
 import {routeDecisionTitle,routeOptions,routeOptionName,issueRefs} from './planning-presentation.js';
@@ -189,17 +189,10 @@ export function routeDateSource(s,placement,{fromCommon=false}={}){
  const selected=source?preferred:option;
  return {placement:source||placement,sourceVariant:options.findIndex(o=>o.id===selected.id)+1||null,sourceWorking:selected.id===working?.id};
 }
-export function excludedRoutePlacements(s){
- const groups=Map.groupBy(activeRows(s,'placements').filter(p=>live(byId(s,'items',p.item_id))),p=>p.item_id);
- return [...groups.values()].flatMap(rows=>{
-  const eligible=p=>scopePath(s,p.scope_id).every(scope=>{
-   const option=scope.option_id&&byId(s,'options',scope.option_id);
-   const decision=option&&byId(s,'decisions',option.item_id);
-   return live(scope)&&(!option||live(option)&&(!decision||decision.resolution!=='accepted'||decision.accepted_option_id===option.id));
-  });
-  if(rows.some(p=>includedPlacement(p)&&eligible(p)))return [];
-  return rows.sort((a,b)=>Number(eligible(b))-Number(eligible(a))||(b.updated_at||0)-(a.updated_at||0)).slice(0,1);
- });
+export function excludedRoutePlacements(s,working){
+ const lastWorking=new Set(working?.restore_placement_ids);
+ return excludedPlacementGroups(s).map(rows=>rows.find(p=>lastWorking.has(p.id))||
+  rows.reduce((a,b)=>a.updated_at>=b.updated_at?a:b));
 }
 const timelineOrder=(a,b)=>a.date.localeCompare(b.date)||a.phase-b.phase||
  (a.startsAt||'').localeCompare(b.startsAt||'')||

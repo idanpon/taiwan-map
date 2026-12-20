@@ -12,7 +12,7 @@ import { taskApplicable, activePlacement } from '../public/planning-readiness.js
 import { derivePlanning } from '../public/planning-projection.js';
 import { scheduleAllocations } from '../public/planning-schedule-commands.js';
 import { routeAllocations } from '../public/planning-route-commands.js';
-import { resolveRoute, comparisonSources } from '../public/planning-scopes.js';
+import { resolveRoute, comparisonSources, excludedPlacementGroups } from '../public/planning-scopes.js';
 import { routeImpact } from '../public/planning-route-effects.js';
 import { affectedReferences } from '../public/planning-impact.js';
 import { documentAllocations } from '../public/planning-documents.js';
@@ -110,13 +110,43 @@ function evaluate(db,user,commands,ids,now,expectedHash=null){
   const reminderImpact={mine:affected.filter(r=>r.user_id===user.id).map(r=>({id:r.id,...(r.deadline_id?{deadline_id:r.deadline_id}:{item_id:r.item_id}),version:r.version,action:applicabilityChanged.has(r.item_id)?'recheck_applicability':'recalculate_date'})),others_count:affected.filter(r=>r.user_id!==user.id).length};
   return {snapshot,result,oldAnchors,newAnchors,reminderImpact,hash,beforeDerived,commands,assetExpiry:Math.min(...assets.map(a=>a.expires_at??Infinity))};
 }
+// A newer edit in an alternative does not mean it was ever the working plan.
+// Only inspect events linked to ambiguous exclusions, newest transaction first.
+function lastWorkingPlacements(db,s){
+  const pending=excludedPlacementGroups(s).filter(rows=>rows.length>1);
+  if(!pending.length)return [];
+  const previous={items:[...s.items],scopes:[...s.scopes],options:[...s.options],decisions:[...s.decisions]};
+  const candidates=new Map(pending.flat().map(p=>[p.id,p]));
+  const result=[];
+  const events=db.sqlite.prepare(`
+    SELECT payload FROM planning_events WHERE trip_id=? AND action IN ('model3_apply','model3_undo_move')
+    AND rowid IN (SELECT e.rowid FROM planning_event_refs r JOIN planning_events e ON e.id=r.event_id
+      WHERE r.placement_id IN (SELECT value FROM json_each(?))) ORDER BY rowid DESC`);
+  for(const {payload} of events.iterate(TRIP,JSON.stringify([...candidates.keys()]))){
+    for(const c of JSON.parse(payload).changes){
+      if(c.collection==='placements'&&candidates.has(c.id))candidates.set(c.id,c.before);
+      const rows=previous[c.collection];
+      if(!rows)continue;
+      const i=rows.findIndex(row=>row.id===c.id);
+      if(i<0)continue;
+      if(c.before)rows[i]=c.before;else rows.splice(i,1);
+    }
+    for(let i=pending.length-1;i>=0;i--){
+      const last=pending[i].find(p=>activePlacement(previous,candidates.get(p.id)));
+      if(last){result.push(last.id);pending.splice(i,1);}
+    }
+    if(!pending.length)break;
+  }
+  return result;
+}
+
 export function readModel3(db,user,now=Date.now()){
   return transaction(db,()=>{
     authorizePlanning(db,user);requireModel3(db);
     const snapshot=readSources(db), s=snapshot.sources, derived=derivePlanning(s,now);
     return {schema_version:3,revision:snapshot.trip.planning_revision,timezone_revision:snapshot.trip.timezone_revision,
       policy_version:PLANNING_POLICY_VERSION,evaluated_at:now,next_evaluation_at:derived.next_evaluation_at,capabilities:foundationCapabilities,...snapshot,
-      working:{...resolveRoute(s),
+      working:{...resolveRoute(s),restore_placement_ids:lastWorkingPlacements(db,s),
         placement_ids:s.placements.filter(x=>activePlacement(s,x)).map(x=>x.id)},
       derived};
   });

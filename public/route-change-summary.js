@@ -2,7 +2,7 @@ import {followUpHints} from './route-ticket-summary.js';
 import {ticketUseSummary} from './route-ticket-review.js';
 import {compactWhen} from './route-time.js';
 import {escapeHtml as esc} from './client-runtime.js';
-import {labelFor,serviceStateLabels,routeOptions,isStayBookingMismatch,issueText} from './planning-presentation.js';
+import {labelFor,serviceStateLabels,routeOptions,routeOptionName,isStayBookingMismatch,issueText} from './planning-presentation.js';
 import {nightRanges,nightLabel,plannedNights,bookedNights} from './planning-stay-nights.js';
 import {routeIcon as icon,iconBadge,pill,pills,itemAppearance} from './route-ui.js';
 
@@ -157,6 +157,44 @@ export function changeSummary(preview,sources,beforeModel){
  return {html:services+shifts+stays.html+ticketUseSummary([...outcomes,...exchangeTasks,...ticketTasks,...stayTasks,...unusedTickets]),stayDatePlacements:stays.placementIds};
 }
 
+function itinerarySection(title,rows,items,empty='Время останется свободным.'){
+ const list=rows.filter(p=>items.has(p.item_id)).toSorted((a,b)=>
+  (a.starts_at||a.date_start||'').localeCompare(b.starts_at||b.date_start||'')||a.order_key-b.order_key
+ ).map(p=>{
+  const item=items.get(p.item_id);
+  return `<li><strong>${esc(item.title)}</strong><small>${esc(compactWhen(p,{transport:item.kind==='transport'}))}</small></li>`;
+ }).join('');
+ return `<section class="route-section"><h3>${esc(title)}</h3>${list?'<ul class="route-preview-route-list">'+list+'</ul>':'<p>'+esc(empty)+'</p>'}</section>`;
+}
+
+// Show the resulting branches, including any inherited events, instead of the
+// decision, scope, gap and option records created to represent them.
+export function newOptionPreview(changes,s){
+ const added=changes.filter(c=>c.entity==='options'&&!c.before);
+ if(!added.length)return {html:'',changes};
+ const newIds=new Set(added.map(o=>o.id));
+ const choice=s.decisions.find(d=>d.id===added[0].after.item_id);
+ if(!choice||added.some(o=>o.after.item_id!==choice.id))return {html:'',changes};
+ const items=new Map(s.items.filter(i=>i.archived_at==null).map(i=>[i.id,i]));
+ const html=routeOptions(s,choice.id).map(({id},index)=>{
+  if(!newIds.has(id))return '';
+  const scope=s.scopes.find(sc=>sc.option_id===id);
+  const rows=s.placements.filter(p=>p.scope_id===scope.id&&p.archived_at==null&&p.participation==='included');
+  return itinerarySection(routeOptionName(index+1)+(choice.working_option_id===id?' · рабочий':''),rows,items,'Пока нет пунктов.');
+ }).join('');
+ const removed=changes.filter(c=>c.entity==='placements'&&c.before?.participation==='included'&&c.after?.archived_at!=null);
+ const previous=removed.length?itinerarySection('Что уберём из прежних вариантов',removed.map(c=>c.before),items):'';
+ const remaining=changes.flatMap(c=>{
+  if(!c.before&&(['decisions','decision_gaps','options','scopes','placements'].includes(c.entity)||
+   c.entity==='items'&&c.after.kind==='decision'))return [];
+  const skip=c.entity==='items'?['route_owner_decision_id']:
+   c.entity==='placements'?['scope_id','intended_duration_minutes',...(removed.includes(c)?['archived_at']:[])]:[];
+  const fields=c.fields.filter(k=>!skip.includes(k));
+  return fields.length?[{...c,fields}]:[];
+ });
+ return {html:html+previous,changes:remaining};
+}
+
 export function routeCompositionSummary(command,before,after){
  const option=before.options.find(o=>o.id===command.id);
  const id=command.type==='archive_option'?option?.item_id:command.id;
@@ -167,7 +205,7 @@ export function routeCompositionSummary(command,before,after){
  const scope=after.scopes.find(s=>live(s)&&s.option_id===choice.working_option_id);
  const included=after.placements.filter(p=>live(p)&&p.participation==='included');
  const items=new Map(after.items.filter(live).map(i=>[i.id,i]));
- const rows=scope?included.filter(p=>p.scope_id===scope.id).sort((a,b)=>(a.starts_at||a.date_start||'').localeCompare(b.starts_at||b.date_start||'')):[];
+ const rows=scope?included.filter(p=>p.scope_id===scope.id):[];
  const retained=new Set(rows.map(p=>p.item_id));
  if(command.type==='archive_option'&&options.length>1){
   const remainingScopes=new Set(after.scopes.filter(s=>live(s)&&options.some(o=>o.id===s.option_id)).map(s=>s.id));
@@ -178,8 +216,7 @@ export function routeCompositionSummary(command,before,after){
  const excluded=finishes||command.type==='archive_option'?
   [...new Set(included.filter(p=>oldScopes.has(p.scope_id)&&!retained.has(p.item_id)).map(p=>p.item_id))]:[];
  const title=finishes?'В общей ленте':'В рабочем варианте';
- const list=rows.filter(p=>items.has(p.item_id)).map(p=>`<li><strong>${esc(items.get(p.item_id).title)}</strong><small>${esc(compactWhen(p,{transport:items.get(p.item_id).kind==='transport'}))}</small></li>`).join('');
  const hidden=excluded.filter(id=>items.has(id)).map(id=>`<li>${esc(items.get(id).title)}</li>`).join('');
- return `<section class="route-section"><h3>${title}</h3>${list?'<ul class="route-preview-route-list">'+list+'</ul>':'<p>Время останется свободным.</p>'}</section>`+
+ return itinerarySection(title,rows,items)+
   (hidden?`<section class="route-section"><h3>В исключённых пунктах</h3><ul class="route-preview-route-list">${hidden}</ul></section>`:'');
 }

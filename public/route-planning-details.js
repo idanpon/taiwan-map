@@ -201,7 +201,7 @@ function detailBody(model,type,id,allowed){
    return softRow({title:placeText(s,l)||'Место уточняется',meta,icon:icon('visit'),action,staticRow:true});
   };
   const choice=byId(s,'decisions',item.route_owner_decision_id),openChoice=choice&&choice.resolution!=='accepted'&&routeOptions(s,choice.id).length>1;
-  const excluded=row.participation==='excluded'||excludedRoutePlacements(s).some(p=>p.id===id);
+  const excluded=row.participation==='excluded'||excludedRoutePlacements(s,model.working).some(p=>p.id===id);
   const setting=(action,label)=>btn(action,id,label,'soft');
   const placementActions=excluded?setting('include-placement','Вернуть в маршрут'):
    openChoice?setting('copy-route-placement','Добавить в другие варианты')+setting('remove-route-placement','Убрать из варианта'):

@@ -7,7 +7,7 @@ import {civil,civilDayStart} from './trip-timezones.js';
 import {compactWhen} from './route-time.js';
 import {input,form,values,formPreview,check} from './route-planning-forms.js';
 import {variantTargetList} from './route-variant-targets.js';
-import {routeIssueList} from './route-ui.js';
+import {itemAppearance,routeIssueList} from './route-ui.js';
 
 const unique=days=>[...new Set(days)].sort();
 const overlap=(a,b)=>a&&b&&a.start<b.end&&b.start<a.end;
@@ -348,7 +348,7 @@ export function stayPlan(model,p,{start,end,segment,mode='move',selected,all=fal
 }
 
 export function openStayEditor({getModel,showForm,stage,getViewedOption,getDay,stayContext},p,mode){
- const model=getModel();
+ const model=getModel(),item=byId(model.sources,'items',p.item_id);
  const day=stayContext?.day||getDay?.()||p.date_start;
  const ranges=nightRanges(plannedNights(p));
  const segment=ranges.find(r=>r.start<=day&&day<r.end)||ranges.find(r=>r.end===day)||ranges[0];
@@ -360,7 +360,7 @@ export function openStayEditor({getModel,showForm,stage,getViewedOption,getDay,s
  const f=showForm(title,form(context+input('date_start','Заселение',segment?.start,'date')+input('date_end','Выезд',segment?.end,'date')+'<div data-stay-preview></div>','Применить',{cancel:true}),async()=>{
   sync();if(!current.commands?.length||current.blocking.length)throw Error(current.invalid||'Проверьте даты и варианты');
   await stage(current.commands,title,'placement:'+p.id,{direct:true});
- });
+ },mode==='restore'?{appearance:{...itemAppearance(model.sources,item,p),label:item.title}}:{});
  function sync(){
   let plan=stayPlan(model,p,options());
   if(!plan.invalid&&!plan.linkedEdit){
