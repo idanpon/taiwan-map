@@ -7,8 +7,10 @@ export function shortZone(zone,at){
   return name+' · '+offset;
  }catch{return zone||'Asia/Taipei';}
 }
-export function deadlineWhen(row,projection=row){
+export function deadlineWhen(row,projection=row,{showDate=true}={}){
  const zone=row?.timezone;
+ if(!showDate&&projection?.at&&zone)return civil(projection.at,zone).time+' · '+shortZone(zone,projection.at);
+ if(!showDate&&projection?.local_date)return 'Без времени';
  if(projection?.at)return compactWhen({starts_at:projection.at,start_timezone:zone},{year:true});
  if(projection?.local_date)return [dayLabel(projection.local_date,true),zone&&shortZone(zone,projection.local_date+'T12:00:00Z')].filter(Boolean).join(' · ');
  return projection?.reason==='NO_ACTIVE_RULES'?'Нет привязки в рабочем варианте':'Дата пока не определена';

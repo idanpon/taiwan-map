@@ -1,4 +1,5 @@
 import {deadlineChange} from './route-deadline-preview.js';
+import {dateLabel} from './planning-model.js';
 import {activePlacement} from './planning-readiness.js';
 import {newRequestId,fileHash} from './browser-crypto.js';
 import {installRouteVisitSwipe} from './route-visit-swipe.js';
@@ -14,7 +15,7 @@ import {installRouteCalendarNavigation,installRouteOptionNavigation} from './pla
 import {installSheetSwipe} from './sheet-swipe.js';
 import {installSidebarWidthResize} from './sidebar-resize.js';
 import {installRouteCalendarResize,installRouteCalendarTooltip} from './route-planning-calendar.js';
-import {calendar as routeCalendar,routeDayLabel,routeHtml,preparationCount,preparationHtml,btn,link,section,issuesHtml} from './route-planning-view.js';
+import {calendar as routeCalendar,routeDayLabel,routeHtml,preparationCount,preparationHtml,deadlineTaskList,btn,link,section,issuesHtml} from './route-planning-view.js';
 import {byId,activeRows,viewedModel,commandVersionTarget,excludedRoutePlacements,routeDateSource} from './route-planning-model.js';
 import {detail,registry} from './route-planning-details.js';
 import {createRouteChoiceEditor} from './route-choice-editor.js';
@@ -714,6 +715,14 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    return;
   }
   if(name==='back')return back();
+  if(name==='day-deadlines'){
+   if(trigger.closest('.route-month-day')){
+    pickDay(id);
+    if(manualMove.moving)return;
+    canvas.querySelector(`.route-date [data-route-action="day-deadlines"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});
+   }
+   return show(dateLabel(id),deadlineTaskList(model,id,display),{appearance:{icon:icon('clock'),label:'Сроки задач'}});
+  }
   if(name==='day')return pickDay(id);
   if(name==='month')return moveMonth(Number(id));
   if(name==='calendar')return setMobileCalendar(!display.calendarOpen);

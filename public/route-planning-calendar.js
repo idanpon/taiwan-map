@@ -78,7 +78,7 @@ export function installRouteCalendarResize({panel,calendar,divider,compact,rowAd
  return ()=>{stop();window.cancelAnimationFrame(pullFrame);window.removeEventListener('resize',fit);};
 }
 
-const tooltipDay='.route-month-day:is([data-route-day-count],[data-night])';
+const tooltipDay='.route-month-day:is([data-route-day-count],[data-night],[data-deadline-count])';
 const hoverDelay=500;
 const viewportInset=8;
 
@@ -92,7 +92,7 @@ export function installRouteCalendarTooltip(calendar){
  const panel=document.createElement('div');
  tooltip.className='route-calendar-tooltip';
  tooltip.hidden=true;
- // The date button's accessible name already includes both facts.
+ // The date button's accessible name already includes these facts.
  tooltip.setAttribute('aria-hidden','true');
  panel.className='ui-panel';
  tooltip.append(panel);
@@ -116,6 +116,12 @@ export function installRouteCalendarTooltip(calendar){
    const stay=document.createElement('span');
    stay.textContent='Подтверждённая ночёвка';
    panel.append(stay);
+  }
+  if(anchor.dataset.deadlineCount){
+   const deadlines=document.createElement('span');
+   deadlines.className='route-deadline-caption';
+   deadlines.textContent='Задач со сроком в этот день — '+anchor.dataset.deadlineCount;
+   panel.append(deadlines);
   }
   tooltip.hidden=false;
   const rect=anchor.getBoundingClientRect();

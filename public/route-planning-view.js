@@ -10,7 +10,7 @@ import {routeIcon as icon,routeRangeText,pill,pills,statePill,readinessPill,item
 import {dateLabel,monthDays} from './planning-model.js';
 import {live} from './planning-readiness.js';
 import {decisionActive} from './planning-scopes.js';
-import {byId,viewedModel,preparationRows,calendarFacts,placementPreparation,placementScheduleIssues,bookingServices,ticketRequirements,routeDayGroups,groupRouteEntries,routeDateSource} from './route-planning-model.js';
+import {byId,viewedModel,preparationRows,calendarDeadlines,calendarFacts,placementPreparation,placementScheduleIssues,bookingServices,ticketRequirements,routeDayGroups,groupRouteEntries,routeDateSource} from './route-planning-model.js';
 import {softRow} from './soft-row.js';
 import {transportCaption} from './route-transport.js';
 import {serviceStateLabels,labelFor,issueText,issueRefs,routeDecisionTitle,routeOptionName} from './planning-presentation.js';
@@ -88,9 +88,9 @@ export function placementCard(model,p,{compact=false,shared=false,stayPhase='',d
   afterCheckout?`<div class="route-stay-transfer-body">${face}</div>${stayTransferArrow}`:face;
  return `<article class="route-card${actions?' route-visit-row':''}" data-kind="${esc(i.kind)}" data-placement="${esc(p.id)}"${fromCommon?' data-route-common':''}${context}${period}>${content}</article>`;
 }
-export function taskCard(t,model){
+export function taskCard(t,model,{showDate=true}={}){
  const s=model.sources,deadline=model.derived.deadlines.find(d=>d.task_id===t.id),assignee=s.users.find(u=>u.id===t.assignee_id);
- const metaHtml=statePill(t.state,t.kind)+(t.derived.blocked_by?.length?pill('Есть условия','warning','lock'):'')+(t.derived.completion_exceptions?.length?pill('Исключение','warning','info'):'')+(['high','critical'].includes(t.priority)?pill(t.priority==='critical'?'Срочно':'Высокий приоритет',t.priority==='critical'?'danger':'neutral','alert'):'')+(deadline?`<span>${esc(deadlineWhen(byId(s,'deadlines',deadline.id),deadline))}</span>`:'')+(assignee?`<span>${esc(assignee.display_name)}</span>`:'');
+ const metaHtml=statePill(t.state,t.kind)+(t.derived.blocked_by?.length?pill('Есть условия','warning','lock'):'')+(t.derived.completion_exceptions?.length?pill('Исключение','warning','info'):'')+(['high','critical'].includes(t.priority)?pill(t.priority==='critical'?'Срочно':'Высокий приоритет',t.priority==='critical'?'danger':'neutral','alert'):'')+(deadline?`<span>${esc(deadlineWhen(byId(s,'deadlines',deadline.id),deadline,{showDate}))}</span>`:'')+(assignee?`<span>${esc(assignee.display_name)}</span>`:'');
  const hints=['open','in_progress'].includes(t.state)?followUpHints(model,t.id):[];
  const review=t.id.startsWith('ticket-follow-up-')&&s.service_tasks.find(l=>live(l)&&l.task_id===t.id&&l.action==='review');
  const service=review&&byId(s,'services',review.service_id);
@@ -127,15 +127,26 @@ export const routeDayLabel=day=>shortDate.format(noon(day));
 function navButton(action,id,symbol,label,attributes=''){
  return `<button type="button" class="ui-button ui-button--quiet route-button route-nav-button" data-route-action="${action}" data-id="${esc(id)}" aria-label="${esc(label)}" ${attributes}>${icon(symbol)}</button>`;
 }
-export function calendar(model,{focusDay,today,calendarMonth,kind,state,search}){
+export function deadlineTaskList(model,day,filters){
+ const tasks=calendarDeadlines(model,filters).get(day)||[];
+ return '<div class="ui-list ui-soft-list route-task-list">'+tasks.map(t=>taskCard(t,model,{showDate:false})).join('')+'</div>';
+}
+function deadlineButton(day,tasks){
+ if(!tasks?.length)return '';
+ return `<button type="button" class="ui-button ui-button--compact route-deadline-caption" data-route-action="day-deadlines" data-id="${day}" aria-label="Задач со сроком ${esc(dateLabel(day))} — ${tasks.length}">Сроки · ${tasks.length}</button>`;
+}
+
+export function calendar(model,{focusDay,today,calendarMonth,kind,state,search},due=calendarDeadlines(model,{search,state})){
  const first=calendarMonth+'-01',grid=monthDays(first);
  const {start_date,end_date}=model.trip;
  const header=`<div class="route-month-heading">${navButton('month','-1','left','Предыдущий месяц')}<h2 aria-live="polite" tabindex="-1">${esc(monthLabel.format(noon(first)))}</h2>${navButton('month','1','right','Следующий месяц')}</div>`;
  const weeks=Math.ceil((grid.findLastIndex(day=>day.startsWith(calendarMonth))+1)/7);
  const days=grid.slice(0,weeks*7).map(day=>{
   const {count,housing}=calendarFacts(model,day,{kind,state,search});
+  const total=due.get(day)?.length;
+  const corner=total?`<span aria-hidden="true" class="route-deadline-corner" data-route-action="day-deadlines" data-id="${day}"></span>`:'';
   const inTrip=start_date&&end_date&&day>=start_date&&day<=end_date;
-  return `<button type="button" class="route-month-day ui-button-feedback" data-route-action="day" data-id="${day}" data-drop-day="${day}" ${count?`data-route-day-count="${count}"`:''} ${housing?'data-night':''} aria-pressed="${day===focusDay}" ${day===today?'aria-current="date"':''} aria-label="${esc(dateLabel(day))}${count?', посещений и переездов — '+count:''}${day===today?', сегодня':''}${housing?', подтверждённое проживание':''}" ${day.slice(0,7)!==calendarMonth?'data-outside="true"':''} ${inTrip?'data-trip="true"':''}><span class="planning-day-number">${Number(day.slice(-2))}</span>${calendarDots(count)}</button>`;
+  return `<button type="button" class="route-month-day ui-button-feedback" data-route-action="day" data-id="${day}" data-drop-day="${day}" ${count?`data-route-day-count="${count}"`:''} ${housing?'data-night':''} ${total?`data-deadline-count="${total}"`:''} aria-pressed="${day===focusDay}" ${day===today?'aria-current="date"':''} aria-label="${esc(dateLabel(day))}${count?', посещений и переездов — '+count:''}${day===today?', сегодня':''}${housing?', подтверждённое проживание':''}${total?', задач со сроком в этот день — '+total:''}" ${day.slice(0,7)!==calendarMonth?'data-outside="true"':''} ${inTrip?'data-trip="true"':''}><span class="planning-day-number">${Number(day.slice(-2))}</span>${calendarDots(count)}${corner}</button>`;
  }).join('');
  return `<section id="route-calendar" class="route-month ui-panel" aria-label="Календарь поездки" data-weeks="${weeks}">${header}<div class="route-month-grid">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d=>`<span class="route-caption">${d}</span>`).join('')}${days}</div><div class="route-month-actions">${btn('day',today,'Сегодня','quiet')}${model.trip.start_date&&model.trip.start_date!==today?btn('day',model.trip.start_date,'К началу поездки','quiet'):''}</div></section>`;
 }
@@ -151,7 +162,7 @@ function filtersHtml({kind,state,search,filtersOpen,comparing}){
  ${count?`<div class="route-active-filters">${kind?btn('clear-kind','',esc(routeKinds[kind])+icon('close'),'quiet'):''}${state?btn('clear-state','',esc(routeStates[state])+icon('close'),'quiet'):''}</div>`:''}`;
 }
 
-function routeDecisionCard(s,{row,options,option,branch},{focusDay,filtered,allowed,renderEntries}){
+function routeDecisionCard(s,{row,options,option,branch},{focusDay,filtered,allowed,renderEntries,branchDeadlines}){
  const original=byId(s,'decisions',row.id);
  const headingId='route-decision-title-'+row.id,panelId='route-option-panel-'+row.id;
  const tabId=optionId=>'route-option-tab-'+optionId;
@@ -173,7 +184,7 @@ function routeDecisionCard(s,{row,options,option,branch},{focusDay,filtered,allo
   `<button type="button" class="ui-button ui-button--quiet route-button route-nav-button" role="tab" id="${esc(tabId(candidate.id))}" aria-controls="${esc(panelId)}" aria-selected="${i===index}" tabindex="${i===index?0:-1}" data-route-action="view-option" data-id="${esc(row.id+':'+candidate.id)}" aria-label="${routeOptionName(i+1)}${i===workingIndex?(accepted?', рабочий, утверждён':', рабочий'):''}" ${i===workingIndex?'data-working':''}><span class="planning-day-number">${i+1}</span></button>`
  ).join('')}</div>`:'';
  const days=groupRouteEntries(branch).map(([day,entries])=>
-  `<section class="route-option-date" data-route-branch-date="${day}" ${day===focusDay?'data-selected="true"':''}><h5 class="route-date" tabindex="-1">${day==='9999'?'Без даты':esc(dateLabel(day))}</h5>${renderEntries(entries,true)}</section>`
+  `<section class="route-option-date" data-route-branch-date="${day}" ${day===focusDay?'data-selected="true"':''}><h5 class="route-date" tabindex="-1">${day==='9999'?'Без даты':esc(dateLabel(day))}${branchDeadlines(day)}</h5>${renderEntries(entries,true)}</section>`
  ).join('');
  const navigation=tabs?`<div class="route-option-navigation">${arrow('previous',previous,'left','Предыдущий вариант')}${tabs}${arrow('next',next,'right','Следующий вариант')}</div>`:'';
  const swipe=options.length>1?` data-route-swipe="${esc(row.id)}" data-prev="${esc(previous?.id||'')}" data-next="${esc(next?.id||'')}"`:'';
@@ -191,14 +202,14 @@ function routeDecisionCard(s,{row,options,option,branch},{focusDay,filtered,allo
 
 export function routeHtml(model,{focusDay,visibleDay=focusDay,today,calendarMonth=focusDay.slice(0,7),kind='',state='',search='',choices={},prepMode='trip',allowed=false,calendarOpen=false,filtersOpen=false}){
  const viewed=viewedModel(model,choices),s=viewed.sources,root=s.scopes.find(sc=>!sc.parent_scope_id&&live(sc));
- const filters={kind,state,search};
+ const filters={kind,state,search},due=calendarDeadlines(model,{search,state});
  const hasFilters=Boolean(kind||search.trim()||state);
  const renderEntries=(entries,compact=false)=>{
   const stays=entries.filter(entry=>entry.stayPhase&&byId(s,'items',entry.row.item_id)?.state!=='cancelled');
   const [checkout,checkin]=stays;
   const transfer=stays.length===2&&checkout.stayPhase==='Выезд'&&checkin.stayPhase==='Заселение'&&checkout.row.item_id!==checkin.row.item_id;
   return entries.map((entry,index)=>{
-   if(entry.type!=='placement')return routeDecisionCard(model.sources,entry,{focusDay,filtered:hasFilters,allowed,renderEntries});
+   if(entry.type!=='placement')return routeDecisionCard(model.sources,entry,{focusDay,filtered:hasFilters,allowed,renderEntries,branchDeadlines});
    const afterCheckout=transfer&&entry===checkin&&entries[index-1]===checkout;
    const fromCommon=!compact||Boolean(entry.choiceEdge);
    const source=fromCommon?routeDateSource(model.sources,entry.row,{fromCommon}):null;
@@ -209,16 +220,22 @@ export function routeHtml(model,{focusDay,visibleDay=focusDay,today,calendarMont
  const prep={mode:prepMode,day:focusDay,search,state,allowed};
  const taskCount=preparationCount(model,{...prep,day:visibleDay});
  const groups=root?routeDayGroups(viewed,root.id,{focusDay,...filters}):[];
+ const headings=new Set(groups.map(([date])=>date));
+ const branchDeadlines=day=>{
+  if(headings.has(day))return '';
+  headings.add(day);
+  return deadlineButton(day,due.get(day));
+ };
  const days=groups.map(([date,entries])=>{
   const filtered=!entries.length&&hasFilters;
   const selected=date===focusDay;
-  return `<section class="route-list-day" data-route-date="${date}" ${selected?'data-selected="true"':''}><h3 class="route-date" tabindex="-1">${date==='9999'?'Без даты':esc(dateLabel(date))}${date===today?pill('Сегодня','accent'):''}</h3>${renderEntries(entries)||
+  return `<section class="route-list-day" data-route-date="${date}" ${selected?'data-selected="true"':''}><h3 class="route-date" tabindex="-1">${date==='9999'?'Без даты':esc(dateLabel(date))}${date===today?pill('Сегодня','accent'):''}${deadlineButton(date,due.get(date))}</h3>${renderEntries(entries)||
    `<div class="route-empty"><p>${filtered?'На эту дату нет совпадений.':'На этот день планов нет'}</p>${filtered?btn('clear-filters','','Сбросить фильтры','quiet'):''}</div>`}</section>`;
  }).join('');
  const toolbar=`<div class="route-agenda-controls">${filtersHtml({kind,state,search,filtersOpen,comparing:Object.keys(choices).length>0})}</div>`;
  const visibleLabel=esc(routeDayLabel(visibleDay));
  return `<div class="route-workspace workspace"><aside id="route-sidebar" class="sidebar route-sidebar" aria-label="Календарь и подготовка" data-calendar-open="${calendarOpen}"><div class="route-mobile-tools"><button type="button" class="ui-button ui-button--soft route-button" data-route-action="calendar" aria-label="Календарь, день в ленте ${visibleLabel}" aria-expanded="${calendarOpen}" aria-controls="route-calendar">${icon('calendar')}<span>${visibleLabel}</span>${icon('chevron')}</button>
- ${btn('preparation','','Подготовка · '+taskCount,'soft')}</div><div class="route-calendar-frame">${calendar(model,{focusDay,today,calendarMonth,...filters})}
+ ${btn('preparation','','Подготовка · '+taskCount,'soft')}</div><div class="route-calendar-frame">${calendar(model,{focusDay,today,calendarMonth,...filters},due)}
  <div class="route-calendar-boundary">${sidebarHeightDivider({id:'route-calendar-divider',panelId:'route-calendar',label:'Высота календаря'})}</div></div>${preparationHtml(model,prep)}
  ${sidebarWidthDivider({id:'route-sidebar-divider',panelId:'route-sidebar',label:'Ширина панели календаря и подготовки'})}</aside>
  <section class="route-main-scroll" tabindex="0" aria-label="Лента маршрута" data-planning-scroller="unified"><div class="route-main">${toolbar}

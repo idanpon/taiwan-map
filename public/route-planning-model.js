@@ -118,6 +118,9 @@ function matchesPlacement(s,p,{kind='',state='',search=''},item=byId(s,'items',p
 function matchesState(item,state){
  return !state||(state==='active'?!['done','cancelled'].includes(item.state):item.state===state);
 }
+function deadlineDay(s,d){
+ return d.local_date||(d.at?civil(d.at,byId(s,'deadlines',d.id)?.timezone||'Asia/Taipei').day:null);
+}
 export function preparationRows(model,{mode='trip',day,search='',state='active'}={}){
  const s=model.sources,query=searchable(search);
  // A released night no longer has a placement on that day. Its start date
@@ -131,11 +134,32 @@ export function preparationRows(model,{mode='trip',day,search='',state='active'}
  const legacy=s.items.filter(i=>live(i)&&i.kind==='decision'&&!s.decisions.some(d=>d.id===i.id)).map(i=>({...i,derived:{applicable:true,blocked_by:[]}}));
  return [...model.derived.tasks.map(d=>({...byId(s,'items',d.id),derived:d})),...legacy].filter(t=>searchRecord(s,t,query)&&matchesState(t,state)).filter(t=>{
   if(mode==='trip')return true;
-  if(mode==='scheduled_day')return model.derived.deadlines.some(d=>d.task_id===t.id&&(d.local_date===day||d.at&&civil(d.at,byId(s,'deadlines',d.id)?.timezone||'Asia/Taipei').day===day))||t.kind==='decision'&&t.date_start===day;
+  if(mode==='scheduled_day')return model.derived.deadlines.some(d=>d.task_id===t.id&&deadlineDay(s,d)===day)||t.kind==='decision'&&t.date_start===day;
   if(cancellations.has(t.id))return true;
   const related=reachablePreparationItems(s,t.id),needIds=s.need_tasks.filter(l=>live(l)&&related.has(l.task_id)).map(l=>l.need_id);
   return s.placements.some(p=>activePlacement(s,p)&&placementDays(p,byId(s,'items',p.item_id)).includes(day)&&(related.has(p.item_id)||s.need_targets.some(l=>live(l)&&needIds.includes(l.need_id)&&l.placement_id===p.id)));
  });
+}
+
+// One target per task. The source of truth is the working route, even while
+// the user browses a different option. Personal reminders are never included.
+export function calendarDeadlines(model,{search='',state=''}={}){
+ const targets=new Map(model.derived.deadlines.filter(d=>d.task_id&&d.complete!==false).map(d=>[d.task_id,d]));
+ const days=new Map();
+ if(!targets.size)return days;
+ for(const task of preparationRows(model,{search,state:state||'active'})){
+  if(task.kind!=='task'||!task.derived.applicable||!['open','in_progress'].includes(task.state))continue;
+  const target=targets.get(task.id),day=target&&deadlineDay(model.sources,target);
+  if(!day)continue;
+  if(!days.has(day))days.set(day,[]);
+  days.get(day).push(task);
+ }
+ const instant=task=>{
+  const at=targets.get(task.id).at;
+  return at?Date.parse(at):Number.MAX_SAFE_INTEGER;
+ };
+ for(const tasks of days.values())tasks.sort((a,b)=>instant(a)-instant(b));
+ return days;
 }
 
 export function calendarFacts(model,day,filters={}){

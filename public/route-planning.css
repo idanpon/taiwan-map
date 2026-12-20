@@ -138,6 +138,26 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
   color-mix(in srgb,var(--ui-lodging) 22%,transparent) 48%,transparent);
 }
 .route-month-day>span { position:relative; z-index:1; }
+.route-month-day>.route-deadline-corner {
+ position:absolute; inset:0 0 auto auto; width:min(16px,33%); height:16px; pointer-events:none;
+}
+.route-deadline-corner::before,.route-deadline-caption::before {
+ content:''; display:block; flex:none; width:11px; height:11px;
+ background:var(--ui-calendar-deadline); clip-path:polygon(0 0,100% 0,100% 100%);
+}
+.route-deadline-corner::before { margin-left:auto; }
+@media (max-width:364px) {
+ .route-deadline-corner::before { width:9px; height:9px; }
+}
+@media (hover:hover) and (pointer:fine) {
+ .route-month-day>.route-deadline-corner { pointer-events:auto; }
+}
+.route-deadline-caption { display:inline-flex; align-items:center; gap:var(--ui-space-2); }
+.route-date .route-deadline-caption {
+ min-height:24px; padding:2px var(--ui-space-2); font-weight:500;
+ color:var(--ui-warning); --ui-action-fill:var(--ui-warning-surface); border-color:transparent;
+}
+.route-date .route-deadline-caption::before { width:9px; height:9px; }
 .route-calendar-tooltip { position:fixed; z-index:calc(var(--ui-layer-sidebar) + 3); padding-top:var(--ui-space-2); width:max-content; max-width:calc(100vw - 16px); }
 .route-calendar-tooltip[data-above] { padding:0 0 var(--ui-space-2); }
 .route-calendar-tooltip>.ui-panel { display:grid; gap:2px; padding:var(--ui-space-2) var(--ui-space-3); background:var(--ui-surface-panel); box-shadow:var(--ui-shadow-panel); font-size:var(--ui-text-caption); }

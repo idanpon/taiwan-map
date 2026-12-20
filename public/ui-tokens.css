@@ -28,6 +28,7 @@
   --ui-text-muted: #5e6058;
   --ui-calendar-other-month: #65685f;
   --ui-calendar-other-month-fill: #f1ede5;
+  --ui-calendar-deadline: #ab650e;
   --ui-border: #c8c2b7;
   --ui-border-panel: #d8d1c5;
   --ui-border-control: #d2cbbf;
@@ -116,6 +117,7 @@
   --ui-text-muted: #afbdc7;
   --ui-calendar-other-month: #94a2ad;
   --ui-calendar-other-month-fill: #182128;
+  --ui-calendar-deadline: #f2c578;
   --ui-border: #42515d;
   --ui-border-panel: #3b4a54;
   --ui-border-control: transparent;
