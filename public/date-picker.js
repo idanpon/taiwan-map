@@ -170,7 +170,8 @@ export function installDatePicker(document, {today=()=>dayInZone()}={}) {
     if (input.matches(':disabled')) return;
     picker ||= createPicker();
     current = today();
-    cursor = dateValue(input) || current;
+    const hint = input.dataset.calendarStart;
+    cursor = dateValue(input) || (supportedDate(hint) ? hint : current);
     render();
     button.focus({preventScroll:true});
     picker.showModal();

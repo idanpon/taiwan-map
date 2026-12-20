@@ -100,7 +100,7 @@ function evaluate(db,user,commands,ids,now,expectedHash=null){
     const before=deadlineTarget(snapshot.sources,id,undefined,now),after=deadlineTarget(result.sources,id,undefined,now);
     return JSON.stringify([reminderAnchor(before),before?._applicable,before?._reminder_timezone])!==JSON.stringify([reminderAnchor(after),after?._applicable,after?._reminder_timezone]);
   };
-  const affected=reminders.filter(r=>(r.deadline_id?changedDeadline(r.deadline_id):moved.has(r.item_id)||applicabilityChanged.has(r.item_id))&&r.enabled&&r.sent_generation!==r.generation);
+  const affected=reminders.filter(r=>(r.deadline_id?changedDeadline(r.deadline_id):(!r.personal_day&&moved.has(r.item_id))||applicabilityChanged.has(r.item_id))&&r.enabled&&r.sent_generation!==r.generation);
   const reminderImpact={mine:affected.filter(r=>r.user_id===user.id).map(r=>({id:r.id,...(r.deadline_id?{deadline_id:r.deadline_id}:{item_id:r.item_id}),version:r.version,action:applicabilityChanged.has(r.item_id)?'recheck_applicability':'recalculate_date'})),others_count:affected.filter(r=>r.user_id!==user.id).length};
   return {snapshot,result,reminderImpact,hash,beforeDerived,commands,assetExpiry:Math.min(...assets.map(a=>a.expires_at??Infinity))};
 }

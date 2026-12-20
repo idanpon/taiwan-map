@@ -41,7 +41,7 @@ test('0019 preserves reminder IDs, sent generations and child deliveries with fo
  run(f.db,"INSERT INTO push_deliveries VALUES('delivery','reminder',3,'device','sent',1,100,200)");
  const before=one(f.db,"SELECT * FROM planning_reminders WHERE id='reminder'"),delivery=one(f.db,"SELECT * FROM push_deliveries WHERE id='delivery'");
  migrate(f.db,'drizzle');
- assert.deepEqual({...one(f.db,"SELECT * FROM planning_reminders WHERE id='reminder'")},{...before,deadline_id:null});
+ assert.deepEqual({...one(f.db,"SELECT * FROM planning_reminders WHERE id='reminder'")},{...before,deadline_id:null,personal_day:null});
  assert.deepEqual(one(f.db,"SELECT * FROM push_deliveries WHERE id='delivery'"),delivery);
  assert.deepEqual(all(f.db,'PRAGMA foreign_key_check'),[]);
  assert.equal(one(f.db,'PRAGMA integrity_check').integrity_check,'ok');

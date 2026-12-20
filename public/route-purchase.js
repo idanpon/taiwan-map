@@ -1,16 +1,10 @@
 import {live,activePlacement,purchaseContext,derivePreparation,placementPurchase} from './planning-readiness.js';
 import {ref} from './route-planning-model.js';
 
-export const purchaseKind=kind=>['admission','transport','accommodation'].includes(kind);
-export const purchaseTitle=need=>need.kind==='accommodation'?'Оформить бронь':'Купить билет';
+import {purchaseKind,purchaseTask,assignedPurchase} from './planning-purchase-tasks.js';
+export {purchaseKind,purchaseTask,assignedPurchase,purchasesForTask} from './planning-purchase-tasks.js';
 
-export function purchaseTask(s,need){
- const assigned=s.items.find(t=>t.id===need.purchase_task_id&&live(t));
- if(assigned)return assigned;
- const open=s.need_tasks.filter(l=>live(l)&&l.need_id===need.id&&l.relation==='produce'&&!l.purchase_placement_id)
-  .map(l=>s.items.find(t=>t.id===l.task_id)).filter(t=>live(t)&&['open','in_progress'].includes(t.state));
- return open.length===1?open[0]:null;
-}
+export const purchaseTitle=need=>need.kind==='accommodation'?'Оформить бронь':'Купить билет';
 
 // Keep comparison navigation separate from the task in the working list.
 export function variantPurchaseLink(model,need,placementId){
@@ -56,13 +50,6 @@ export function returnableTicket(model,taskId){
  if(links.length!==1)return null;
  return s.services.find(v=>live(v)&&v.id===links[0].service_id&&v.kind!=='stay'&&
   v.state==='confirmed'&&v.route_disposition==='follow_up')||null;
-}
-
-export function assignedPurchase(s,taskId,needId){
- return s.need_tasks.some(l=>live(l)&&l.task_id===taskId&&l.need_id===needId&&l.purchase_placement_id&&l.relation==='produce');
-}
-export function purchasesForTask(s,taskId){
- return s.needs.filter(need=>live(need)&&need.lifecycle==='active'&&purchaseKind(need.kind)&&(purchaseTask(s,need)?.id===taskId||assignedPurchase(s,taskId,need.id)));
 }
 
 export function preparePurchase(s,needId,taskId,key='purchase'){

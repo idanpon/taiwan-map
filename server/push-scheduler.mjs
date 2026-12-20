@@ -13,7 +13,7 @@ const eligibility=`d.enabled=1 AND d.expired=0 AND d.enabled_from<=r.fires_at
 const joins=`JOIN users u ON u.id=r.user_id JOIN memberships m ON m.user_id=r.user_id
  JOIN sessions s ON s.token_hash=d.session_hash LEFT JOIN notification_preferences p ON p.user_id=r.user_id`;
 function enqueue(db,now){
- const rows=all(db,`SELECT r.id reminder_id,r.generation,r.fires_at,r.item_id,r.deadline_id,d.id device_id
+ const rows=all(db,`SELECT r.id reminder_id,r.generation,r.fires_at,r.item_id,r.deadline_id,r.personal_day,d.id device_id
   FROM planning_reminders r JOIN push_devices d ON d.user_id=r.user_id ${joins}
   WHERE ${eligibility} AND r.fires_at>? AND r.fires_at<=?
    AND NOT EXISTS (SELECT 1 FROM push_deliveries q WHERE q.reminder_id=r.id AND q.generation=r.generation AND q.device_id=d.id)
@@ -21,7 +21,7 @@ function enqueue(db,now){
  for(const row of rows){
   const target=reminderTarget(db,row,null,now);
   if(!target||!['open','in_progress'].includes(target.state)||target._applicable===false)continue;
-  const start=target.starts_at?Date.parse(target.starts_at):Infinity;
+  const start=!row.personal_day&&target.starts_at?Date.parse(target.starts_at):Infinity;
   const expires=Math.min(row.fires_at+pushTiming.ttl,start>row.fires_at?start:Infinity);
   if(expires<=now)continue;
   run(db,`INSERT OR IGNORE INTO push_deliveries(id,reminder_id,generation,device_id,state,next_at,expires_at)
@@ -31,7 +31,7 @@ function enqueue(db,now){
 function claim(db,id,now){
  return transaction(db,()=>{
   const row=one(db,`SELECT q.id delivery_id,q.attempts,q.expires_at,r.id reminder_id,r.generation,
-    r.item_id,r.deadline_id,d.*
+    r.item_id,r.deadline_id,r.personal_day,r.fires_at,d.*
    FROM push_deliveries q JOIN planning_reminders r ON r.id=q.reminder_id
    JOIN push_devices d ON d.id=q.device_id ${joins}
    WHERE q.id=? AND q.state='queued' AND q.generation=r.generation AND q.expires_at>?
@@ -45,8 +45,8 @@ function claim(db,id,now){
 function payload(db,row){
  const target=row.target,anchor=reminderAnchor(target),base=readZonePlan(db),plan=target._reminder_timezone?{revision:base.revision,changes:[{at:-8640000000000000,zone:target._reminder_timezone,region:''}]}:base;
  let body='';
- if(anchor?.mode==='offset'){
-  const point=localPoint(anchor.at,plan);
+ if(row.personal_day||anchor?.mode==='offset'){
+  const point=localPoint(row.personal_day?row.fires_at:anchor.at,plan);
   body=dateLabel(point.day)+' · '+point.time+' · '+point.badge;
  }else if(anchor)body=dateLabel(anchor.day)+(target.date_start&&target.date_end&&target.date_start!==target.date_end?' — '+dateLabel(target.date_end):'');
  return {title:target.title,body,path:'planning.html#'+(row.deadline_id?'deadline=':'item=')+encodeURIComponent(row.deadline_id||row.item_id),tag:'taiwan-'+row.reminder_id+'-'+row.generation,owner:row.user_id};
