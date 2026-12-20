@@ -1,3 +1,5 @@
+import {zoneOptions} from './planning-time-ui.js';
+import {validClock} from './trip-timezones.js';
 import {reviewTicketTime} from './route-ticket-timing.js';
 import {compactWhen} from './route-time.js';
 import {prepareVariantPurchase,preparePurchase,purchaseKind,purchaseTitle,purchasesForTask,assignedPurchase,returnableTicket} from './route-purchase.js';
@@ -18,6 +20,7 @@ export function createRouteEditors(ctx){
  const options=(collection,filter=live)=>Object.fromEntries(sources()[collection].filter(filter).map(r=>[r.id,labelFor(sources(),collection,r.id)]));
  const choose=(name,label,collection,filter,value='')=>select(name,label,{'':'Выберите…',...options(collection,filter)},value);
  function edit(title,html,build,after=null){showForm(title,form(html),async f=>{const commands=await build(values(f),f);await stage(commands,title,after);});}
+ const removeRules=rules=>rules.map((r,i)=>({key:'removeRule'+i,type:'remove_deadline_rule',id:r.id,expected_version:r.version}));
  const one=(type,collection,id,extra)=>[command(type,collection,id,extra)];
  function bookingFields(b={}){return select('category','Категория',{activity:'Посещение',lodging:'Жильё',air:'Самолёт',rail:'Поезд',other:'Другое'},b.category||'activity')+input('provider_name','Поставщик',b.provider_name)+input('reference','Номер брони',b.reference)+area('note','Заметка участников',b.note)+area('source_urls','Ссылки, по одной в строке',parseJson(b.source_urls,[]).join('\n'));}
  const bookingInput=v=>({category:v.category,provider_name:v.provider_name,reference:v.reference||null,note:v.note,source_urls:v.source_urls.split('\n').map(v=>v.trim()).filter(Boolean)});
@@ -187,14 +190,50 @@ export function createRouteEditors(ctx){
   if(action==='need-links')return edit('Связи потребности',select('relation','Вид связи',{target:'Ещё один пункт',decision_result:'Результат решения'},'target')+choose('placement_id','Пункт','placements')+choose('decision_id','Решение','decisions')+choose('required_option_id','Требуется вариант (необязательно)','options'),v=>[{key:'link',type:v.relation==='target'?'set_need_target':'set_decision_result',expected_version:0,need_id:id,...(v.relation==='target'?{placement_id:v.placement_id,data:{}}:{decision_id:v.decision_id,required_option_id:v.required_option_id||null})}],'need:'+id);
   if(action==='service-links')return edit('Работа с бронью',choose('task_id','Задача','items',t=>live(t)&&t.kind==='task')+select('action','Что сделать',{review:'Проверить',exchange:'Обменять',cancel:'Отменить'},'review'),v=>[{key:'link',type:'set_service_task',expected_version:0,task_id:v.task_id,service_id:id,data:{action:v.action}}],'service:'+id);
   if(action==='new-deadline'||action==='edit-deadline'){
-   const old=action==='edit-deadline'?row('deadlines',id):{},[owner,value]=action==='new-deadline'?id.split(':'):[old.task_id?'task_id':'service_id',old.task_id||old.service_id],task=owner==='task_id',rule=task?activeRows(sources(),'deadline_rules').find(r=>r.task_id===value):null;
-   return edit('Срок',(!old.id?select('kind','Тип срока',task?{target:'Целевой срок'}:Object.fromEntries(Object.entries(deadlineLabels).filter(([k])=>k!=='target')),task?'target':'cancel_by'):'')+(task?select('mode','Как задаётся',{manual:'Вручную',relative:'Относительно пункта'},old.mode||'manual'):'')+input('at','Местное время',localInput(old.at,old.timezone),'datetime-local')+input('local_date','Или только дата',old.local_date,'date')+input('timezone','Часовой пояс',old.timezone||'Asia/Taipei')+(task?'<p class="muted">Выбранная привязка обновляется; остальные привязки этой задачи сохраняются. Их можно убрать в карточке задачи.</p>'+choose('anchor_placement_id','Пункт для относительного срока','placements',live,rule?.anchor_placement_id||'')+select('anchor','От чего считать',{start:'Начало',end:'Окончание'},rule?.anchor||'start')+select('offset_unit','Единица смещения',{days:'Календарные дни',minutes:'Минуты'},rule?.offset_minutes!=null?'minutes':'days')+input('offset_value','Смещение (отрицательное — заранее)',rule?.offset_minutes??rule?.offset_days??-7,'number','step="1"'):'')+area('note','Примечание',old.note)+input('source_url','Источник',old.source_url,'url'),v=>{
-    const mode=task?v.mode:null,at=mode==='relative'?null:instantInput(v.at,v.timezone),c=[{key:'deadline',type:'set_deadline',...(old.id?{id:old.id}:{}),expected_version:old.version||0,data:{task_id:task?value:null,service_id:task?null:value,kind:old.kind||v.kind,mode,at,local_date:mode==='relative'||at?null:v.local_date||null,timezone:v.timezone,origin:task?'manual':'provider',note:v.note,source_url:v.source_url||null}}];
-    if(mode==='relative'){const matching=activeRows(sources(),'deadline_rules').filter(r=>r.task_id===value&&r.anchor_placement_id===v.anchor_placement_id);if(matching.length>1)throw Error('У этого пункта несколько правил срока. Сначала уточните их в карточке задачи.');const r=matching[0];c.push({key:'rule',type:'set_deadline_rule',...(r?{id:r.id}:{}),expected_version:r?.version||0,task_id:value,anchor_placement_id:v.anchor_placement_id,data:{anchor:v.anchor,offset_days:v.offset_unit==='days'?Number(v.offset_value):null,offset_minutes:v.offset_unit==='minutes'?Number(v.offset_value):null,rule_timezone:v.timezone,enabled:1}});}else if(task){for(const r of activeRows(sources(),'deadline_rules').filter(r=>r.task_id===value))c.push({key:'removeRule'+c.length,type:'remove_deadline_rule',id:r.id,expected_version:r.version});}return c;
+   const old=action==='edit-deadline'?row('deadlines',id):{};
+   const [owner,value]=old.id?[old.task_id?'task_id':'service_id',old.task_id||old.service_id]:id.split(':');
+   const task=owner==='task_id',zone=old.timezone||'Asia/Taipei';
+   const rules=task?activeRows(sources(),'deadline_rules').filter(r=>r.task_id===value):[],rule=rules[0];
+   const [day,time]=localInput(old.at,zone).split('T');
+   const type=task?select('mode','Как задать срок',{manual:'Вручную',relative:'Относительно пункта'},old.mode||'manual'):
+    old.id?'':select('kind','Тип срока',Object.fromEntries(Object.entries(deadlineLabels).filter(([k])=>k!=='target')),'cancel_by');
+   const date=input('local_date','Дата',day||old.local_date,'date')+
+    input('deadline_time','Время (необязательно)',time,'text','inputmode="numeric" placeholder="ЧЧ:ММ"');
+   const relative=task?select('anchor_placement_id','Пункт маршрута',{'':'Выберите…',
+    ...Object.fromEntries(activeRows(sources(),'placements').map(p=>[p.id,labelFor(sources(),'placement',p.id)+' · '+compactWhen(p)]))},rule?.anchor_placement_id||'')+
+    select('anchor','От чего считать',{start:'Начало',end:'Окончание'},rule?.anchor||'start')+
+    select('offset_unit','Единица смещения',{days:'Календарные дни',minutes:'Минуты'},rule?.offset_minutes!=null?'minutes':'days')+
+    input('offset_value','Смещение (минус — заранее)',rule?.offset_minutes??rule?.offset_days??-7,'number','step="1"')+
+    (rule?'<p class="muted" data-deadline-help>Остальные привязки сохранятся. Используется самый ранний срок. Убрать привязку можно в задаче.</p>':''):'';
+   const timezone=`<label>Часовой пояс<select name="timezone" class="ui-field ui-field--soft" required>${zoneOptions([{zone}],esc,zone)}</select></label>`;
+   return edit(old.id?'Изменить срок':'Добавить срок',type+date+relative+timezone+area('note','Примечание',old.note)+input('source_url','Ссылка на источник',old.source_url,'url'),v=>{
+    const mode=task?v.mode:null,manual=mode!=='relative';
+    if(manual&&!v.local_date)throw Error('Укажите дату срока в формате ДД.ММ.ГГГГ.');
+    const clock=v.deadline_time?.trim().replace(/^(\d{2})(\d{2})$/,'$1:$2');
+    if(manual&&clock&&!validClock(clock))throw Error('Укажите время в формате ЧЧ:ММ или оставьте поле пустым.');
+    const unchanged=old.at&&v.local_date===day&&clock===time&&zone===v.timezone;
+    const at=manual&&clock?(unchanged?old.at:instantInput(v.local_date+'T'+clock,v.timezone)):null;
+    const c=[{key:'deadline',type:'set_deadline',...(old.id?{id:old.id}:{}),expected_version:old.version||0,
+     data:{task_id:task?value:null,service_id:task?null:value,kind:old.kind||(task?'target':v.kind),mode,at,
+      local_date:manual&&!at?v.local_date:null,timezone:v.timezone,origin:old.origin||(task?'manual':'provider'),note:v.note,source_url:v.source_url||null}}];
+    if(mode==='relative'){
+     if(!v.anchor_placement_id)throw Error('Выберите пункт маршрута для расчёта срока.');
+     if(!v.offset_value||!Number.isSafeInteger(Number(v.offset_value)))throw Error('Укажите смещение целым числом.');
+     const matching=rules.filter(r=>r.anchor_placement_id===v.anchor_placement_id);
+     if(matching.length>1)throw Error('У этого пункта несколько правил срока. Сначала уточните их в карточке задачи.');
+     const r=matching[0];
+     c.push({key:'rule',type:'set_deadline_rule',...(r?{id:r.id}:{}),expected_version:r?.version||0,task_id:value,anchor_placement_id:v.anchor_placement_id,
+      data:{anchor:v.anchor,offset_days:v.offset_unit==='days'?Number(v.offset_value):null,offset_minutes:v.offset_unit==='minutes'?Number(v.offset_value):null,rule_timezone:v.timezone,enabled:1}});
+    }else c.push(...removeRules(rules));
+    return c;
    },task?'item:'+value:'service:'+value);
   }
   if(action==='remove-deadline-rule')return stage(one('remove_deadline_rule','deadline_rules',id),'Убрать относительный срок');
-  if(action==='remove-deadline')return stage(one('remove_deadline','deadlines',id),'Убрать срок');
+  if(action==='remove-deadline'){
+   const deadline=row('deadlines',id);
+   const rules=deadline.task_id?activeRows(sources(),'deadline_rules').filter(r=>r.task_id===deadline.task_id):[];
+   return stage([...removeRules(rules),...one('remove_deadline','deadlines',id)],'Убрать срок',deadline.task_id?'item:'+deadline.task_id:'service:'+deadline.service_id);
+  }
   if(action==='transition'){
    const [from,to]=id.split(':'),t=model().derived.schedule.transitions.find(t=>t.from_placement_id===from&&t.to_placement_id===to),old=t?.override_id?row('transition_overrides',t.override_id):null;
    return edit('Запас на переход','<p>По прямой дистанции нельзя определить длительность дороги. Проверьте маршрут. Обязательное время регистрации и условия билетов сохраняются.</p>'+select('mode','Запас',{accepted:'Принять предложенный запас',manual:'Задать вручную',disabled:'Не учитывать запас на дорогу'},t?.mode==='auto'?'accepted':t?.mode||'accepted')+input('minutes','Минуты',t?.movement_minutes??15,'number','min="0"')+check('route_checked','Я проверил маршрут',!t?.approximate),v=>[{key:'transition',type:'set_transition_override',...(old?{id:old.id}:{}),expected_version:old?.version||0,from_placement_id:from,to_placement_id:to,data:{mode:v.mode,...(v.mode==='manual'?{minutes:Number(v.minutes)}:{}),route_checked:Boolean(v.route_checked)}}],'placement:'+from);

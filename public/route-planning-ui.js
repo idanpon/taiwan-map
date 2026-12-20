@@ -1,3 +1,4 @@
+import {deadlineChange} from './route-deadline-preview.js';
 import {activePlacement} from './planning-readiness.js';
 import {newRequestId,fileHash} from './browser-crypto.js';
 import {installRouteVisitSwipe} from './route-visit-swipe.js';
@@ -134,10 +135,11 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  const review=createTimeReview({scroller:body,content,title:dialog.querySelector('h2'),error,esc,setBusy,setDirty});
  function show(title,html,{push=true,key=null,appearance}={}){
   if(busy)return;
+  reminder?.dismissNotice();
   if(push&&dialog.open){const fragment=document.createDocumentFragment();while(content.firstChild)fragment.append(content.firstChild);stack.push({fragment,title:dialog.querySelector('h2').textContent,appearance:headingState.get(dialog),current,dirty,scroll:body.scrollTop,reminder});}
   current=key;reminder=null;content.innerHTML=html;error.textContent='';setHeading(dialog,title,appearance);dialog.querySelector('[data-route-back]').hidden=!stack.length;setDirty(false);if(!dialog.open)dialog.showModal();body.scrollTop=0;dialog.querySelector('h2').focus({preventScroll:true});
  }
- function back(){if(!canClose('back'))return;const old=stack.pop();if(!old){dialog.close();return;}content.replaceChildren(old.fragment);setHeading(dialog,old.title,old.appearance);current=old.current;reminder=old.reminder;setDirty(old.dirty);body.scrollTop=old.scroll;dialog.querySelector('[data-route-back]').hidden=!stack.length;error.textContent='';}
+ function back(){if(!canClose('back'))return;reminder?.dismissNotice();const old=stack.pop(),previousReminder=reminder;if(!old){dialog.close();return;}content.replaceChildren(old.fragment);setHeading(dialog,old.title,old.appearance);current=old.current;reminder=old.reminder;if(reminder&&reminder.path===previousReminder?.path)void reminder.refresh();setDirty(old.dirty);body.scrollTop=old.scroll;dialog.querySelector('[data-route-back]').hidden=!stack.length;error.textContent='';}
  function showForm(title,html,submit,options={}){
   if(!allowed)return;if(!options.appearance&&dialog.open)options={...options,appearance:headingState.get(dialog)};show(title,html,options);if(options.key?.type==='completion')history.replaceState(null,'','#item='+encodeURIComponent(options.key.id));const f=content.querySelector('form');f.addEventListener('input',()=>setDirty(true));f.addEventListener('change',()=>setDirty(true));
   f.onsubmit=async e=>{e.preventDefault();if(busy)return;const b=f.querySelector('[type=submit]');b.disabled=true;f.querySelector('[data-route-form-error]').textContent='';try{await submit(f);}catch(e){f.querySelector('[data-route-form-error]').textContent=e.message;}finally{b.disabled=false;}};
@@ -167,7 +169,12 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
     showFields(['required_units','unit_type'],!ticket,true);
    }
    if(f.elements.operation)showFields(['duration'],duration);
-   if(f.elements.anchor_placement_id){showFields(['anchor_placement_id','anchor','offset_unit','offset_value'],v.mode==='relative');showFields(['at','local_date'],v.mode!=='relative');}
+   if(f.elements.anchor_placement_id){
+    const relative=v.mode==='relative';
+    showFields(['anchor_placement_id','anchor','offset_unit','offset_value'],relative,true);
+    showFields(['local_date','deadline_time'],!relative,true);
+    const help=f.querySelector('[data-deadline-help]');if(help)help.hidden=!relative;
+   }
    if(f.elements.split_date){showFields(['split_date'],v.mode==='nights');showFields(['first_units'],v.mode==='capacity');showFields(['connection_arrival','connection_departure','connection_timezone','connection_place'],v.mode==='segments');}
    if(f.elements.validity){showFields(['starts_at'],['exact_start','exact_interval','open_window'].includes(v.validity));showFields(['ends_at'],['exact_interval','open_window'].includes(v.validity)||(v.kind==='transport'&&v.validity==='exact_start'));showFields(['date_start','date_end'],v.validity==='date_range');showFields(['hold_expires'],v.state==='held');}
   };f.addEventListener('change',sync);sync();return f;
@@ -470,7 +477,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    if(typeof v==='object')return Object.entries(v).filter(([k])=>k!=='schema_version').map(([k,v])=>(fieldNames[k]||k)+': '+format(v,k)).join('; ');
    return labels[v]||valueNames[v]||String(v);
   };
-  return changes.map(c=>`<section class="route-change"><h3>${esc(c.name)} <small>${esc(collectionLabels[c.entity]||'Связь')}</small></h3><dl>${c.fields.map(k=>`<dt>${esc(fieldNames[k]||k.replaceAll('_',' '))}</dt><dd>${c.before?esc(format(c.before[k],k,c.before))+' → ':''}${esc(format(c.after?.[k],k,c.after))}</dd>`).join('')}</dl></section>`).join('')||'<p>Изменений нет.</p>';
+  return changes.map(c=>['deadlines','deadline_rules'].includes(c.entity)?deadlineChange(c,s):`<section class="route-change"><h3>${esc(c.name)} <small>${esc(collectionLabels[c.entity]||'Связь')}</small></h3><dl>${c.fields.map(k=>`<dt>${esc(fieldNames[k]||k.replaceAll('_',' '))}</dt><dd>${c.before?esc(format(c.before[k],k,c.before))+' → ':''}${esc(format(c.after?.[k],k,c.after))}</dd>`).join('')}</dl></section>`).join('')||'<p>Изменений нет.</p>';
  }
  function drawPreview(extra=''){
   const p=draft.preview,s=structuredClone(model.sources);for(const c of p.changes){const rows=s[c.collection],i=rows.findIndex(r=>r.id===c.id);if(i<0)rows.push(c.after);else rows[i]=c.after;}

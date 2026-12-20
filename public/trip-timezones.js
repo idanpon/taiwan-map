@@ -1,6 +1,10 @@
 export const initialZone=Object.freeze({zone:'Europe/Moscow',region:'Москва',at:null});
 export const emptyZonePlan=Object.freeze({revision:1,changes:Object.freeze([])});
 export const minute=60000;
+export const zoneName=zone=>({'Asia/Taipei':'Тайбэй','Europe/Moscow':'Москва'})[zone]||zone;
+export function reminderPlan(plan,zone){
+ return zone?{revision:plan.revision,changes:[{at:-8640000000000000,zone,region:zoneName(zone)}]}:plan;
+}
 const dayMs=86400000,formatters=new Map();
 export const validClock=value=>typeof value==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 export function namedZone(value){

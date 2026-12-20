@@ -1,3 +1,4 @@
+import {hasWorkPeriod} from './planning-deadline-view.js';
 import {dateLabel} from './planning-model.js';
 import {nightLabel,nightRanges} from './planning-stay-nights.js';
 import { civil } from './trip-timezones.js';
@@ -75,11 +76,13 @@ export function visibleChangeField(s,collection,row,key){
  return !technical.has(key)&&(!['title','label','description'].includes(key)||!routeNaming(s,collection,row));
 }
 export function presentChanges(changes,s){
+ const taskTargets=new Set(changes.filter(c=>c.collection==='deadlines').map(c=>(c.after||c.before).task_id).filter(Boolean));
  const projected=new Set(changes.filter(c=>c.collection==='placements').map(c=>(c.after||c.before).item_id));
  const scheduled=new Set((s.placements||[]).filter(p=>p.archived_at==null).map(p=>p.item_id));
  return changes.map(c=>{
   const hasPlacement=c.collection==='items'&&(projected.has(c.id)||scheduled.has(c.id)&&['visit','stay','transport'].includes((c.after||c.before).kind));
-  const display=row=>row?Object.fromEntries(Object.entries(row).filter(([key])=>visibleChangeField(s,c.collection,row,key)&&!(hasPlacement&&projectedDateFields.has(key)))):null;
+  const hasTarget=c.collection==='items'&&taskTargets.has(c.id)&&![c.before,c.after].some(row=>row&&hasWorkPeriod(row));
+  const display=row=>row?Object.fromEntries(Object.entries(row).filter(([key])=>visibleChangeField(s,c.collection,row,key)&&!(hasPlacement&&projectedDateFields.has(key))&&!(hasTarget&&['date_start','date_end','starts_at','ends_at','event_timezone'].includes(key)))):null;
   const before=display(c.before),after=display(c.after);
   const fields=[...new Set([...Object.keys(before||{}),...Object.keys(after||{})])].filter(k=>JSON.stringify(before?.[k])!==JSON.stringify(after?.[k]));
   return {entity:c.collection,id:c.id,name:labelFor({...s,[c.collection]:[...(s[c.collection]||[]).filter(r=>r.id!==c.id),c.after||c.before]},c.collection,c.id),action:c.before?'update':'create',fields,before,after};

@@ -3,6 +3,15 @@ import { live, taskApplicable,serviceState } from './planning-readiness.js';
 
 export const deadlineLabels = Object.freeze({target:'Целевой срок',sales_open:'Открытие продаж',sales_close:'Окончание продаж',payment:'Оплата',cancel_by:'Отмена без штрафа',check_in:'Регистрация'});
 
+// A legacy work period has its own start, independent of the target date.
+export const hasWorkPeriod=task=>Boolean((task.date_start&&task.date_end&&task.date_start!==task.date_end)||(task.starts_at&&task.ends_at));
+export function taskReminderTarget(task,deadline){
+ if(!task||!deadline||deadline.task_id!==task.id||deadline.kind!=='target'||!live(deadline)||
+    hasWorkPeriod(task))return task;
+ return {...task,_reminder_timezone:deadline.timezone,_target_id:deadline.id,
+  starts_at:deadline.at,date_start:deadline.local_date,date_end:null,ends_at:null};
+}
+
 // Supplier deadlines remain relevant outside the working route. No title matching.
 export function deadlineTarget(s, id, projection = deadlineProjection(s),now=Date.now()) {
   const deadline=s.deadlines.find(d=>d.id===id);

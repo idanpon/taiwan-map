@@ -1,11 +1,17 @@
-import {civil} from './trip-timezones.js';
+import {civil,zoneName} from './trip-timezones.js';
 import {when} from './planning-presentation.js';
 const dayLabel=(day,year=false)=>new Intl.DateTimeFormat('ru',{day:'numeric',month:'short',...(year?{year:'numeric'}:{}),timeZone:'UTC'}).format(new Date(day+'T12:00:00Z'));
 export function shortZone(zone,at){
- try { const name={'Asia/Taipei':'Тайбэй','Europe/Moscow':'Москва'}[zone]||zone;
+ try { const name=zoneName(zone);
   const offset=new Intl.DateTimeFormat('en',{timeZone:zone,timeZoneName:'shortOffset'}).formatToParts(new Date(at||Date.now())).find(p=>p.type==='timeZoneName').value.replace('GMT','UTC');
   return name+' · '+offset;
  }catch{return zone||'Asia/Taipei';}
+}
+export function deadlineWhen(row,projection=row){
+ const zone=row?.timezone;
+ if(projection?.at)return compactWhen({starts_at:projection.at,start_timezone:zone},{year:true});
+ if(projection?.local_date)return [dayLabel(projection.local_date,true),zone&&shortZone(zone,projection.local_date+'T12:00:00Z')].filter(Boolean).join(' · ');
+ return projection?.reason==='NO_ACTIVE_RULES'?'Нет привязки в рабочем варианте':'Дата пока не определена';
 }
 export function compactWhen(row,{year=false,transport=false}={}){
  if(!row)return 'Без даты';

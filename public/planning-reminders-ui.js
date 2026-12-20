@@ -1,7 +1,7 @@
 import { isTravel } from './planning-travel.js';
 import {pushIcon} from './notifications.js';
 import {pointText,zoneBadge} from './planning-time-ui.js';
-import {localPoint,tripLocalInstants,validClock,minute} from './trip-timezones.js';
+import {reminderPlan,localPoint,tripLocalInstants,validClock,minute} from './trip-timezones.js';
 import {dateLabel,validDate} from './planning-model.js';
 import {dateInput,dateValue} from './date-picker.js';
 
@@ -15,9 +15,9 @@ function offsetLabel(minutes){
 }
 export function reminderCard({mount,item,plan,notifications,api,esc,review,setDirty,setBusy,toast,openSettings}){
  const path='/api/planning/'+(item.deadline_id?'deadlines':'items')+'/'+encodeURIComponent(item.id)+'/reminder';
- if(item._reminder_timezone)plan={revision:plan.revision,changes:[{at:-8640000000000000,zone:item._reminder_timezone,region:''}]};
+ const taskPlan=reminderPlan(plan,item._reminder_timezone);
  const day=item.date_start||item.date_end,exact=item.starts_at?Date.parse(item.starts_at):null;
- let rule=null,loading=true,error='';
+ let rule=null,loading=true,error='',notice,request=0;
  const dated=Boolean((day||exact!==null)&&(isTravel(item.kind)||!(item.ends_at&&!item.starts_at)));
  const purchase=Boolean(item._purchase);
  const eligible=(dated||purchase)&&active(item)&&item._applicable!==false;
@@ -36,26 +36,28 @@ export function reminderCard({mount,item,plan,notifications,api,esc,review,setDi
  }
  function heading(){return inRoute?'':`<h3>${pushIcon} Напомнить мне</h3>`}
  function render(){
-  if(!section.isConnected)return;
   if(loading){section.innerHTML=heading()+'<p class="muted">Загружаем напоминание…</p>';return}
   if(error){section.innerHTML=heading()+`<p class="muted">${esc(error)}</p>`;return}
   const s=rule?.scheduled;
   const description=!rule?.enabled?'Напоминание выключено':rule.personal_day?dateLabel(rule.personal_day)+' · '+rule.local_time:
    rule.mode==='offset'?offsetLabel(rule.offset_minutes):'В '+(rule.adjusted&&s?s.time+' · время уточнено':rule.local_time);
   const scheduled=rule?.enabled&&s;
-  const summary=scheduled&&rule.personal_day?`<strong>${esc(pointText(s))}</strong>`:
+  const summary=scheduled&&(rule.personal_day||inRoute&&rule.mode==='day')?`<strong>${esc(pointText(s))}</strong>`:
    `<strong>${esc(description)}</strong>${scheduled?(inRoute?'<br>'+esc(pointText(s)):`<br>${esc(dateLabel(s.day))} · ${esc(s.time)} ${zoneBadge(s,esc)}`):''}`;
-  const unavailable=!active(item)?'Эта запись закрыта. Напоминание не отправляется.':
+  const unavailable=item.deadline_id&&!active(item)?'Этот срок сейчас не действует. Напоминание не отправляется.':!active(item)?'Эта запись закрыта. Напоминание не отправляется.':
    item._applicable===false?'Запись вне рабочего маршрута. Напоминание не отправляется.':
    item._hasRouteTime&&!day&&exact===null?'Время в карточке относится к маршруту. У самой задачи нет даты для напоминания.':
    'Чтобы включить напоминание, у записи должна быть дата или дата и время.';
   let note='';
+  if(scheduled&&item._reminder_timezone&&!rule.personal_day&&!rule.review&&!rule.adjusted&&rule.mode==='day'&&rule.local_time!==s.time)
+   note='Сохранено прежнее время отправки. Проверьте его в часовом поясе срока.';
   if(rule?.enabled&&rule.review){
    note=rule.review==='date_changed'?(rule.personal_day?'Время напоминания прошло. Выберите другую дату.':'Дата записи изменилась. Задайте время напоминания заново.'):
     'Выбранное местное время '+(rule.review==='gap'?'пропускается':'встречается дважды')+(s?'. Прежний момент отправки сохранён.':'. Задайте время напоминания заново.');
   }
   section.innerHTML=`${heading()}
    ${eligible||rule?.enabled?`<p>${summary}</p>`:''}
+   ${item._target_id&&eligible?'<p class="muted">У задачи и её срока одно напоминание.</p>':''}
    ${!eligible?`<p class="muted">${unavailable}</p>`:''}
    ${note?`<p class="planning-warning"><strong>Уточните время.</strong> ${esc(note)}</p>`:''}
    ${rule?.enabled&&s&&s.at<=Date.now()?`<p class="muted">${rule.sent?'Напоминание передано push-сервису.':'Время напоминания уже прошло.'}</p>`:''}
@@ -64,7 +66,7 @@ export function reminderCard({mount,item,plan,notifications,api,esc,review,setDi
   section.querySelector('[data-reminder-edit]')?.addEventListener('click',edit);
   section.querySelector('[data-reminder-disable]')?.addEventListener('click',async e=>{
    e.target.disabled=true;setBusy(true);
-   try{await send({enabled:false});setDirty(false);render();toast('Напоминание выключено.')}
+   try{await send({enabled:false});setDirty(false);render();notice=toast('Напоминание выключено.')}
    catch(e){section.querySelector('[data-reminder-error]').textContent=e.message}
    finally{setBusy(false);if(e.target)e.target.disabled=false}
   });
@@ -75,8 +77,9 @@ export function reminderCard({mount,item,plan,notifications,api,esc,review,setDi
   rule=result.reminder;
  }
  function edit(){
+  notice?.dismiss();
   const savedOffset=rule?.offset_minutes??0,custom=!isPreset(savedOffset);
-  const unit=savedOffset%1440===0?1440:savedOffset%60===0?60:1;
+  const unit=!custom?1:savedOffset%1440===0?1440:savedOffset%60===0?60:1;
   const personal=Boolean(rule?.personal_day);
   const chooseDay=purchase&&dated?`<label>Когда напомнить<select name="anchor" class="ui-field ui-field--soft">
    <option value="task">По сроку задачи</option><option value="personal" ${personal?'selected':''}>Выбрать дату</option></select></label>`:'';
@@ -86,7 +89,7 @@ export function reminderCard({mount,item,plan,notifications,api,esc,review,setDi
    </div><p class="muted">Перенос в маршруте не изменит эту дату.</p>
   </div>`:'';
   const taskFields=dated?`<div data-task-fields>${exact===null?
-   `<label>Время отправки<input class="ui-field ui-field--soft" type="time" name="local_time" value="${esc(rule?.personal_day?'09:00':rule?.adjusted&&rule.scheduled?.day===day?rule.scheduled.time:rule?.local_time||'09:00')}" required></label><p class="muted">По местному времени ${item.date_end&&item.date_start&&item.date_end!==item.date_start?'первого дня периода':'этого дня'}.</p>`:
+   `<label>Время отправки<input class="ui-field ui-field--soft" type="time" name="local_time" value="${esc(rule?.personal_day?'09:00':rule?.adjusted&&rule.scheduled?.day===day?rule.scheduled.time:rule?.local_time||'09:00')}" required></label><p class="muted">По местному времени ${item._reminder_timezone?'срока':item.date_end&&item.date_start&&item.date_end!==item.date_start?'первого дня периода':'этого дня'}.</p>`:
    `<label>${purchase?'Интервал до срока':'Когда напомнить'}<select class="ui-field ui-field--soft" name="preset">${Object.entries(presets).map(([v,label])=>`<option value="${v}" ${Number(v)===savedOffset?'selected':''}>${label}</option>`).join('')}<option value="custom" ${custom?'selected':''}>Свой интервал</option></select></label>
     <div class="time-field-grid" data-offset-custom hidden><label>За сколько<input class="ui-field ui-field--soft" name="amount" type="number" min="1" max="43200" value="${custom?savedOffset/unit:15}"></label><label>Единица<select class="ui-field ui-field--soft" name="unit"><option value="1" ${unit===1?'selected':''}>минут</option><option value="60" ${unit===60?'selected':''}>часов</option><option value="1440" ${unit===1440?'selected':''}>дней</option></select></label></div>`}</div>`:'';
   section.innerHTML=`${heading()}<form class="planning-form reminder-form">${chooseDay}${dateFields}${taskFields}
@@ -111,14 +114,14 @@ export function reminderCard({mount,item,plan,notifications,api,esc,review,setDi
    if(usesPersonalDay())return {enabled:true,personal_day:dateValue(fields.personal_day),local_time:fields.personal_time.value};
    return exact===null?{enabled:true,local_time:fields.local_time.value}:{enabled:true,offset_minutes:fields.preset.value==='custom'?Number(fields.amount.value)*Number(fields.unit.value):Number(fields.preset.value)}}
   function update(){
-   const value=input(),output=form.querySelector('[data-calculated]');
+   const value=input(),activePlan=usesPersonalDay()?plan:taskPlan,output=form.querySelector('[data-calculated]');
    if(!usesPersonalDay()&&exact!==null){
     const visible=fields.preset.value==='custom',custom=form.querySelector('[data-offset-custom]');
     custom.hidden=!visible;fields.amount.required=visible;fields.amount.disabled=!visible;
     fields.amount.max=String(43200/Number(fields.unit.value));
-    const valid=Number.isSafeInteger(value.offset_minutes)&&value.offset_minutes>=0&&value.offset_minutes<=43200&&(!visible||value.offset_minutes>0);
-    const point=valid?localPoint(exact-value.offset_minutes*minute,plan):null;
-    output.textContent=point?'Отправка: '+pointText(point)+(point.at<=Date.now()?' · время уже прошло.':''):'Интервал должен быть не больше 30 дней.';
+    const valid=(!visible||Number.isSafeInteger(Number(fields.amount.value)))&&Number.isSafeInteger(value.offset_minutes)&&value.offset_minutes>=0&&value.offset_minutes<=43200&&(!visible||value.offset_minutes>0);
+    const point=valid?localPoint(exact-value.offset_minutes*minute,activePlan):null;
+    output.textContent=point?'Отправка: '+pointText(point)+(point.at<=Date.now()?' · время уже прошло.':''):'Укажите целое число от 1 до '+fields.amount.max+'.';
     button.disabled=!point||point.at<=Date.now();
     return;
    }
@@ -128,8 +131,8 @@ export function reminderCard({mount,item,plan,notifications,api,esc,review,setDi
     button.disabled=true;
     return;
    }
-   const choices=validClock(value.local_time)?tripLocalInstants(date,value.local_time,plan):[];
-   const point=choices.length===1?localPoint(choices[0],plan):null;
+   const choices=validClock(value.local_time)?tripLocalInstants(date,value.local_time,activePlan):[];
+   const point=choices.length===1?localPoint(choices[0],activePlan):null;
    output.textContent=point?'Отправка: '+pointText(point)+(point.at<=Date.now()?' · время уже прошло.':''):
     validClock(value.local_time)?'При сохранении уточним, какой момент выбрать в связи с переходом пояса.':'Укажите время.';
    button.disabled=!validClock(value.local_time)||Boolean(point&&point.at<=Date.now());
@@ -141,12 +144,12 @@ export function reminderCard({mount,item,plan,notifications,api,esc,review,setDi
    e.preventDefault();if(button.disabled)return;const value=input();
    const out=section.querySelector('[data-reminder-error]');out.textContent='';
    setBusy(true);button.disabled=true;
-   function done(){setDirty(false);render();toast(rule?.enabled?'Напоминание сохранено.':'Напоминание выключено.')}
+   function done(){setDirty(false);render();notice=toast(rule?.enabled?'Напоминание сохранено.':'Напоминание выключено.')}
    try{await send(value);done()}
    catch(e){
     if(e.details?.code==='reminder_time_check'){
      const {check,fingerprint,title}=e.details;
-     review.show({mine:[{id:item.id,check,title}],plan,save:async(choices,back)=>{
+     review.show({mine:[{id:item.id,check,title}],plan:value.personal_day?plan:taskPlan,save:async(choices,back)=>{
       await send({...value,fingerprint,choice:choices[item.id]});back();done();
      }});
     }else out.textContent=e.message;
@@ -154,7 +157,14 @@ export function reminderCard({mount,item,plan,notifications,api,esc,review,setDi
   };
   deviceInfo();update();form.querySelector('input:enabled,select:enabled')?.focus({preventScroll:true});
  }
- render();
- void api(path).then(result=>{rule=result.reminder},e=>{error=e.message}).finally(()=>{loading=false;render()});
- return {updateDevices:deviceInfo};
+ async function refresh(){
+  if(section.querySelector('form'))return;
+  const id=++request;
+  loading=true;error='';render();
+  try{const response=await api(path);if(id===request)rule=response.reminder}
+  catch(e){if(id===request)error=e.message}
+  finally{if(id===request){loading=false;render()}}
+ }
+ void refresh();
+ return {updateDevices:deviceInfo,path,refresh,dismissNotice:()=>notice?.dismiss()};
 }

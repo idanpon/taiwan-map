@@ -3,7 +3,7 @@ import {choiceHasOwnPlacements} from './planning-choice-windows.js';
 import {sidebarHeightDivider,sidebarWidthDivider} from './sidebar-resize.js';
 import {calendarDots} from './planning-calendar-indicators.js';
 import {purchaseKind,purchaseTask,purchaseTitle,variantPurchaseLink} from './route-purchase.js';
-import {compactWhen} from './route-time.js';
+import {compactWhen,deadlineWhen} from './route-time.js';
 import {preparationItemRow} from './route-preparation-view.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {routeIcon as icon,routeRangeText,pill,pills,statePill,readinessPill,itemAppearance,iconBadge,actionButton,sharedOptionLabel,visitResultActions,visitResults} from './route-ui.js';
@@ -13,7 +13,7 @@ import {decisionActive} from './planning-scopes.js';
 import {byId,viewedModel,preparationRows,calendarFacts,placementPreparation,placementScheduleIssues,bookingServices,ticketRequirements,routeDayGroups,groupRouteEntries,routeDateSource} from './route-planning-model.js';
 import {softRow} from './soft-row.js';
 import {transportCaption} from './route-transport.js';
-import {serviceStateLabels,when,labelFor,issueText,issueRefs,routeDecisionTitle,routeOptionName} from './planning-presentation.js';
+import {serviceStateLabels,labelFor,issueText,issueRefs,routeDecisionTitle,routeOptionName} from './planning-presentation.js';
 export const btn=actionButton;
 export const link=(type,id,label)=>btn('open',type+':'+id,esc(label));
 export const section=(title,html)=>`<section class="route-section"><h3>${esc(title)}</h3>${html}</section>`;
@@ -90,7 +90,7 @@ export function placementCard(model,p,{compact=false,shared=false,stayPhase='',d
 }
 export function taskCard(t,model){
  const s=model.sources,deadline=model.derived.deadlines.find(d=>d.task_id===t.id),assignee=s.users.find(u=>u.id===t.assignee_id);
- const metaHtml=statePill(t.state,t.kind)+(t.derived.blocked_by?.length?pill('Есть условия','warning','lock'):'')+(t.derived.completion_exceptions?.length?pill('Исключение','warning','info'):'')+(['high','critical'].includes(t.priority)?pill(t.priority==='critical'?'Срочно':'Высокий приоритет',t.priority==='critical'?'danger':'neutral','alert'):'')+(deadline?`<span>${esc(when(deadline))}</span>`:'')+(assignee?`<span>${esc(assignee.display_name)}</span>`:'');
+ const metaHtml=statePill(t.state,t.kind)+(t.derived.blocked_by?.length?pill('Есть условия','warning','lock'):'')+(t.derived.completion_exceptions?.length?pill('Исключение','warning','info'):'')+(['high','critical'].includes(t.priority)?pill(t.priority==='critical'?'Срочно':'Высокий приоритет',t.priority==='critical'?'danger':'neutral','alert'):'')+(deadline?`<span>${esc(deadlineWhen(byId(s,'deadlines',deadline.id),deadline))}</span>`:'')+(assignee?`<span>${esc(assignee.display_name)}</span>`:'');
  const hints=['open','in_progress'].includes(t.state)?followUpHints(model,t.id):[];
  const review=t.id.startsWith('ticket-follow-up-')&&s.service_tasks.find(l=>live(l)&&l.task_id===t.id&&l.action==='review');
  const service=review&&byId(s,'services',review.service_id);

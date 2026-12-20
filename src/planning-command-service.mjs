@@ -3,7 +3,7 @@ import {legacyDecisionPreviews,persistLegacyDecisions} from './planning-preparat
 import { transaction, all, one, run } from './sqlite.mjs';
 import { TRIP, Problem } from './auth.mjs';
 import { refreshItemReminders, refreshDeadlineReminders, reminderAnchor } from './reminders.mjs';
-import { deadlineTarget } from '../public/planning-deadline-view.js';
+import { deadlineTarget,taskReminderTarget } from '../public/planning-deadline-view.js';
 import { normalizeCommands, evaluateFoundation, foundationCapabilities, PlanningDomainError, validId } from '../public/planning-domain.js';
 import { authorizePlanning, requireModel3, readSources, sourceTables, insertRow, updateRow, fingerprint, problem } from './planning-domain-store.mjs';
 
@@ -81,6 +81,10 @@ function mutable(row,version){
   if(row.version!==version)problem(409,'CHANGESET_VERSION_CONFLICT','Черновик изменился.');
   if(['applied','cancelled'].includes(row.status))problem(409,'CHANGESET_CLOSED','Пакет уже закрыт.');
 }
+function taskAnchors(s){
+  const deadlines=new Map(s.deadlines.filter(d=>d.task_id&&d.archived_at==null).map(d=>[d.task_id,d]));
+  return new Map(s.items.map(item=>[item.id,taskReminderTarget(item,deadlines.get(item.id))]));
+}
 function evaluate(db,user,commands,ids,now,expectedHash=null){
   const snapshot=readSources(db);
   const reminders=all(db,`SELECT r.* FROM planning_reminders r WHERE
@@ -95,14 +99,16 @@ function evaluate(db,user,commands,ids,now,expectedHash=null){
   result.affected_references=affectedReferences(snapshot.sources,result.sources,result.changes);
   const beforeDerived=derivePlanning(snapshot.sources,now);
   const applicabilityChanged=new Set(result.sources.items.filter(i=>i.kind==='task'&&taskApplicable(snapshot.sources,snapshot.sources.items.find(t=>t.id===i.id))!==taskApplicable(result.sources,i)).map(i=>i.id));
-  const moved=new Set(result.changes.filter(c=>c.collection==='items'&&c.before&&JSON.stringify(reminderAnchor(c.before))!==JSON.stringify(reminderAnchor(c.after))).map(c=>c.id));
+  const oldAnchors=taskAnchors(snapshot.sources),newAnchors=taskAnchors(result.sources);
+  const moment=item=>JSON.stringify([reminderAnchor(item),item?._reminder_timezone]);
+  const moved=new Set(reminders.filter(r=>r.item_id&&moment(oldAnchors.get(r.item_id))!==moment(newAnchors.get(r.item_id))).map(r=>r.item_id));
   const changedDeadline=id=>{
     const before=deadlineTarget(snapshot.sources,id,undefined,now),after=deadlineTarget(result.sources,id,undefined,now);
     return JSON.stringify([reminderAnchor(before),before?._applicable,before?._reminder_timezone])!==JSON.stringify([reminderAnchor(after),after?._applicable,after?._reminder_timezone]);
   };
   const affected=reminders.filter(r=>(r.deadline_id?changedDeadline(r.deadline_id):(!r.personal_day&&moved.has(r.item_id))||applicabilityChanged.has(r.item_id))&&r.enabled&&r.sent_generation!==r.generation);
   const reminderImpact={mine:affected.filter(r=>r.user_id===user.id).map(r=>({id:r.id,...(r.deadline_id?{deadline_id:r.deadline_id}:{item_id:r.item_id}),version:r.version,action:applicabilityChanged.has(r.item_id)?'recheck_applicability':'recalculate_date'})),others_count:affected.filter(r=>r.user_id!==user.id).length};
-  return {snapshot,result,reminderImpact,hash,beforeDerived,commands,assetExpiry:Math.min(...assets.map(a=>a.expires_at??Infinity))};
+  return {snapshot,result,oldAnchors,newAnchors,reminderImpact,hash,beforeDerived,commands,assetExpiry:Math.min(...assets.map(a=>a.expires_at??Infinity))};
 }
 export function readModel3(db,user,now=Date.now()){
   return transaction(db,()=>{
@@ -182,9 +188,11 @@ function persist(db,user,e,{key,hash,changesetId=null,now,undoOf=null}){
     if(change.before)updateRow(db,table,change.after);else insertRow(db,table,change.after);
   }
   persistLegacyDecisions(db,user,e.result.decision_effects,now);
+  // Undo enters persistence without a prior command preview.
+  const {oldAnchors=taskAnchors(e.snapshot.sources),newAnchors=taskAnchors(e.result.sources)}=e;
   for(const item of e.result.sources.items){
     const old=e.snapshot.sources.items.find(i=>i.id===item.id);if(!old)continue;
-    refreshItemReminders(db,old,item,now,{beforeApplicable:old.kind==='task'?taskApplicable(e.snapshot.sources,old):old.archived_at==null,applicable:item.kind==='task'?taskApplicable(e.result.sources,item):item.archived_at==null});
+    refreshItemReminders(db,oldAnchors.get(item.id),newAnchors.get(item.id),now,{beforeApplicable:old.kind==='task'?taskApplicable(e.snapshot.sources,old):old.archived_at==null,applicable:item.kind==='task'?taskApplicable(e.result.sources,item):item.archived_at==null});
   }
   refreshDeadlineReminders(db,e.snapshot.sources,e.result.sources,now);
   const operationId=crypto.randomUUID(),result={schema_version:3,operation_id:operationId,revision:one(db,'SELECT planning_revision FROM trips WHERE id=?',TRIP).planning_revision,

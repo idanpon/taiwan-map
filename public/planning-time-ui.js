@@ -160,8 +160,8 @@ const zoneRegions={
  Asia:'Азия',Atlantic:'Атлантика',Australia:'Австралия',Europe:'Европа',
  Indian:'Индийский океан',Pacific:'Тихий океан',other:'Другие пояса'
 };
-export function zoneOptions(changes,esc){
- const option=(zone,label)=>`<option value="${esc(zone)}">${esc(label)}</option>`;
+export function zoneOptions(changes,esc,selected){
+ const option=(zone,label)=>`<option value="${esc(zone)}"${zone===selected?' selected':''}>${esc(label)}</option>`;
  // Keep saved identifiers selectable even if the browser omits them from its list.
  const zones=new Set([...(Intl.supportedValuesOf?.('timeZone')||[]),...changes.map(change=>change.zone)]);
  const groups=new Map(Object.keys(zoneRegions).map(region=>[region,[]]));

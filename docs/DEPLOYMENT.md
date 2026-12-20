@@ -137,6 +137,24 @@ ChatGPT привязывает личное подключение к точно
 требует новой репетиции на актуальном согласованном backup, а не повторного
 использования снимка до model3. Локальная фиксация v1 не разрешает deploy/restore.
 
+Перед выпуском SQL 0026 на согласованной копии после SQL 0025 проверить,
+есть ли у одного участника конкурирующие настройки задачи и активного
+целевого срока. Запрос возвращает только количество.
+
+```sql
+SELECT count(*) FROM planning_reminders r
+JOIN planning_deadlines d ON r.deadline_id=d.id
+JOIN planning_items i ON i.id=d.task_id
+JOIN planning_reminders t ON t.item_id=i.id AND t.user_id=r.user_id
+WHERE r.enabled=1 AND d.kind='target' AND d.archived_at IS NULL
+  AND NOT (i.date_start IS NOT NULL AND i.date_end IS NOT NULL AND i.date_start<>i.date_end)
+  AND NOT (i.starts_at IS NOT NULL AND i.ends_at IS NOT NULL);
+```
+
+Если результат больше нуля, до выпуска согласовать с владельцами правил,
+какое время оставить. Уникальность пары участник–задача останавливает
+миграцию при таком совпадении. Не удалять правила и историю доставок.
+
 ### Репетиция перехода планировщика в model3
 
 Этапы 1–6 опубликованы 14 ноября через PR #90 и отдельное обновление backend.

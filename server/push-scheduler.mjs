@@ -2,7 +2,7 @@ import {TRIP} from '../src/auth.mjs';
 import {all,one,run,transaction} from '../src/sqlite.mjs';
 import {readZonePlan,reminderAnchor,reminderTarget} from '../src/reminders.mjs';
 import {recordPushResult} from '../src/notifications.mjs';
-import {localPoint,minute} from '../public/trip-timezones.js';
+import {reminderPlan,localPoint,minute} from '../public/trip-timezones.js';
 import {dateLabel} from '../public/planning-model.js';
 
 export const pushTiming=Object.freeze({interval:15000,window:15*minute,ttl:60*minute,attempts:3,batch:24});
@@ -43,7 +43,7 @@ function claim(db,id,now){
  });
 }
 function payload(db,row){
- const target=row.target,anchor=reminderAnchor(target),base=readZonePlan(db),plan=target._reminder_timezone?{revision:base.revision,changes:[{at:-8640000000000000,zone:target._reminder_timezone,region:''}]}:base;
+ const target=row.target,anchor=reminderAnchor(target),plan=reminderPlan(readZonePlan(db),row.personal_day?null:target._reminder_timezone);
  let body='';
  if(row.personal_day||anchor?.mode==='offset'){
   const point=localPoint(row.personal_day?row.fires_at:anchor.at,plan);

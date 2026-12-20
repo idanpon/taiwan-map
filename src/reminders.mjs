@@ -3,11 +3,12 @@ import {createHash} from 'node:crypto';
 import {TRIP,body,fail,json,Problem} from './auth.mjs';
 import {all,one,run,transaction} from './sqlite.mjs';
 import {validDate} from '../public/planning-model.js';
-import {validClock,namedZone,localInstants,tripLocalInstants,localPoint,localConflict,resolveLocalChoice,minute} from '../public/trip-timezones.js';
+import {reminderPlan,validClock,namedZone,localInstants,tripLocalInstants,localPoint,localConflict,resolveLocalChoice,minute} from '../public/trip-timezones.js';
 import {applicablePlanningIds} from './planning-applicability.mjs';
 import { readSources, planningModel } from './planning-domain-store.mjs';
+import {taskApplicable} from '../public/planning-readiness.js';
 import {purchasesForTask} from '../public/planning-purchase-tasks.js';
-import { deadlineTarget } from '../public/planning-deadline-view.js';
+import { deadlineTarget,taskReminderTarget,hasWorkPeriod } from '../public/planning-deadline-view.js';
 
 const open=item=>item.state==='open'||item.state==='in_progress';
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -46,25 +47,40 @@ const getRule=(db,user,id,deadline=false)=>one(db,'SELECT * FROM planning_remind
 export function reminderTarget(db, row, sources=null, now=Date.now()) {
  if(row.deadline_id){
   if(planningModel(db)!==3)return null;
-  return deadlineTarget(sources||readSources(db).sources,row.deadline_id,undefined,now);
+  const s=sources||readSources(db).sources;
+  const deadline=s.deadlines.find(d=>d.id===row.deadline_id);
+  if(deadline?.task_id){
+   const task=taskReminderTarget(s.items.find(i=>i.id===deadline.task_id),deadline);
+   if(task?._target_id)return {...task,_applicable:taskApplicable(s,task),_request_version:deadline.version};
+  }
+  return deadlineTarget(s,row.deadline_id,undefined,now);
  }
  return readItem(db,row.item_id);
 }
-const anchorPlan=(item,plan)=>item._reminder_timezone?{revision:plan.revision,changes:[{at:-8640000000000000,zone:item._reminder_timezone,region:''}]}:plan;
+const anchorPlan=(item,plan,rule)=>reminderPlan(plan,rule?.personal_day?null:item._reminder_timezone);
 const readItem=(db,id)=>{
  const item=one(db,'SELECT * FROM planning_items WHERE id=? AND trip_id=?',id,TRIP);
  if(item){const applicable=applicablePlanningIds(db);item._applicable=applicable?applicable.has(id):true;}
+ if(item?.kind==='task'&&planningModel(db)===3){
+  return taskReminderTarget(item,one(db,"SELECT * FROM planning_deadlines WHERE task_id=? AND kind='target' AND archived_at IS NULL",id));
+ }
  return item;
 };
 
+function readRule(db,userId,item,base){
+ const rule=getRule(db,userId,item.id,Boolean(item.deadline_id));
+ return ruleView(rule,item,anchorPlan(item,base,rule));
+}
+
 function resolveRule(db,item,user,input,now){
- const current=getRule(db,user.id,item.id,Boolean(item.deadline_id)),plan=anchorPlan(item,readZonePlan(db));
- if(input.version!==(current?.version??null)||input.item_version!==item.version||input.timezone_revision!==plan.revision)
+ const current=getRule(db,user.id,item.id,Boolean(item.deadline_id)),base=readZonePlan(db),plan=anchorPlan(item,base,input);
+ const saved=()=>readRule(db,user.id,item,base);
+ if(input.version!==(current?.version??null)||input.item_version!==(item._request_version??item.version)||input.timezone_revision!==plan.revision)
   conflict('Запись или напоминание изменились. Откройте карточку заново.');
  if(typeof input.enabled!=='boolean')fail(400,'Укажите, включено ли напоминание.');
  if(!input.enabled){
   if(current?.enabled)writeRule(db,current,{enabled:0,review:null},now);
-  return ruleView(getRule(db,user.id,item.id,Boolean(item.deadline_id)),item,plan);
+  return saved();
  }
  const personalDay=input.personal_day??null;
  if(personalDay!==null){
@@ -91,7 +107,7 @@ function resolveRule(db,item,user,input,now){
    if(!picked)fail(400,'Выберите существующее время и его пояс.');
    if(picked.off){
     if(current)writeRule(db,current,{enabled:0,review:null},now);
-    return ruleView(getRule(db,user.id,item.id,Boolean(item.deadline_id)),item,plan);
+    return saved();
    }
    next.fires_at=next.chosen_at=picked.at;
    next.chosen_revision=plan.revision;
@@ -101,7 +117,7 @@ function resolveRule(db,item,user,input,now){
  if(current)writeRule(db,current,next,now,{rearm:true});
  else run(db,`INSERT INTO planning_reminders(id,user_id,item_id,deadline_id,enabled,mode,personal_day,local_time,offset_minutes,fires_at,chosen_at,chosen_revision,updated_at)
   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,crypto.randomUUID(),user.id,item.deadline_id?null:item.id,item.deadline_id||null,1,next.mode,next.personal_day,next.local_time,next.offset_minutes,next.fires_at,next.chosen_at,next.chosen_revision,now);
- return ruleView(getRule(db,user.id,item.id,Boolean(item.deadline_id)),item,plan);
+ return saved();
 }
 
 // An edit can invalidate pending reminders. Completed deliveries are never re-armed
@@ -170,15 +186,16 @@ function proposedPlan(db,b){
 }
 function zonePreview(db,user,b,now){
  const proposal=proposedPlan(db,b),{old,plan,changed,dates,trip}=proposal;
- const rows=changed?all(db,`SELECT r.*,i.title,i.date_start,i.date_end,i.version item_version FROM planning_reminders r
+ const rows=changed?all(db,`SELECT r.*,i.title,i.date_start,i.date_end,i.starts_at,i.ends_at,i.version item_version,d.id target_id FROM planning_reminders r
   JOIN planning_items i ON i.id=r.item_id JOIN users u ON u.id=r.user_id
   JOIN memberships m ON m.user_id=r.user_id AND m.trip_id=i.trip_id
+  LEFT JOIN planning_deadlines d ON d.task_id=i.id AND d.kind='target' AND d.archived_at IS NULL
   WHERE i.trip_id=? AND u.disabled=0 AND i.state IN ('open','in_progress') AND r.enabled=1 AND r.mode='day'
   AND r.review IS NULL AND r.fires_at>? AND r.sent_generation IS NOT r.generation ORDER BY r.id`,TRIP,now):[];
  const effects=[],mine=[],others={shifted:0,frozen:0};
  for(const row of rows){
   const day=row.personal_day||row.date_start||row.date_end;
-  if(!day)continue;
+  if(!day||(!row.personal_day&&row.target_id&&!hasWorkPeriod(row)))continue;
   const before=localPoint(row.fires_at,old);
   const instants=tripLocalInstants(day,row.local_time,plan);
   const check=instants.length!==1?localConflict(day,row.local_time,plan,row.fires_at):null;
@@ -234,7 +251,7 @@ export async function handleReminders(request,db,user){
   const target=()=>reminderTarget(db,match[1]==='deadlines'?{deadline_id:match[2]}:{item_id:match[2]});
   if(method==='GET'){
    const item=target();if(!item)fail(404,'Запись календаря не найдена.');
-   return json({reminder:ruleView(getRule(db,user.id,item.id,Boolean(item.deadline_id)),item,anchorPlan(item,readZonePlan(db)))});
+   return json({reminder:readRule(db,user.id,item,readZonePlan(db))});
   }
   if(method!=='PUT')fail(405,'Неизвестное действие.');
   const b=await body(request);
