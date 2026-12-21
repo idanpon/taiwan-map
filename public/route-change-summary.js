@@ -109,6 +109,7 @@ export function changeSummary(preview,sources,beforeModel){
  const placements=preview.changes.filter(c=>c.collection==='placements'&&c.before&&c.after);
  const stays=stayDateShifts(placements,sources,items);
  const moves=placements.filter(c=>!stays.placementIds.has(c.id)&&['starts_at','ends_at','date_start','date_end','precision'].some(k=>c.before[k]!==c.after[k]));
+ if(preview.groups?.length)moves.sort((a,b)=>a.after.starts_at.localeCompare(b.after.starts_at));
  const shifts=shiftSection('Изменение времени',moves.map(c=>{
   const item=items.get(c.after.item_id);
   const format={transport:item?.kind==='transport'};

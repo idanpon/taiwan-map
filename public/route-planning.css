@@ -279,6 +279,14 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-form .inline-check input { flex:none; margin:3px 0 0; }
 .route-form .form-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .route-form .ui-field { font-size:14px; }
+.route-form:has(>[data-group-help]) select { height:var(--ui-control); }
+.route-form:has(>[data-group-help]:not([hidden])) [data-route-date-field]:not([hidden]) {
+ grid-column:1/-1; grid-template-columns:minmax(150px,1fr) minmax(0,1fr); align-items:end;
+}
+.route-form:has(>[data-group-help]) [data-route-date-field]>label { margin:0; }
+.route-form:has(>[data-group-help]:not([hidden])) [data-route-date-field] label { text-align:left; margin:0; gap:0; }
+.route-form:has(>[data-group-help]:not([hidden])) [data-route-date-field] :is(.ui-date-field,input[name=starts_at_time]) { margin-top:var(--ui-space-1); height:var(--ui-control); width:100%; }
+.route-form:has(>[data-group-help]) input[name=duration] { width:100%; }
 .route-form>.route-actions { margin:4px 0 0; }
 .route-form p { margin:0; }
 .route-form>details { border-top:1px solid var(--ui-border-panel); padding-top:8px; }

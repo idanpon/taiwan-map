@@ -54,7 +54,7 @@ API на сервер не добавлены. Функция выключена
 | План поездки: API и формы, два вида, перенос дат и жесты | `public/planning.js`, `public/planning-pilot-view.js`, `public/planning-pilot-model.js`, `public/planning-drag.js`, `public/planning-scroll.js`, `public/planning-viewport.js` |
 | Дата/время, личные напоминания и навигация месяца | `public/planning-time-ui.js`, `public/planning-reminders-ui.js`, `public/planning-navigation.js`, `public/planning-zone-disclosure.js` |
 | Общие элементы model3, цвет/иконки/пилюли/строки | `public/route-ui.js`, `public/soft-row.js`, `public/ui.css`, `public/route-planning.css` |
-| Подробные карточки, формы и сводка изменений | `public/route-planning-{ui,details,editors,forms}.js`, `public/route-change-summary.js`, `public/route-time.js` |
+| Подробные карточки, формы и сводка изменений | `public/route-planning-{ui,details,editors,forms}.js`, `public/route-change-summary.js`, `public/route-time.js`, `public/route-group-shift.js` |
 | Задача покупки и вложения через существующий upload/changeset | `public/route-purchase.js`, `public/route-attachments.js` |
 | Демонстрация тех же компонентов, отдельная временная база | `scripts/preview-planning-ui.mjs`, `docs/planning-gallery.{html,js}`; вне Pages |
 

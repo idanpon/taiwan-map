@@ -14,7 +14,8 @@ import {calendarDots} from '../public/planning-calendar-indicators.js';
 import {presentChanges,sourceLabels} from '../public/planning-presentation.js';
 import {addRouteOptionCommands,moveRouteCommands,newChoiceCommands,routeChoiceContext} from '../public/route-choice-actions.js';
 import {createRouteChoiceEditor} from '../public/route-choice-editor.js';
-import {newOptionPreview} from '../public/route-change-summary.js';
+import {newOptionPreview,changeSummary} from '../public/route-change-summary.js';
+import {groupInput,groupPreview,groupRestriction} from '../public/route-group-shift.js';
 
 test('retrying a note preserves another editor’s description and absent controls',async t=>{
  const f=await routeFixture(t),id=manualRouteDemoScenario(f).museumPurchase.item;
@@ -682,4 +683,56 @@ test('calendar counts visits and transport while showing confirmed nights separa
  assert.doesNotMatch(train,/data-night\b/);
  assert.equal(dots(train),1);
  assert.match(html,/id="route-calendar-divider"[^>]*aria-orientation="horizontal" aria-controls="route-calendar"/);
+});
+
+test('group moves use the original clock and duration, stop at a ticket and never propose an empty repeat',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),slot=key=>f.row('placements',ids[key].placement);
+ const preview=(key,operation,start,duration='60')=>{
+  const p=slot(key),data=groupInput(p,{operation,starts_at:'2035-01-04T'+start,duration,ends_at:'2035-01-04T14:00'});
+  return f.preview([f.change('placements',p.id,'apply_group_shift',{data})]);
+ };
+ const initial=f.model();
+ assert.throws(()=>preview('lunch','forward','12:55'),/сдвиг назад/);
+ assert.throws(()=>preview('lunch','forward','13:00'),/Измените/);
+ assert.equal(preview('lunch','forward','13:10').preview.groups[0].changes.length,1);
+ const proposed=preview('lunch','forward','15:30').preview;
+ assert.equal(proposed.can_apply,false);
+ const unrelated={code:'TIME_LINK_VIOLATION',refs:[],blocking:true};
+ const shown=groupPreview({...proposed,issues:[...proposed.issues,unrelated]},initial.sources);
+ assert.match(shown.html,/Не хватает 50 мин[\s\S]*Taipei 101[\s\S]*14:40/);
+ assert.deepEqual(shown.issues.filter(i=>i.blocking),[unrelated]);
+ assert.equal(slot('lunch').starts_at,'2035-01-04T05:00:00.000Z');
+ const fit=preview('lunch','forward','14:40');
+ assert.equal(fit.preview.can_apply,true);
+ f.apply(fit);
+ assert.equal(slot('walk').starts_at,'2035-01-04T07:50:00.000Z');
+ assert.equal(slot('tower').starts_at,'2035-01-04T09:00:00.000Z');
+ assert.equal(preview('lunch','forward','14:45').preview.groups[0].nearest_start,null);
+ const back=preview('walk','backward','13:30','90');
+ assert.equal(back.preview.can_apply,true);
+ f.apply(back);
+ const result=f.model().sources,summary=changeSummary(back.preview,result,initial);
+ assert.match(summary.html,/Обед перед прогулкой[\s\S]*12:20–13:20[\s\S]*Прогулка по Синьи[\s\S]*13:30–14:30/);
+ assert.equal(slot('walk').ends_at,'2035-01-04T06:30:00.000Z');
+ assert.deepEqual(result.services,initial.sources.services);
+ assert.deepEqual(slot('hotel'),initial.sources.placements.find(p=>p.id===slot('hotel').id));
+});
+
+test('spare tabs explain the working requirement for their own and shared events',async t=>{
+ const f=await routeFixture(t),ids=manualRouteDemoScenario(f);
+ const id=ids.morningChoice.decision,option=ids.workshops.option;
+ const restriction=key=>groupRestriction(f.model().sources,f.row('placements',ids[key].placement),d=>d===id?option:null);
+ for(const key of ['workshop','coffeeworkshops','readingPause'])assert.match(restriction(key),/Сделать рабочим/);
+ assert.equal(restriction('lunchYongkang'),'');
+ f.write([f.change('decisions',id,'choose_working',{option_id:option,manual_route:true})]);
+ for(const key of ['workshop','coffeeworkshops','readingPause'])assert.equal(restriction(key),'');
+ const p=f.row('placements',ids.workshop.placement);
+ const move=time=>f.preview([f.change('placements',p.id,'apply_group_shift',{data:groupInput(p,{starts_at:'2035-01-10T'+time,duration:'20',operation:'forward'})})]);
+ const bad=move('12:00').preview;
+ assert.equal(bad.can_apply,false);
+ const {html}=groupPreview(bad,f.model().sources);
+ assert.match(html,/Не хватает 15 мин[\s\S]*Обед на Юнкан[\s\S]*11:45/);
+ f.apply(move('11:45'));
+ assert.equal(f.row('placements',p.id).ends_at,'2035-01-10T04:05:00.000Z');
+ assert.equal(f.row('placements',ids.lunchYongkang.placement).starts_at,'2035-01-10T04:20:00.000Z');
 });

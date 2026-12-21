@@ -82,7 +82,7 @@ export function groupShift(s,pid,data,now,{suggest=true}={}){
     const original=Date.parse(s.placements.find(p=>p.id===pid).starts_at);
     if(possible&&(direction===1?proposed>=original:proposed<=original)){
       const retry=groupShift(s,pid,{...data,starts_at:new Date(proposed).toISOString()},now,{suggest:false});
-      if(!retry.issues.length){
+      if(!retry.issues.length&&retry.changes.length){
         const candidate=structuredClone(s),changed=new Set(retry.changes.map(c=>c.placement_id));
         for(const c of retry.changes)Object.assign(candidate.placements.find(p=>p.id===c.placement_id),c.after);
         const invalid=deriveSchedule(candidate,now).issues.some(i=>i.refs.some(r=>changed.has(r.id))&&(i.hard||['SCHEDULE_OVERLAP','TRANSITION_BUFFER_SHORT','TIME_INCOMPLETE','TIME_LINK_INCOMPLETE'].includes(i.code)||i.code==='LONG_TRANSFER_REVIEW'&&!i.values.resolved));

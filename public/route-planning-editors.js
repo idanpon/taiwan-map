@@ -2,6 +2,8 @@ import {zoneOptions} from './planning-time-ui.js';
 import {validClock} from './trip-timezones.js';
 import {reviewTicketTime} from './route-ticket-timing.js';
 import {compactWhen} from './route-time.js';
+import {itemAppearance} from './route-ui.js';
+import {groupInput,groupDuration,groupRestriction} from './route-group-shift.js';
 import {prepareVariantPurchase,preparePurchase,purchaseKind,purchaseTitle,purchasesForTask,assignedPurchase,returnableTicket} from './route-purchase.js';
 import {createAttachmentEditor} from './route-attachments.js';
 import {escapeHtml as esc} from './client-runtime.js';
@@ -93,23 +95,28 @@ export function createRouteEditors(ctx){
    const fixed=snapshot.derived.schedule.constraints.some(c=>c.placement_id===id&&['fixed_start','fixed_interval','date_range'].includes(c.kind));
    const hasPurchase=activeRows(snapshot.sources,'need_targets').some(l=>l.placement_id===id&&purchaseKind(row('needs',l.need_id)?.kind));
    const after=getReturn?.()||'placement:'+id;
-   showForm('Время и перенос',form(`<input type="hidden" name="kind" value="${esc(item.kind)}"><p class="muted">${hasPurchase?'Время изменится в маршруте и в покупке билета. Перед сохранением покажем, что именно меняется.':'Сначала покажем изменения и ограничения.'}</p>`+
-    select('operation','Что изменить',{'duration':'Только длительность',single:'Перенести один пункт',forward:'Сдвинуть следующие свободные пункты',backward:'Сдвинуть предыдущие свободные пункты',...(hasPurchase?{}:{request:'Запросить перенос с проверкой брони'})},fixed?(p.starts_at?'duration':hasPurchase?'single':'request'):'single')+
-    input('duration','Длительность, минут',p.intended_duration_minutes||60,'number','min="1" step="1"')+slotFields(p)),async f=>{
+   const restriction=groupRestriction(snapshot.sources,p,ctx.getViewedOption);
+   const directions=!restriction?{forward:'Сдвинуть группу вперёд',backward:'Сдвинуть группу назад'}:{};
+   showForm('Время и перенос',form(`<input type="hidden" name="kind" value="${esc(item.kind)}"><p class="muted" data-slot-intro>${restriction||(hasPurchase?'Время изменится в маршруте и в покупке билета. Перед сохранением покажем, что именно меняется.':'Сначала покажем изменения и ограничения.')}</p>`+
+    select('operation','Что изменить',{'duration':'Только длительность',single:'Перенести один пункт',...directions,...(hasPurchase?{}:{request:'Запросить перенос с проверкой брони'})},fixed?(p.starts_at?'duration':hasPurchase?'single':'request'):'single')+
+    `<div data-group-help hidden><p>${esc(compactWhen(p))}</p><p class="route-caption" data-group-direction></p></div>`+
+    slotFields(p)+input('duration','Длительность, мин',groupDuration(p),'number','min="1" step="1"')),async f=>{
     const v=values(f);
+    if(['forward','backward'].includes(v.operation)){
+     if(restriction)throw Error(restriction);
+     const data=groupInput(p,v);
+     await stage(one('apply_group_shift','placements',id,{data}),'Групповой перенос',after);
+     return;
+    }
     let data=slotInput(v);
     if(v.operation==='duration'){
      if(!p.starts_at)throw Error('Сначала задайте начало пункта.');
      const end=new Date(Date.parse(p.starts_at)+Number(v.duration)*60000).toISOString();
      data={...slotInput({...v,starts_at:localInput(p.starts_at,p.start_timezone),ends_at:localInput(end,p.end_timezone),precision:'exact'}),intended_duration_minutes:Number(v.duration)};
     }
-    if(['forward','backward'].includes(v.operation)){
-     await stage(one('apply_group_shift','placements',id,{data:{starts_at:data.starts_at,direction:v.operation,duration_minutes:data.intended_duration_minutes}}),'Время и перенос',after);
-     return;
-    }
     if(reviewTicketTime({showForm,stage},snapshot,p,data,after,{manualRoute:true}))return;
     await stage(one(v.operation==='request'?'request_reschedule':'upsert_placement','placements',id,{data,manual_route:true}),'Время и перенос',after);
-   });
+   },{appearance:{...itemAppearance(snapshot.sources,item,p),label:item.title}});
    return true;
   }
   if(action==='exclude-placement'||action==='include-placement')return stage(one('set_participation','placements',id,{participation:action==='include-placement'?'included':'excluded'}),action==='include-placement'?'Вернуть пункт в маршрут':'Исключить пункт; сохранить брони');
