@@ -68,6 +68,16 @@ export function issueText(issue){
  }
  return title+(facts.length?' · '+facts.join(' · '):'');
 }
+// Compare once per preview. Blocking issues and acknowledgements always stay visible.
+export function previewBackground(preview){
+ const affected=new Set(preview.changes.map(c=>c.id));
+ const existing=new Set((preview.before_derived?.issues||[]).map(i=>JSON.stringify(i)));
+ const required=new Set(preview.allowed_acknowledgements);
+ return i=>!i.blocking&&!required.has(i.key)&&(
+  ['TRANSITION_ESTIMATE','DISTANCE_UNKNOWN_DEFAULT','DISTANCE_INCOMPLETE'].includes(i.code)||
+  (!issueRefs(i).some(r=>affected.has(r.id))&&existing.has(JSON.stringify(i)))
+ );
+}
 export function issueRefs(issue){
  if(Array.isArray(issue.refs))return issue.refs;
  return Object.entries(issue.refs||{}).flatMap(([key,id])=>key.endsWith('_id')&&typeof id==='string'?[{type:key.slice(0,-3),id}]:[]);

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { localPoint } from '../public/trip-timezones.js';
 import { proposalSchema, planningCommandSchema, parse } from './assistant-schema.mjs';
 import { evaluatePlanning } from './planning-command-service.mjs';
-import { planningCommandFields } from '../public/planning-domain.js';
+import { assistantPlanningContract } from './assistant-planning-contract.mjs';
 import { assistantContext, listProposals, readProposal, saveProposal, previewProposal, applyProposal, cancelProposal, keepDraft } from './assistant-proposals.mjs';
 import { assistantConfig } from './assistant-oauth.mjs';
 import { fail } from './auth.mjs';
@@ -23,7 +23,7 @@ function readTrip(db, user) {
 const proposalId=z.object({id:z.string().uuid()}).strict();
 const revision=proposalId.extend({version:z.number().int().min(1)});
 export const toolDefinitions=[
-  {name:'planning_contract',title:'Контракт изменений маршрута',description:'Read the model 3 command field allowlist. Use explicit IDs and {command,entity} references for newly created entities. expected_version is required for edits. Data is validated by the shared planning engine. Does not modify the trip.',schema:z.object({}).strict(),write:false,execute:()=>({schema_version:3,commands:planningCommandFields})},
+  {name:'planning_contract',title:'Контракт изменений маршрута',description:'Read model 3 command fields, guidance and sample purchase and existing-ticket commands. Replace example values with current trip data. Use explicit IDs and {command,entity} references for newly created entities. expected_version is required for edits. Data is validated by the shared planning engine. Does not modify the trip.',schema:z.object({}).strict(),write:false,execute:()=>structuredClone(assistantPlanningContract)},
   {name:'planning_evaluate',title:'Сравнить варианты без изменения поездки',description:'Evaluate commands or alternative choices without saving a draft or changing the working route. Available to viewers. Returns structured references, constraints, bookings preserved and required acknowledgements. For mutations save planning_commands, preview and obtain consent.',schema:z.object({version:z.literal(3),commands:z.array(planningCommandSchema).min(1).max(100).optional(),choices:z.array(z.object({decision_id:z.string(),option_id:z.string().nullable()}).strict()).min(1).max(20).optional()}).strict().refine(v=>Boolean(v.commands)!==Boolean(v.choices)),write:false,execute:evaluatePlanning},
   {
     name: 'trip_read',
@@ -38,7 +38,7 @@ export const toolDefinitions=[
   {
     name: 'proposal_save',
     title: 'Подготовить личный черновик',
-    description: 'Save only an explicitly requested draft or a proposal being prepared for confirmation. Does NOT modify the shared trip. Before proposing changes to the trip, call trip_read and follow planning_rules and planning_today from its result. Use a stable UUID id; retry unchanged input with the same id. For updates supply current proposal version. Operations run in order: create places/dependencies before referencing them as $operation-key. A place needs real coordinates with source and accuracy before preview; missing optional hours are allowed. Keep note distinct from summary. plan.delete is supported for stay and transport.',
+    description: 'Save only an explicitly requested draft or a proposal being prepared for confirmation. Does NOT modify the shared trip. Before proposing changes to the trip, call trip_read and follow planning_rules and planning_today from its result. Use a stable UUID id; retry unchanged input with the same id. For updates supply current proposal version. For planning_v3 use planning_commands with {command,entity} references from planning_contract. Never mix them with catalog operations. For legacy operations only, create places/dependencies before referencing them as $operation-key. A place needs real coordinates with source and accuracy before preview; missing optional hours are allowed. Keep note distinct from summary. plan.delete is for legacy stays and transport only.',
     schema: proposalSchema,
     write: true,
     execute: saveProposal,

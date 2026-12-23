@@ -1,3 +1,4 @@
+import {upgradePlanningModel} from '../src/planning-upgrade.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
@@ -242,4 +243,37 @@ test('feature is off by default; read-only grants cannot save and expiry is enfo
   assert.equal((await handle(request(),{...f.env,ASSISTANT_ENABLED:undefined})).status,404);
   assert.equal((await (await handle(request(),f.env)).json()).result.structuredContent.status,403);
   run(f.DB,'UPDATE assistant_oauth_grants SET access_expires_at=0');assert.equal((await handle(request(),f.env)).status,401);
+});
+
+test('MCP client can follow the live v3 contract from read through receipt without changing the route during preview',async t=>{
+  const f=await fixture(t);
+  upgradePlanningModel(f.DB,f.users.alice);
+  const grant=await f.grant(),client=new Client({name:'route-test',version:'1'});
+  const transport=new StreamableHTTPClientTransport(new URL(f.env.APP_ORIGIN+'/api/assistant/mcp'),{
+    requestInit:{headers:{Authorization:'Bearer '+grant.access_token}},fetch:(url,init)=>handle(new Request(url,init),f.env)
+  });
+  await client.connect(transport);t.after(()=>client.close());
+  const call=async(name,args={})=>{
+    const r=await client.callTool({name,arguments:args});
+    assert.ok(!r.isError,r.structuredContent?.error);
+    return r.structuredContent;
+  };
+  const trip=await call('trip_read'),contract=await call('planning_contract');
+  const place=trip.places.find(p=>p.id==='taipei-101');
+  assert.ok(place);
+  const commands=contract.examples.visit_with_purchase;
+  commands.find(c=>c.type==='link_place').data.place_id=place.id;
+  const evaluation=await call('planning_evaluate',{version:3,commands});
+  assert.equal(evaluation.can_apply,true);
+  const draft=await call('proposal_save',{id:crypto.randomUUID(),title:'Смотровая',planning_commands:commands});
+  const p=await call('proposal_preview',{id:draft.id,version:draft.version});
+  assert.equal((await call('trip_read')).planning_v3.revision,trip.planning_v3.revision);
+  const args={...accept(p),acknowledgements:p.preview.acknowledgement_groups.flatMap(g=>g.keys)};
+  const receipt=await call('proposal_apply',args);
+  assert.equal(receipt.status,'applied');
+  assert.equal((await call('proposal_read',{id:p.id})).result.operation_id,receipt.operation_id);
+  assert.equal((await call('proposal_apply',args)).operation_id,receipt.operation_id);
+  const after=(await call('trip_read')).planning_v3;
+  assert.ok(after.revision>trip.planning_v3.revision);
+  assert.equal(after.sources.items.filter(i=>i.id===receipt.ids.purchase.item&&i.state==='open').length,1);
 });

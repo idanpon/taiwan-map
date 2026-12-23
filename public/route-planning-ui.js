@@ -22,9 +22,9 @@ import {byId,activeRows,viewedModel,commandVersionTarget,excludedRoutePlacements
 import {detail,registry} from './route-planning-details.js';
 import {createRouteChoiceEditor} from './route-choice-editor.js';
 import {createRouteEditors} from './route-planning-editors.js';
-import {nightLabel,nightRanges} from './planning-stay-nights.js';
+import {fieldNames,valueNames,bookingChangeText} from './planning-change-fields.js';
 import {returnableTicket} from './route-purchase.js';
-import {presentChanges,sourceLabels,labelFor,when,issueRefs,collectionLabels} from './planning-presentation.js';
+import {presentChanges,sourceLabels,labelFor,when,previewBackground,collectionLabels} from './planning-presentation.js';
 import {reminderCard} from './planning-reminders-ui.js';
 import {createTimeReview} from './planning-time-ui.js';
 import {derivePlanning} from './planning-projection.js';
@@ -503,12 +503,8 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   const labels=sourceLabels(s);
   let choices;
   const format=(v,key,row={})=>{
-   if(key==='cancelled_nights_json'&&v)return nightRanges(JSON.parse(v)).map(nightLabel).join(', ')||'—';
-   if(key==='stay_followup_json'&&v){
-    const data=JSON.parse(v),result=({cancelled:'Отмена подтверждена',impossible:'Отменить не удалось'})[data.outcome];
-    return [nightRanges(data.resolved??data.sent??data.nights).map(nightLabel).join(', '),result].filter(Boolean).join(' · ')||'—';
-   }
-   if(key==='route_disposition')return ({follow_up:'Нужно разобраться с билетом',unused:'Оставлен без использования'})[v]||'—';
+   const booking=bookingChangeText(key,v);
+   if(booking!==undefined)return booking;
    if(v==null||v==='')return '—';
    if(key==='task_activation'&&activationLabels[v])return activationLabels[v];
    if(['activation_scope_id','scope_id','decision_id'].includes(key)){
@@ -539,7 +535,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   const structured=decisionPreview||creatingOptions||grouped;
   previewContent.classList.toggle('route-decision-preview',structured);
   const applyLabel=draft.commands.length===1&&draft.commands[0].type==='accept_decision'?'Утвердить вариант':'Применить изменения';
-  const preparationOnly=draft.commands.every(c=>['complete_preparation_task','change_preparation_link','resolve_legacy_decision','set_task_state'].includes(c.type)),affected=new Set(p.changes.map(c=>c.id));
+  const preparationOnly=draft.commands.every(c=>['complete_preparation_task','change_preparation_link','resolve_legacy_decision','set_task_state'].includes(c.type)),background=previewBackground(p);
   const purchased=p.changes.filter(c=>c.collection==='services'&&!c.before&&c.after?.purchased_for_task_id).map(c=>c.after);
   const reserves=activeRows(s,'need_tasks').filter(l=>l.purchase_placement_id&&purchased.some(v=>v.purchased_for_task_id===l.task_id)&&
    !activePlacement(s,byId(s,'placements',l.purchase_placement_id)));
@@ -548,8 +544,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    // The new task already explains this spare purchase. Keep the working train's warning in the route section.
    if(i.code==='SERVICE_NOT_USED_BY_PLAN'&&purchased.some(v=>v.id===i.refs.service_id&&reserves.some(l=>l.task_id===v.purchased_for_task_id)))return false;
    if(i.code==='NEED_MISSING'&&reserves.some(l=>l.need_id===i.refs.need_id&&l.purchase_placement_id!==i.refs.placement_id))return false;
-   return !['TRANSITION_ESTIMATE','DISTANCE_UNKNOWN_DEFAULT','DISTANCE_INCOMPLETE'].includes(i.code)&&
-    (issueRefs(i).some(r=>affected.has(r.id))||!(p.before_derived?.issues||[]).some(old=>JSON.stringify(old)===JSON.stringify(i)));
+   return !background(i);
   });
   const otherIssues=group.issues.filter(i=>!visibleIssues.includes(i));
   const {html:summaryHtml,stayDatePlacements}=changeSummary(p,s,model);
@@ -889,5 +884,3 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   }
  },reset(){epoch++;optionStrips.disconnect();closeMoreMenu();stopSidebarResize?.();stopSidebarResize=null;stopCalendar?.();stopCalendar=null;calendarRowAdjustment=0;divider?.remove();divider=null;widthOwner.style.removeProperty('--sidebar-width-factor');visitSwipe.close();optionSwipe.cancel();dateSwipe.cancel();manualMove.reset();clearTimeout(refreshTimer);model=null;display={};choices={};prepMode='trip';draft=null;preparationEditors.reset();fileNames.clear();stack=[];setDirty(false);setBusy(false);discard.close();filePreview.close();preview.close();inspector.close();dialog.close();canvas.classList.remove('route-canvas');}};
 }
-const fieldNames={stay_followup_json:'Ночи и результат',cancelled_nights_json:'Отменённые ночи',route_disposition:'Билет вне маршрута',purchase_task_id:'Задача покупки',purchased_for_task_id:'Задача покупки',previous_item_id:'Предыдущий шаг',next_item_id:'Зависимая задача',selected_option_id:'Выбранный вариант',title:'Название',description:'Описание',note:'Заметка',state:'Состояние',label:'Название',kind:'Тип',priority:'Приоритет',assignee_id:'Ответственный',date_start:'Дата начала',date_end:'Дата окончания',starts_at:'Начало',ends_at:'Окончание',start_timezone:'Пояс начала',end_timezone:'Пояс окончания',precision:'Точность',part_of_day:'Часть дня',intended_duration_minutes:'Длительность, мин',order_key:'Порядок',commitment:'Утверждение времени',participation:'Участие',item_id:'Запись',placement_id:'Пункт',need_id:'Потребность',task_id:'Задача',service_id:'Услуга',booking_id:'Бронь',document_id:'Документ',option_id:'Вариант',decision_id:'Решение',working_option_id:'Рабочий вариант',accepted_option_id:'Принятый вариант',resolution:'Решение',provider_name:'Поставщик',reference:'Номер брони',category:'Категория',source_urls:'Источники',source_url:'Источник',validity:'Условия времени',capacity_units:'Количество',required_units:'Требуется единиц',allocated_units:'Используется единиц',unit_type:'Единицы',terms_json:'Условия',criteria_json:'Условия готовности',scope_id:'Участок',activation_scope_id:'Область подготовки',task_activation:'Применимость задачи',owner_scope_id:'Общий участок',owner_decision_id:'Владелец вариантов',archived_at:'Архивировано',completed_at:'Выполнено',at:'Момент',local_date:'Дата',timezone:'Часовой пояс',mode:'Способ',origin:'Источник срока',selection:'Выбор',role:'Роль места',place_id:'Место',label_snapshot:'Название места',expected_version:'Версия',relation:'Связь',required_task_id:'Блокирующая задача',required_option_id:'Необходимый вариант',other_option_id:'Другой вариант',reason:'Причина',external_url:'Ссылка',replaces_document_id:'Предыдущая версия',replaces_service_id:'Предыдущая услуга',asset_id:'Загруженный файл',hold_expires_at:'Временная бронь до',arrival_lead_minutes:'Прибыть заранее, мин',exit_allowance_minutes:'После окончания, мин',use_mode:'Использование',context_note:'Пояснение',lifecycle:'Актуальность',minimum_minutes:'Минимальный интервал',minutes:'Минуты',route_checked:'Маршрут проверен',from_placement_id:'От пункта',to_placement_id:'До пункта',action:'Действие',cancellation_policy:'Отмена',change_policy:'Изменения',notes:'Условия',min_duration_minutes:'Минимальная длительность',max_duration_minutes:'Максимальная длительность'};
-const valueNames={order:'Связь по порядку',required:'Обязательная задача',file:'Файл',link:'Внешняя ссылка',open:'Открыто',in_progress:'В работе',done:'Выполнено',cancelled:'Отменено',confirmed:'Подтверждено',held:'Временная бронь',pending:'Ожидает подтверждения',used:'Использовано',superseded:'Заменено',tentative:'Предварительно',approved:'Утверждено',included:'Включено',excluded:'Исключено',exact:'Точное',approximate:'Примерное',day:'Дата',unscheduled:'Без даты',exact_start:'Фиксировано начало',exact_interval:'Фиксирован интервал',date_range:'Диапазон дат',open_window:'Допустимое окно',unknown:'Неизвестно',active:'Требуется',retired:'Больше не требуется',waived:'Отказались',visit:'Посещение',task:'Подготовка',stay:'Проживание',transport:'Транспорт',decision:'Решение',accepted:'Принято',normal:'Обычный',person:'Человек',room:'Номер',group:'Группа',unspecified:'Не указаны',admission:'Вход',accommodation:'Проживание',exclusive:'Одно использование',shared:'Многоразовое',chosen:'Выбрано',candidate:'Кандидат',allowed:'Разрешено',forbidden:'Запрещено'};
