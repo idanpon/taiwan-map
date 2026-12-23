@@ -101,6 +101,8 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-prep-heading h2 span { color:var(--ui-text-muted); font-weight:400; white-space:nowrap; }
 .route-prep-heading select { min-width:0; max-width:54%; min-height:32px; font-size:var(--ui-text-caption); }
 .route-prep-scroll .route-task-list { margin-top:0; }
+.route-prep-scroll>.preparation-next>:is(summary,.ui-soft-list) { margin-inline:0; }
+.route-prep-scroll>.preparation-next>summary { padding-inline:10px; }
 .route-prep-scroll .ui-soft-row-main { min-height:56px; padding:10px; gap:var(--ui-space-2); }
 .route-prep-scroll .ui-soft-row:not(:last-child)::after { left:50px; right:10px; }
 .route-filter { display:grid; gap:6px; font-size:var(--ui-text-caption); margin-top:16px; color:var(--ui-text-muted); }
