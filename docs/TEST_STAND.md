@@ -23,7 +23,14 @@ SSH-терминале или передаёт реквизиты через м�
 
 ## Приёмка 24 декабря
 
-Установлен [выпуск `22e34c37d5ac`](https://github.com/idanpon/taiwan-map/commit/22e34c37d5ac8dd60acd697ee26972b479441548)
+Установлен [выпуск `60460f658fc9`](https://github.com/idanpon/taiwan-map/commit/60460f658fc9bba7dc9335e715c335c0de69fee9)
+с [упрощённой карточкой предложения](../specs/2026-12-24-v1-assistant-acceptance.md#упрощение-действий-24-декабря).
+На сервере до переключения пройден 21 тест, сверены миграции и проверен снимок с вложением.
+После переключения сверены база, ревизии и контрольные суммы файлов. По HTTPS
+проверены обе страницы, состояние службы, отказ в чтении данных без входа,
+`assistant-card.js` и `assistant.css`. Сама интеграция на стенде отключена.
+
+Ранее установлен [выпуск `22e34c37d5ac`](https://github.com/idanpon/taiwan-map/commit/22e34c37d5ac8dd60acd697ee26972b479441548)
 с [изменениями предпросмотра предложений](../specs/2026-12-24-v1-assistant-acceptance.md).
 Предыдущий [выпуск `6e32ef9e3c16`](https://github.com/idanpon/taiwan-map/commit/6e32ef9e3c16e787974d29acf15fbc54f4a8ac7c)
 оставил одну кнопку «Изменить состояние» в выполненной задаче.
@@ -308,7 +315,7 @@ origin. Пакет собирается из проверенного комми
 Для другого выпуска укажите его проверенный коммит.
 
 ```sh
-rev=$(git rev-parse 22e34c37d5ac8dd60acd697ee26972b479441548)
+rev=$(git rev-parse 60460f658fc9bba7dc9335e715c335c0de69fee9)
 archive=taiwan-map-test-$rev.tar.gz
 git archive --format=tar --prefix="taiwan-map-test-$rev/" "$rev" | gzip -n > "$archive"
 shasum -a 256 "$archive" > "$archive.sha256"
