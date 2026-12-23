@@ -15,6 +15,7 @@ import {presentChanges,sourceLabels} from '../public/planning-presentation.js';
 import {addRouteOptionCommands,moveRouteCommands,newChoiceCommands,routeChoiceContext} from '../public/route-choice-actions.js';
 import {createRouteChoiceEditor} from '../public/route-choice-editor.js';
 import {newOptionPreview,changeSummary} from '../public/route-change-summary.js';
+import {createRouteEditors} from '../public/route-planning-editors.js';
 import {groupInput,groupPreview,groupRestriction} from '../public/route-group-shift.js';
 
 test('retrying a note preserves another editor’s description and absent controls',async t=>{
@@ -718,7 +719,21 @@ test('group moves use the original clock and duration, stop at a ticket and neve
  assert.deepEqual(slot('hotel'),initial.sources.placements.find(p=>p.id===slot('hotel').id));
 });
 
-test('spare tabs explain the working requirement for their own and shared events',async t=>{
+test('v1 keeps single and duration edits without offering group operations or hints',async t=>{
+ const f=await routeFixture(t),ids=manualRouteDemoScenario(f);
+ let form;
+ const editors=createRouteEditors({getModel:f.model,getViewedOption:()=>ids.workshops.option,
+  showForm:(_,html)=>{form=html;}});
+ for(const key of ['lunchYongkang','workshop','readingPause']){
+  form='';
+  await editors.handle('edit-advanced-slot',ids[key].placement);
+  assert.match(form,/Перенести один пункт/);
+  assert.match(form,/Только длительность/);
+  assert.doesNotMatch(form,/групп|Сделать рабочим|value="(?:forward|backward)"/i);
+ }
+});
+
+test('retained group rules restrict spare tabs for their own and shared events',async t=>{
  const f=await routeFixture(t),ids=manualRouteDemoScenario(f);
  const id=ids.morningChoice.decision,option=ids.workshops.option;
  const restriction=key=>groupRestriction(f.model().sources,f.row('placements',ids[key].placement),d=>d===id?option:null);

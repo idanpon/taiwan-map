@@ -13,6 +13,8 @@ import {labelFor,parseJson,serviceStateLabels} from './planning-presentation.js'
 import {deadlineLabels} from './planning-deadline-view.js';
 import {input,area,select,check,form,values,kinds,needKinds,units,metadataFields,editedMetadata,slotFields,createItemCommands,serviceFields,serviceInput} from './route-planning-forms.js';
 
+// V1 keeps group calculations for previews and the API. See docs/BACKLOG.md.
+const groupShiftInEditor=false;
 export function createRouteEditors(ctx){
  const {showForm,stage,getModel,getUsers,upload,getReturn}=ctx;
  const model=()=>getModel(),sources=()=>model().sources;
@@ -95,15 +97,15 @@ export function createRouteEditors(ctx){
    const fixed=snapshot.derived.schedule.constraints.some(c=>c.placement_id===id&&['fixed_start','fixed_interval','date_range'].includes(c.kind));
    const hasPurchase=activeRows(snapshot.sources,'need_targets').some(l=>l.placement_id===id&&purchaseKind(row('needs',l.need_id)?.kind));
    const after=getReturn?.()||'placement:'+id;
-   const restriction=groupRestriction(snapshot.sources,p,ctx.getViewedOption);
-   const directions=!restriction?{forward:'Сдвинуть группу вперёд',backward:'Сдвинуть группу назад'}:{};
+   const restriction=groupShiftInEditor?groupRestriction(snapshot.sources,p,ctx.getViewedOption):'';
+   const directions=groupShiftInEditor&&!restriction?{forward:'Сдвинуть группу вперёд',backward:'Сдвинуть группу назад'}:{};
    showForm('Время и перенос',form(`<input type="hidden" name="kind" value="${esc(item.kind)}"><p class="muted" data-slot-intro>${restriction||(hasPurchase?'Время изменится в маршруте и в покупке билета. Перед сохранением покажем, что именно меняется.':'Сначала покажем изменения и ограничения.')}</p>`+
     select('operation','Что изменить',{'duration':'Только длительность',single:'Перенести один пункт',...directions,...(hasPurchase?{}:{request:'Запросить перенос с проверкой брони'})},fixed?(p.starts_at?'duration':hasPurchase?'single':'request'):'single')+
     `<div data-group-help hidden><p>${esc(compactWhen(p))}</p><p class="route-caption" data-group-direction></p></div>`+
     slotFields(p)+input('duration','Длительность, мин',groupDuration(p),'number','min="1" step="1"')),async f=>{
     const v=values(f);
     if(['forward','backward'].includes(v.operation)){
-     if(restriction)throw Error(restriction);
+     if(!groupShiftInEditor||restriction)throw Error(restriction||'Выберите доступное действие.');
      const data=groupInput(p,v);
      await stage(one('apply_group_shift','placements',id,{data}),'Групповой перенос',after);
      return;
