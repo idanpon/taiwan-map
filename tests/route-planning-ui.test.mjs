@@ -818,3 +818,23 @@ test('v1 offers only a task prerequisite and keeps existing task state without a
  assert.doesNotMatch(form,/value="in_progress"|value="open" selected/);
  assert.equal(f.row('items',id).state,'in_progress');
 });
+
+test('task state has one entry and only completed tasks move it above settings',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f);
+ const {a}=f.write([{key:'a',type:'create_item',data:{kind:'task',title:'Проверить документы'}}]);
+ function check(id,done){
+  const html=detail(f.model(),'item',id,true).html;
+  const [main,settings]=html.split('<summary>Настройки задачи</summary>');
+  assert.equal(html.match(/data-route-action="task-state"/g)?.length,1);
+  assert.match(done?main:settings,/data-route-action="task-state"/);
+  assert.match(done?main:settings,done?/Изменить состояние/:/Состояние задачи/);
+  assert.doesNotMatch(html,/Вернуть в работу/);
+  assert.doesNotMatch(detail(f.model(),'item',id,false).html,/data-route-action="task-state"/);
+ }
+ check(ids.ticketTask.item,true);
+ check(a.item,false);
+ for(const state of ['in_progress','done','open','cancelled']){
+  f.write([f.change('items',a.item,'set_task_state',{state})]);
+  check(a.item,state==='done');
+ }
+});

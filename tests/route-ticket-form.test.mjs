@@ -301,7 +301,7 @@ for(const refund of [true,false])test('old ticket from preparation: '+(refund?'c
  assert.match(taskHtml(true),/data-id="service:/);
  assert.ok(f.model().sources.booking_documents.some(d=>d.document_id===document&&d.service_id===serviceId&&d.archived_at==null));
  assert.match(taskHtml(false),/Квитанция/);
- assert.doesNotMatch(taskHtml(true),/Вернуть в работу/);
+ assert.doesNotMatch(taskHtml(true),/data-route-action="task-state"/);
  assert.doesNotMatch(taskHtml(true),buttons);
  choose(ids.museums.option);
  assert.equal(f.row('items',purchase).state,refund?'open':'done');
