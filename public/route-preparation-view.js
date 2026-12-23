@@ -1,5 +1,6 @@
 import {escapeHtml as esc} from './client-runtime.js';
 import {routeIcon as icon,pill,statePill,itemAppearance} from './route-ui.js';
+import {preparationOptions} from './route-preparation-options.js';
 import {softRow} from './soft-row.js';
 import {preparationEdges,taskConditions,reachablePreparationItems} from './planning-preparation-graph.js';
 import {activePlacement} from './planning-readiness.js';
@@ -7,7 +8,13 @@ import {labelFor,readinessLabels,issueText} from './planning-presentation.js';
 import {placementScheduleIssues} from './route-planning-model.js';
 export const preparationStates={open:'Открыта',in_progress:'В работе',done:'Выполнена',cancelled:'Отменена'};
 export const preparationIcon=i=>icon(i.kind==='task'?'list':i.kind);
-const title=(s,id)=>labelFor(s,'item',id);
+export function preparationTitle(s,id,option){
+ const name=labelFor(s,'item',id);
+ if(!s.decisions?.some(d=>d.id===id&&d.archived_at==null))return name;
+ const {decisions,variants}=preparationOptions(s);
+ return name+' · '+(variants[option]||decisions[id]);
+}
+const title=preparationTitle;
 export function preparationItemRow(s,id,{meta,metaHtml,action=''}={}){
  const i=s.items.find(i=>i.id===id);if(!i)return '';
  const p=['visit','stay','transport'].includes(i.kind)&&s.placements.find(p=>p.item_id===id&&activePlacement(s,p));
@@ -19,7 +26,7 @@ export function preparationRelations(model,id,allowed){
  const s=model.sources,edges=preparationEdges(s),incoming=edges.filter(e=>e.to===id),next=edges.filter(e=>e.from===id),conditions=taskConditions(s,id);
  const row=(e,direction)=>{
   const c=conditions.find(c=>c.id===e.id&&c.collection===e.collection),source=s.items.find(i=>i.id===e.from),target=s.items.find(i=>i.id===e.to),editable=allowed&&model.capabilities?.preparation_recovery&&target?.kind==='task'&&['task','decision'].includes(source?.kind);
-  const action=editable?`<button type="button" class="ui-button ui-soft-row-action" data-route-action="preparation-link" data-id="${esc(e.collection+':'+e.id)}" aria-label="Настроить связь: ${esc(title(s,e.from))} → ${esc(title(s,e.to))}" title="Настроить связь">${icon('sliders')}</button>`:'';
+  const action=editable?`<button type="button" class="ui-button ui-soft-row-action" data-route-action="preparation-link" data-id="${esc(e.collection+':'+e.id)}" aria-label="Настроить связь: ${esc(title(s,e.from,e.option))} → ${esc(title(s,e.to))}" title="Настроить связь">${icon('sliders')}</button>`:'';
   const item=direction==='in'?source:target;
   const state=['task','decision'].includes(item?.kind)?statePill(item.state,item.kind):pill('Запланировано','neutral','calendar');
   const relation=e.kind==='required'?pill(c?.exception?'Разовое исключение':'Обязательно',c?.exception?'warning':c?.satisfied?'neutral':'warning','lock'):pill('По порядку','neutral','link');
@@ -36,7 +43,7 @@ export function preparationRelations(model,id,allowed){
   (purpose.length?`<section class="preparation-section"><h3>Связанные пункты маршрута</h3><div class="ui-list ui-soft-list">${purpose.map(i=>preparationItemRow(s,i.id)).join('')}</div></section>`:'')+
   (next.length?`<details class="preparation-section preparation-next"><summary>Следующие шаги <span class="ui-status">${next.length}</span></summary><div class="ui-list ui-soft-list">${next.map(e=>row(e,'out')).join('')}</div></details>`:'');
 }
-export function relationDiagram(s,e){return `<div class="preparation-flow" aria-label="${esc(title(s,e.from))} ведёт к ${esc(title(s,e.to))}"><div><small>Предыдущий шаг</small><strong>${esc(title(s,e.from))}</strong></div><span class="preparation-flow-arrow" aria-hidden="true">${icon('transport')}</span><div><small>Зависимая задача</small><strong>${esc(title(s,e.to))}</strong></div></div>`;}
+export function relationDiagram(s,e){const source=title(s,e.from,e.option);return `<div class="preparation-flow" aria-label="${esc(source)} ведёт к ${esc(title(s,e.to))}"><div><small>Предыдущий шаг</small><strong>${esc(source)}</strong></div><span class="preparation-flow-arrow" aria-hidden="true">${icon('transport')}</span><div><small>Зависимая задача</small><strong>${esc(title(s,e.to))}</strong></div></div>`;}
 export function preparationPreview(commands,s){
  const relations=commands.filter(c=>c.type==='change_preparation_link').map(c=>{
   const e=preparationEdges(s).find(e=>e.collection===c.collection&&e.id===c.id);if(!e)return '';

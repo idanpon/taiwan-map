@@ -105,6 +105,21 @@ function closeDetail(restoreFocus=false,{recenter=true}={}){
  return true;
 }
 const detailCard=$('detail');
+// Keep the return point only on this map history entry, including non-hash opens.
+detailCard.addEventListener('click',event=>{
+ const link=event.target.closest('.map-planning-link');
+ if(!link||!selected||event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+ if(dirty||busy){event.preventDefault();toast(busy?'Дождитесь сохранения.':'Сначала сохраните изменения в карточке места.');return;}
+ const scroll=link.closest('.ui-overlay-body').scrollTop;
+ history.replaceState({...history.state,routeMapReturn:{id:selected,hash:link.hash,scroll}},'');
+});
+function takeMapReturn(){
+ const state=history.state;
+ if(!state?.routeMapReturn)return;
+ const {routeMapReturn,...rest}=state;
+ history.replaceState(rest,'');
+ if(!location.hash&&data.user&&data.places.some(p=>p.id===routeMapReturn.id))return routeMapReturn;
+}
 const detailSwipe=installSheetSwipe({card:detailCard,document,enabled:()=>!detailCard.hidden&&!placeGroup.open&&!busy&&!$('application').inert&&!document.querySelector('dialog:modal'),close:()=>closeDetail()});
 function getCategory(p){return data.categories.find(c=>c.id===p.category_id)}
 function getStatus(p){const value=data.statuses.find(s=>s.id===p.status_id);return value?statusAppearance(value,themeUI.value):undefined}
@@ -291,14 +306,28 @@ async function load({signal}={}){
   resetDirty();$('detail').replaceChildren();$('detail').hidden=true;
   $('application').classList.remove('detail-open');placeUI?.close();$('accounts-dialog').close();$('help-dialog').close();
  }
- if(data.user)void hydratePlanningLinks({api,current:data,getCurrent:()=>data,signal,onReady:value=>{planning=value;const target=$('place-planning-links');if(target&&selected)target.innerHTML=planningPlaceSummary(planning,selected,esc)},onError:error=>toast('Календарь временно недоступен. '+error.message)});
+ const returning=takeMapReturn();
+ if(data.user)void hydratePlanningLinks({api,current:data,getCurrent:()=>data,signal,onReady:value=>{
+  planning=value;
+  const target=$('place-planning-links');
+  if(!target||!selected)return;
+  target.innerHTML=planningPlaceSummary(planning,selected,esc);
+  if(returning?.id!==selected||dirty||document.activeElement!==$('detail-heading'))return;
+  const link=[...target.querySelectorAll('.map-planning-link')].find(a=>a.hash===returning.hash);
+  if(link){
+   link.closest('.ui-overlay-body').scrollTop=returning.scroll;
+   link.focus({preventScroll:true});
+   link.scrollIntoView({block:'nearest'});
+  }
+ },onError:error=>toast('Календарь временно недоступен. '+error.message)});
  accountUI?.update();accountUI?.hideLogin();
  $('login').hidden=true;$('application').inert=false;$('application').hidden=false;document.body.classList.add('app-active');
  populateFilters();$('verified').textContent=hoursOverview(data.places);
  if(!map){setSidebar(false);initMap()}
  render();if(id&&data.places.some(p=>p.id===id)&&!dirty)detail(data.places.find(p=>p.id===id));
  if(map)setTimeout(()=>map.resize(),0);
- await openPlanningHash();
+ if(returning&&!dirty)openPlace(returning.id,{keepMapCredits:true});
+ else await openPlanningHash();
 }
 $('login-form').onsubmit=async e=>{e.preventDefault();const button=e.currentTarget.querySelector('button[type=submit]');if(button.disabled)return;button.disabled=true;$('login-error').textContent='';try{await api('/api/login',{method:'POST',body:JSON.stringify({username:$('username').value,password:$('password').value})});accountUI.resetLoginPassword();await load()}catch(err){$('login-error').textContent=err.message}finally{button.disabled=false}};
 $('logout').onclick=async()=>{
@@ -349,7 +378,7 @@ installSidebarResize({
  widthDivider:$('sidebar-width-divider'),heightDivider:$('sidebar-height-divider'),
 });
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
-document.addEventListener('visibilitychange',async()=>{if(document.hidden||!data||dirty||busy||!$('login').hidden||$('accounts-dialog').open)return;try{const id=selected;await load();if(id&&data.places.some(p=>p.id===id))detail(data.places.find(p=>p.id===id))}catch(e){toast(e.message)}});
+document.addEventListener('visibilitychange',async()=>{if(document.hidden||!data||dirty||busy||!$('login').hidden||$('accounts-dialog').open)return;try{await load()}catch(e){toast(e.message)}});
 installPlaceCopy({root:$('detail'),getPlace:()=>data?.places.find(p=>p.id===selected),toast});
 $('export-data').onclick=exportData;
 placeUI=createPlaceLifecycleUI({api,$,esc,getData:()=>data,toast,onBusy:value=>{busy=value},canOpen:()=>{if(dirty||busy){toast('Сначала сохраните изменения.');return false}return true},canChange:(place,question)=>{if(busy)return false;const warning=dirty?'Несохранённые изменения в карточке будут потеряны.':'';return !(question||warning)||window.confirm([question,warning].filter(Boolean).join('\n\n'))},onChange:(place,action)=>{if(place.id===selected){map?.centerPlace(place);resetDirty();selected=null;$('detail').hidden=true;$('application').classList.remove('detail-open')}data.places=data.places.filter(p=>p.id!==place.id);if(action==='restore')data.places.push(place);populateFilters();$('verified').textContent=hoursOverview(data.places);render()}});

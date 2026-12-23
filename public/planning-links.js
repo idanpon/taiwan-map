@@ -1,7 +1,22 @@
 import {dateLabel,itemDates,stateLabels,kindLabels} from './planning-model.js';
-import {when} from './planning-presentation.js';
+import {compactWhen} from './route-time.js';
 export function planningPlaceSummary(plan,placeId,esc){
- if(plan?.schema_version===3){const s=plan.sources,ids=new Set(s.placement_places.filter(l=>l.archived_at==null&&l.place_id===placeId).map(l=>l.placement_id)),rows=s.placements.filter(p=>ids.has(p.id)&&plan.working.placement_ids.includes(p.id));return rows.length?`<section class="map-planning-relations"><h3>В рабочем маршруте</h3>${rows.map(p=>`<a class="map-planning-link" href="./planning.html#placement=${encodeURIComponent(p.id)}"><strong>${esc(s.items.find(i=>i.id===p.item_id)?.title||'Пункт')}</strong><span>${esc(when(p))}</span></a>`).join('')}</section>`:'';}
+ if(plan?.schema_version===3){
+  const s=plan.sources,working=new Set(plan.working.placement_ids);
+  const ids=new Set(s.placement_places.filter(l=>l.archived_at==null&&l.place_id===placeId).map(l=>l.placement_id));
+  const rows=s.placements.filter(p=>ids.has(p.id)&&working.has(p.id));
+  if(!rows.length)return '';
+  const items=new Map(s.items.map(i=>[i.id,i]));
+  const day=p=>p.date_start||p.date_end||'9999';
+  const title=p=>items.get(p.item_id)?.title||'Пункт';
+  rows.sort((a,b)=>day(a).localeCompare(day(b))||(a.starts_at||'').localeCompare(b.starts_at||'')||
+   title(a).localeCompare(title(b),'ru')||a.id.localeCompare(b.id));
+  const links=rows.map(p=>{
+   const time=compactWhen(p,{year:true,transport:items.get(p.item_id)?.kind==='transport'});
+   return `<a class="map-planning-link" href="./planning.html#placement=${encodeURIComponent(p.id)}"><strong>${esc(title(p))}</strong><span>${esc(time)}</span></a>`;
+  }).join('');
+  return `<section class="map-planning-relations"><h3>В рабочем маршруте</h3>${links}</section>`;
+ }
  if(!plan)return '';const items=plan.items.filter(i=>i.places.some(l=>l.place_id===placeId)&&i.state!=='cancelled').sort((a,b)=>(a.date_end||a.date_start||'9999').localeCompare(b.date_end||b.date_start||'9999'));
  if(!items.length)return '';
  const renderItem=i=>{const [start,end]=itemDates(i,Intl.DateTimeFormat().resolvedOptions().timeZone);return `<a class="map-planning-link" href="./planning.html#item=${encodeURIComponent(i.id)}"><strong>${esc(i.title)}</strong><span>${esc(kindLabels[i.kind])} · <span class="ui-status" data-state="${esc(i.state)}">${esc(stateLabels[i.state])}</span> · ${start?esc(dateLabel(start)+(end!==start?' — '+dateLabel(end):'')):'Без срока'}</span></a>`};

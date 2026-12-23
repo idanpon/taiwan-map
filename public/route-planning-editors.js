@@ -1,3 +1,5 @@
+import {preparationStates} from './route-preparation-view.js';
+import {preparationOptions,activationLabels} from './route-preparation-options.js';
 import {zoneOptions} from './planning-time-ui.js';
 import {validClock} from './trip-timezones.js';
 import {reviewTicketTime} from './route-ticket-timing.js';
@@ -122,7 +124,7 @@ export function createRouteEditors(ctx){
    return true;
   }
   if(action==='exclude-placement'||action==='include-placement')return stage(one('set_participation','placements',id,{participation:action==='include-placement'?'included':'excluded'}),action==='include-placement'?'Вернуть пункт в маршрут':'Исключить пункт; сохранить брони');
-  if(action==='task-state'){const i=row('items',id);return edit('Состояние',select('state','Состояние',{open:'Открыто',in_progress:'В работе',done:'Выполнено',cancelled:'Отменено'},i.state),v=>one('set_task_state','items',id,{state:v.state}),'item:'+id);}
+  if(action==='task-state'){const i=row('items',id);return edit('Состояние задачи',select('state','Состояние',preparationStates,i.state),v=>one('set_task_state','items',id,{state:v.state}),'item:'+id);}
   if(action==='new-need'||action==='edit-need')return editNeed(action==='edit-need'?id:null,action==='new-need'?id:null);
   if(action==='prepare-need'){const n=row('needs',id);return edit('Подготовка потребности',input('title','Название задачи','Подготовить: '+n.label)+choose('task_id','Или связать существующую задачу','items',t=>live(t)&&t.kind==='task')+check('as_result','Выполнение задачи само является результатом потребности',n.kind==='task_result'),v=>[{key:'prepare',type:'ensure_preparation',need_id:id,expected_version:n.version,data:{title:v.title},...(v.task_id?{task_id:v.task_id}:{}),as_result:Boolean(v.as_result)}],'need:'+id);}
   if(action==='need-lifecycle')return edit('Актуальность потребности',select('lifecycle','Состояние',{active:'Требуется',retired:'Больше не требуется',waived:'Осознанно отказались'},row('needs',id).lifecycle),v=>one('set_need_lifecycle','needs',id,{lifecycle:v.lifecycle}),'need:'+id);
@@ -189,14 +191,52 @@ export function createRouteEditors(ctx){
   if(action==='link-place'||action==='service-place')return edit('Связать место',choose('place_id','Место на карте','places')+input('label_snapshot','Или название, если точки пока нет')+select('role','Роль',{visit:'Посещение',lodging:'Жильё',departure:'Отправление',arrival:'Прибытие',reference:'Справочно'},action==='service-place'?{stay:'lodging',transport:'departure'}[row('services',id).kind]||'visit':{stay:'lodging',transport:'departure'}[row('items',row('placements',id).item_id).kind]||'visit')+(action==='link-place'?select('selection','Выбор',{chosen:'Выбрано',candidate:'Кандидат'},'chosen'):''),v=>[{key:'place',type:action==='link-place'?'link_place':'set_service_place',expected_version:0,...(action==='link-place'?{placement_id:id}:{service_id:id}),data:{place_id:v.place_id||null,role:v.role,...(v.label_snapshot?{label_snapshot:v.label_snapshot}:{}),...(action==='link-place'?{selection:v.selection}:{})}}],(action==='link-place'?'placement:':'service:')+id);
   if(action==='unlink-place')return stage(one('unlink_place','placement_places',id),'Убрать связь с местом');
   if(action==='unlink-domain'){const [collection,linkId]=id.split(':'),types={need_tasks:'need_task',need_targets:'need_target',need_services:'need_service',task_prerequisites:'prerequisite',need_task_results:'task_result',service_tasks:'service_task',need_decision_results:'decision_result',decision_prerequisites:'decision_prerequisite'};if(types[collection])return stage(one('remove_'+types[collection],collection,linkId),'Убрать связь; сохранить записи');}
-  if(action==='task-scope'||action==='need-scope'){const task=action==='task-scope',r=row(task?'items':'needs',id);return edit('Область подготовки',choose('scope_id','Область','scopes',live,task?r.activation_scope_id:r.scope_id)+(task?select('activation','Когда задача применима',{independent:'Во всей своей области',linked_needs:'Когда нужны связанные потребности',scope:'В рабочем варианте области'},r.task_activation):''),v=>[...one(task?'set_task_scope':'set_need_scope',task?'items':'needs',id,{scope_id:v.scope_id}),...(task?[{key:'activation',type:'set_task_activation',id,expected_version:r.version,activation:v.activation}]:[])],(task?'item:':'need:')+id);}
+  if(action==='task-scope'||action==='need-scope'){
+   const task=action==='task-scope',r=row(task?'items':'needs',id);
+   const scopes={'':'Выберите…',...preparationOptions(sources()).scopes};
+   return edit('Область подготовки',select('scope_id','Область',scopes,task?r.activation_scope_id:r.scope_id)+
+    (task?select('activation','Когда задача применима',activationLabels,r.task_activation):''),v=>{
+     if(!v.scope_id)throw Error('Выберите область подготовки.');
+     return [...one(task?'set_task_scope':'set_need_scope',task?'items':'needs',id,{scope_id:v.scope_id}),
+      ...(task?[{key:'activation',type:'set_task_activation',id,expected_version:r.version,activation:v.activation}]:[])];
+    },(task?'item:':'need:')+id);
+  }
   if(action==='time-constraint'){const p=row('placements',id);return edit('Закрепить время',select('constraint_kind','Ограничение',{fixed_start:'Начало',fixed_interval:'Весь интервал',window:'Временное окно',date_range:'Даты',min_duration:'Минимальная длительность',max_duration:'Максимальная длительность'},p.starts_at?'fixed_start':'date_range')+slotFields(p)+input('minutes','Длительность, мин',60,'number','min="1"')+input('source_url','Источник','','url'),v=>{const slot=slotInput(v),kind=v.constraint_kind,values=kind==='fixed_start'?{at:slot.starts_at,timezone:slot.start_timezone}:['fixed_interval','window'].includes(kind)?{start:slot.starts_at,end:slot.ends_at,start_timezone:slot.start_timezone,end_timezone:slot.end_timezone}:kind==='date_range'?{date_start:slot.date_start,date_end:slot.date_end,timezone:slot.start_timezone}:{minutes:Number(v.minutes)};return [{key:'constraint',type:'set_time_constraint',placement_id:id,expected_version:0,data:{kind,values,source_url:v.source_url||null}}];},'placement:'+id);}
   if(action==='remove-time-constraint')return stage(one('remove_time_constraint','constraints',id),'Убрать закрепление','placement:'+row('constraints',id).placement_id);
   if(action==='remove-time-link')return stage(one('remove_time_link','time_links',id),'Убрать временную связь');
   if(action==='reset-transition')return stage(one('remove_transition_override','transition_overrides',id),'Вернуть запас по прямой дистанции');
   if(action==='time-link')return edit('Временная связь',choose('to_placement_id','Какой пункт должен идти после этого','placements',p=>live(p)&&p.id!==id)+input('minimum_minutes','Минимум между окончанием и началом, мин',0,'number','min="0"'),v=>[{key:'link',type:'set_time_link',from_placement_id:id,to_placement_id:v.to_placement_id,expected_version:0,data:{minimum_minutes:Number(v.minimum_minutes)}}],'placement:'+id);
-  if(action==='task-links')return edit('Зависимости подготовки',select('relation','Вид связи',{prerequisite:'Зависит от задачи',decision_prerequisite:'Зависит от решения',task_result:'Результат для потребности'},'prerequisite')+choose('required_task_id','Требуемая задача','items',t=>live(t)&&t.kind==='task'&&t.id!==id)+choose('decision_id','Решение','decisions')+choose('required_option_id','Конкретный вариант (необязательно)','options')+choose('need_id','Потребность','needs'),v=>[{key:'link',type:'set_'+v.relation,expected_version:0,task_id:id,...(v.relation==='prerequisite'?{required_task_id:v.required_task_id,data:{}}:v.relation==='task_result'?{need_id:v.need_id,data:{}}:{decision_id:v.decision_id,required_option_id:v.required_option_id||null})}],'item:'+id);
-  if(action==='need-links')return edit('Связи потребности',select('relation','Вид связи',{target:'Ещё один пункт',decision_result:'Результат решения'},'target')+choose('placement_id','Пункт','placements')+choose('decision_id','Решение','decisions')+choose('required_option_id','Требуется вариант (необязательно)','options'),v=>[{key:'link',type:v.relation==='target'?'set_need_target':'set_decision_result',expected_version:0,need_id:id,...(v.relation==='target'?{placement_id:v.placement_id,data:{}}:{decision_id:v.decision_id,required_option_id:v.required_option_id||null})}],'need:'+id);
+  if(action==='task-links'||action==='need-links'){
+   const task=action==='task-links',s=sources(),decisions=preparationOptions(s).decisions;
+   const relations=task?{prerequisite:'Зависит от задачи',decision_prerequisite:'Зависит от решения',task_result:'Результат для потребности'}:
+    {target:'Ещё один пункт',decision_result:'Результат решения'};
+   const results=options('needs',n=>live(n)&&n.kind==='task_result');
+   const fields=task?
+    choose('required_task_id','Требуемая задача','items',t=>live(t)&&t.kind==='task'&&t.id!==id)+
+    select('need_id','Потребность',{'':Object.keys(results).length?'Выберите…':'Нет подходящих потребностей',...results}):
+    choose('placement_id','Пункт','placements');
+   return edit(task?'Зависимости подготовки':'Связи потребности',select('relation','Вид связи',relations)+fields+
+    select('decision_id','Выбор в маршруте',{'':'Выберите…',...decisions})+
+    select('required_option_id','Конкретный вариант (необязательно)',{'':'Любой вариант'}),v=>{
+     const link={key:'link',type:v.relation==='target'?'set_need_target':'set_'+v.relation,expected_version:0,
+      ...(task?{task_id:id}:{need_id:id})};
+     if(v.relation==='prerequisite'){
+      if(!v.required_task_id)throw Error('Выберите задачу, от которой зависит эта.');
+      return [{...link,required_task_id:v.required_task_id,data:{}}];
+     }
+     if(v.relation==='task_result'){
+      if(!v.need_id)throw Error(Object.keys(results).length?'Выберите потребность.':'В плане нет потребностей, которые закрываются выполнением задачи.');
+      return [{...link,need_id:v.need_id,data:{}}];
+     }
+     if(v.relation==='target'){
+      if(!v.placement_id)throw Error('Выберите пункт маршрута.');
+      return [{...link,placement_id:v.placement_id,data:{}}];
+     }
+     if(!v.decision_id)throw Error('Укажите, от какого выбора зависит подготовка.');
+     if(v.required_option_id&&row('options',v.required_option_id)?.item_id!==v.decision_id)throw Error('Выберите вариант из этого выбора.');
+     return [{...link,decision_id:v.decision_id,required_option_id:v.required_option_id||null}];
+    },(task?'item:':'need:')+id);
+  }
   if(action==='service-links')return edit('Работа с бронью',choose('task_id','Задача','items',t=>live(t)&&t.kind==='task')+select('action','Что сделать',{review:'Проверить',exchange:'Обменять',cancel:'Отменить'},'review'),v=>[{key:'link',type:'set_service_task',expected_version:0,task_id:v.task_id,service_id:id,data:{action:v.action}}],'service:'+id);
   if(action==='new-deadline'||action==='edit-deadline'){
    const old=action==='edit-deadline'?row('deadlines',id):{};

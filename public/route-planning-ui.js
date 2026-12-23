@@ -1,3 +1,4 @@
+import {preparationOptions,activationLabels,syncPreparationLink} from './route-preparation-options.js';
 import {deadlineChange} from './route-deadline-preview.js';
 import {dateLabel} from './planning-model.js';
 import {activePlacement} from './planning-readiness.js';
@@ -9,7 +10,7 @@ import {groupPreview} from './route-group-shift.js';
 import {mountPdfPreview} from './route-pdf-preview.js';
 import {routeIcon as icon,entityHeading,iconBadge,disclosure,pill,visitResults,visitResultActions} from './route-ui.js';
 import {createPreparationEditors} from './route-preparation-editors.js';
-import {preparationPreview,preparationImpact} from './route-preparation-view.js';
+import {preparationPreview,preparationImpact,preparationStates} from './route-preparation-view.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {installDialogBackdrop} from './dialogs.js';
 import {installRouteCalendarNavigation,installRouteOptionNavigation} from './planning-navigation.js';
@@ -138,10 +139,28 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  function show(title,html,{push=true,key=null,appearance}={}){
   if(busy)return;
   reminder?.dismissNotice();
-  if(push&&dialog.open){const fragment=document.createDocumentFragment();while(content.firstChild)fragment.append(content.firstChild);stack.push({fragment,title:dialog.querySelector('h2').textContent,appearance:headingState.get(dialog),current,dirty,scroll:body.scrollTop,reminder});}
+  if(push&&dialog.open){
+   const fragment=document.createDocumentFragment();
+   // Detaching the list resets scrollTop and focus. Save both before moving it.
+   stack.push({fragment,title:dialog.querySelector('h2').textContent,appearance:headingState.get(dialog),current,dirty,
+    scroll:body.scrollTop,focus:document.activeElement,reminder,hash:location.hash,state:history.state});
+   while(content.firstChild)fragment.append(content.firstChild);
+  }
   current=key;reminder=null;content.innerHTML=html;error.textContent='';setHeading(dialog,title,appearance);dialog.querySelector('[data-route-back]').hidden=!stack.length;setDirty(false);if(!dialog.open)dialog.showModal();body.scrollTop=0;dialog.querySelector('h2').focus({preventScroll:true});
  }
- function back(){if(!canClose('back'))return;reminder?.dismissNotice();const old=stack.pop(),previousReminder=reminder;if(!old){dialog.close();return;}content.replaceChildren(old.fragment);setHeading(dialog,old.title,old.appearance);current=old.current;reminder=old.reminder;if(reminder&&reminder.path===previousReminder?.path)void reminder.refresh();setDirty(old.dirty);body.scrollTop=old.scroll;dialog.querySelector('[data-route-back]').hidden=!stack.length;error.textContent='';}
+ function back(){
+  if(!canClose('back'))return;
+  reminder?.dismissNotice();
+  const old=stack.pop(),previousReminder=reminder;
+  if(!old){dialog.close();return;}
+  content.replaceChildren(old.fragment);setHeading(dialog,old.title,old.appearance);
+  current=old.current;reminder=old.reminder;
+  if(reminder&&reminder.path===previousReminder?.path)void reminder.refresh();
+  setDirty(old.dirty);dialog.querySelector('[data-route-back]').hidden=!stack.length;error.textContent='';
+  history.replaceState(old.state,'',location.pathname+location.search+old.hash);
+  body.scrollTop=old.scroll;
+  (content.contains(old.focus)?old.focus:dialog.querySelector('h2')).focus({preventScroll:true});
+ }
  function showForm(title,html,submit,options={}){
   if(!allowed)return;if(!options.appearance&&dialog.open)options={...options,appearance:headingState.get(dialog)};show(title,html,options);if(options.key?.type==='completion')history.replaceState(null,'','#item='+encodeURIComponent(options.key.id));const f=content.querySelector('form');f.addEventListener('input',()=>setDirty(true));f.addEventListener('change',()=>setDirty(true));
   f.onsubmit=async e=>{e.preventDefault();if(busy)return;const b=f.querySelector('[type=submit]');b.disabled=true;f.querySelector('[data-route-form-error]').textContent='';try{await submit(f);}catch(e){f.querySelector('[data-route-form-error]').textContent=e.message;}finally{b.disabled=false;}};
@@ -154,6 +173,10 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   const sync=()=>{
    const v=values(f),hasSlot=Boolean(f.elements.precision),route=v.kind!=='task',duration=v.operation==='duration';
    const group=['forward','backward'].includes(v.operation);
+   if(f.elements.relation&&f.elements.required_option_id){
+    f.querySelector('[data-route-form-error]').textContent='';
+    syncPreparationLink(f,model.sources,showFields);
+   }
    if(f.elements.operation){
     f.querySelector('[data-route-form-error]').textContent='';
     f.querySelector('[data-slot-intro]').hidden=group;
@@ -478,6 +501,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  }
  function changeRows(changes,s){
   const labels=sourceLabels(s);
+  let choices;
   const format=(v,key,row={})=>{
    if(key==='cancelled_nights_json'&&v)return nightRanges(JSON.parse(v)).map(nightLabel).join(', ')||'—';
    if(key==='stay_followup_json'&&v){
@@ -486,6 +510,12 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    }
    if(key==='route_disposition')return ({follow_up:'Нужно разобраться с билетом',unused:'Оставлен без использования'})[v]||'—';
    if(v==null||v==='')return '—';
+   if(key==='task_activation'&&activationLabels[v])return activationLabels[v];
+   if(['activation_scope_id','scope_id','decision_id'].includes(key)){
+    choices??=preparationOptions(s);
+    return choices.scopes[v]||choices.decisions[v]||labels[v]||'—';
+   }
+   if(key==='state'&&row.kind==='task'&&preparationStates[v])return preparationStates[v];
    if(key==='state'&&row.kind==='visit'&&Object.hasOwn(visitResults,v))return visitResults[v].label;
    if(['completed_at','archived_at'].includes(key)&&typeof v==='number')return new Date(v).toLocaleString('ru');
    if(key==='asset_id')return fileNames.get(v)||'Загруженный файл';
@@ -496,7 +526,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    if(typeof v==='object')return Object.entries(v).filter(([k])=>k!=='schema_version').map(([k,v])=>(fieldNames[k]||k)+': '+format(v,k)).join('; ');
    return labels[v]||valueNames[v]||String(v);
   };
-  return changes.map(c=>['deadlines','deadline_rules'].includes(c.entity)?deadlineChange(c,s):`<section class="route-change"><h3>${esc(c.name)} <small>${esc(collectionLabels[c.entity]||'Связь')}</small></h3><dl>${c.fields.map(k=>`<dt>${esc(fieldNames[k]||k.replaceAll('_',' '))}</dt><dd>${c.before?esc(format(c.before[k],k,c.before))+' → ':''}${esc(format(c.after?.[k],k,c.after))}</dd>`).join('')}</dl></section>`).join('')||'<p>Изменений нет.</p>';
+  return changes.map(c=>['deadlines','deadline_rules'].includes(c.entity)?deadlineChange(c,s):`<section class="route-change"><h3>${esc(c.name)}${c.name===collectionLabels[c.entity]?'':' <small>'+esc(collectionLabels[c.entity]||'Связь')+'</small>'}</h3><dl>${c.fields.map(k=>`<dt>${esc(fieldNames[k]||k.replaceAll('_',' '))}</dt><dd>${c.before?esc(format(c.before[k],k,c.before))+' → ':''}${esc(format(c.after?.[k],k,c.after))}</dd>`).join('')}</dl></section>`).join('')||'<p>Изменений нет.</p>';
  }
  function drawPreview(extra=''){
   const p=draft.preview,s=structuredClone(model.sources);for(const c of p.changes){const rows=s[c.collection],i=rows.findIndex(r=>r.id===c.id);if(i<0)rows.push(c.after);else rows[i]=c.after;}
@@ -524,15 +554,19 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   const otherIssues=group.issues.filter(i=>!visibleIssues.includes(i));
   const {html:summaryHtml,stayDatePlacements}=changeSummary(p,s,model);
   const presented=presentChanges(p.changes.filter(c=>c.collection!=='task_completion_exceptions'&&!(preparationOnly&&['preparation_links','task_prerequisites','decision_prerequisites'].includes(c.collection))),s)
+   .map(c=>c.action==='create'&&['decision_prerequisites','task_prerequisites','need_task_results','need_decision_results','need_targets'].includes(c.entity)?
+    {...c,fields:c.fields.filter(k=>k!=='archived_at'||c.after[k]!=null)}:c)
    .map(c=>c.entity==='placements'&&stayDatePlacements.has(c.id)?{...c,fields:c.fields.filter(key=>!['date_start','date_end','stay_nights_json','participation'].includes(key))}:c)
    .filter(c=>c.fields.length);
   const {html:addedOptions,changes}=creatingOptions?newOptionPreview(presented,s):{html:'',changes:grouped?
    presented.filter(c=>c.entity!=='placements'||c.fields.some(k=>!['date_start','date_end','starts_at','ends_at','intended_duration_minutes'].includes(k))):presented};
   const summary=(decisionPreview?routeCompositionSummary(draft.commands[0],model.sources,s):addedOptions)+summaryHtml,fieldDiff=changeRows(changes,s);
   const changeList=structured?`<div class="route-preview-changes">${fieldDiff}</div>`:fieldDiff;
+  const taskStateOnly=draft.commands.length===1&&draft.commands[0].type==='set_task_state'&&
+   changes.length===1&&changes[0].entity==='items'&&changes[0].after?.kind==='task';
   let detailedChanges=changeList;
   if(stayDatePlacements.size||addedOptions||grouped)detailedChanges=changes.length?disclosure('Другие изменения',changeList,{count:changes.length}):'';
-  else if(summary||decisionPreview||preparationOnly)detailedChanges=disclosure('Все изменения',changeList,{count:changes.length});
+  else if(summary||decisionPreview||preparationOnly&&!taskStateOnly)detailedChanges=disclosure('Все изменения',changeList,{count:changes.length});
   const groups=acknowledgementGroups(p,s);
   const acknowledgements=groups.map(({details,label},i)=>{
    const list=details.length?`<ul>${details.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>`:'';

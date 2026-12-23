@@ -8,6 +8,8 @@ import {detail,registry} from '../public/route-planning-details.js';
 import {attachmentBindings,attachmentUses,localAttachmentCommands} from '../public/route-attachments.js';
 import {viewedModel,calendarFacts,preparationRows,routeDayGroups,slotInput,instantInput,commandVersionTarget,excludedRoutePlacements} from '../public/route-planning-model.js';
 import {createItemCommands,editedMetadata,serviceInput} from '../public/route-planning-forms.js';
+import {preparationOptions} from '../public/route-preparation-options.js';
+import {preparationTitle,preparationRelations} from '../public/route-preparation-view.js';
 import {planningPlaceSummary} from '../public/planning-links.js';
 import {escapeHtml} from '../public/client-runtime.js';
 import {calendarDots} from '../public/planning-calendar-indicators.js';
@@ -750,4 +752,43 @@ test('retained group rules restrict spare tabs for their own and shared events',
  f.apply(move('11:45'));
  assert.equal(f.row('placements',p.id).ends_at,'2035-01-10T04:05:00.000Z');
  assert.equal(f.row('placements',ids.lunchYongkang.placement).starts_at,'2035-01-10T04:20:00.000Z');
+});
+
+test('place links follow the working itinerary even when rows arrive out of order',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),m=f.model();
+ const render=()=>planningPlaceSummary(m,'taipei-101',escapeHtml);
+ const html=render();
+ assert.deepEqual([...html.matchAll(/#placement=([^"]+)/g)].map(x=>x[1]),
+  [ids.hotel,ids.lunch,ids.walk,ids.tower].map(r=>r.placement));
+ assert.match(html,/13:00–14:00/);
+ assert.doesNotMatch(html,/Asia\/Taipei/);
+ m.sources.placements.reverse();
+ m.sources.placement_places.reverse();
+ assert.equal(render(),html);
+ assert.equal(planningPlaceSummary(m,'missing',escapeHtml),'');
+ m.working.placement_ids=[ids.alternative.placement];
+ assert.ok(render().includes('#placement='+ids.alternative.placement));
+ assert.ok(!render().includes('#placement='+ids.hotel.placement));
+});
+
+test('preparation shows the date of the choice and the matching option in dependencies and scopes',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),task=ids.hotelTask.item;
+ f.write([{type:'set_decision_prerequisite',key:'depends',expected_version:0,
+  task_id:task,decision_id:ids.decision.decision,required_option_id:ids.early.option}]);
+ const m=f.model(),s=m.sources,names=preparationOptions(s);
+ const scope=s.scopes.find(r=>r.option_id===ids.early.option);
+ assert.equal(Object.values(names.scopes)[0],'Общий маршрут');
+ assert.match(names.scopes[scope.id],/6 янв.*Вариант 2/);
+ assert.match(preparationTitle(s,ids.decision.decision,ids.early.option),/6 янв.*Вариант 2/);
+ const html=preparationRelations(m,task,true);
+ assert.match(html,/6 янв.*Вариант 2/s);
+ assert.doesNotMatch(html,/Когда переезжаем|Уехать 6 января/);
+});
+
+test('preparation distinguishes choices that start at different times on one day',async t=>{
+ const f=await routeFixture(t);manualRouteDemoScenario(f);
+ const {decisions,scopes}=preparationOptions(f.model().sources);
+ assert.ok(Object.values(decisions).some(n=>/10 янв.*10:00/.test(n)));
+ assert.ok(Object.values(decisions).some(n=>/10 янв.*13:10/.test(n)));
+ assert.equal(new Set(Object.values(scopes)).size,Object.keys(scopes).length);
 });
