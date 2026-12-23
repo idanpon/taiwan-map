@@ -1,6 +1,5 @@
 // Shared by the authenticated site and the isolated MCP Apps card.
 import {transportModes} from './planning-travel.js';
-import {parseDateInput} from './date-picker.js';
 import {fieldNames,valueNames,bookingChangeText} from './planning-change-fields.js';
 import {when} from './planning-presentation.js';
 import {dateLabel} from './planning-model.js';
@@ -63,32 +62,101 @@ export async function applyWithRecovery(call,proposal,acknowledgements=[]){
       let current;
       try{current=await call('proposal_read',{id:proposal.id});}catch(readError){if(readError.status&&readError.status<500)throw readError;}
       if(current?.status==='applied')return current.result;
-      if(attempt===3){const unknown=new Error('Результат пока не подтверждён. Нажмите «Проверить результат» или вернитесь к предложению позже. Не создавайте повторный пакет.');unknown.unknown=true;throw unknown;}
+      if(current&&(current.status!=='ready'||current.version!==args.version||
+          current.preview?.confirmation_token!==args.confirmation_token)){
+        const stale=new Error('Предложение изменилось после отправки.');
+        stale.status=409;
+        throw stale;
+      }
+      if(attempt===3){const unknown=new Error('Связь прервалась. Проверьте, сохранились ли изменения.');unknown.unknown=true;throw unknown;}
       await new Promise(resolve=>setTimeout(resolve,300*2**attempt));
     }
   }
 }
 export function mountAssistant(root,call,{onApplied=()=>{},openLink}={}){
-  let proposal=null,busy=false,confirmed=new Set();
+  let proposal=null,busy=false,confirmed=new Set(),recovery=null;
   const message=node('p','','assistant-message');message.setAttribute('role','status');
   const button=(text,fn,primary=false)=>{const b=node('button',text,primary?'assistant-primary':'');b.type='button';b.addEventListener('click',()=>action(fn));return b;};
   function syncApply(){const b=root.querySelector('[data-confirm-proposal]');if(b)b.disabled=busy||proposal?.preview?.can_apply===false||(proposal?.preview?.acknowledgements||[]).some(a=>!confirmed.has(a.key));}
-  async function action(fn){if(busy)return;busy=true;root.querySelectorAll('button').forEach(b=>b.disabled=true);message.textContent='Проверяем…';try{await fn();}catch(e){message.textContent=e.message+(e.status===409?' Обновите данные и подтвердите новый предпросмотр.':'');message.className='assistant-message assistant-error';}finally{busy=false;root.querySelectorAll('button').forEach(b=>b.disabled=false);syncApply();}}
-  function set(value){if(value.proposal_id&&value.status==='applied')proposal={...proposal,id:value.proposal_id,title:value.title||proposal?.title,status:'applied',preview:proposal?.preview||{labels:value.labels},result:value,review_url:value.review_url||proposal?.review_url};else proposal=value;render();}
-  async function refresh(){set(await call('proposal_read',{id:proposal.id}));}
+  async function action(fn){
+    if(busy)return;
+    busy=true;
+    const controls=()=>root.querySelectorAll('button,input');
+    controls().forEach(b=>b.disabled=true);
+    message.className='assistant-message';
+    message.textContent='Проверяем…';
+    try{
+      await fn();
+    }catch(error){
+      if(error.unknown||error.status===409){
+        recovery=error.unknown?'unknown':'stale';
+        render();
+      }
+      message.textContent=error.status===409
+        ? (fn===preview?'Не удалось обновить данные. Уточните предложение в чате.':'Обновите предпросмотр перед подтверждением.')
+        : error.message;
+      message.className='assistant-message assistant-error';
+    }finally{
+      busy=false;
+      controls().forEach(b=>b.disabled=false);
+      syncApply();
+    }
+  }
+  function set(value){
+    recovery=null;
+    if(value.proposal_id&&value.status==='applied'){
+      const previous=proposal?.id===value.proposal_id?proposal:null;
+      proposal={id:value.proposal_id,title:value.title||previous?.title,status:'applied',preview:previous?.preview,result:value,review_url:value.review_url||previous?.review_url};
+    }else proposal=value;
+    render();
+  }
+  const revision=()=>({id:proposal.id,version:proposal.version});
+  async function preview(){
+    if(recovery==='stale'||proposal.preview?.can_apply===false){
+      // A newer proposal or a receipt can already exist in another chat.
+      const current=await call('proposal_read',{id:proposal.id});
+      if(current.status!=='ready'||current.version!==proposal.version||
+         current.preview.confirmation_token!==proposal.preview?.confirmation_token)return set(current);
+    }
+    set(await call('proposal_preview',revision()));
+  }
+  async function notifyApplied(receipt){
+    try{await onApplied(receipt);}catch{/* The receipt remains valid if chat notification fails. */}
+  }
+  async function checkSaved(){
+    const current=await call('proposal_read',{id:proposal.id});
+    set(current);
+    if(current.status==='applied')await notifyApplied(current.result);
+    else if(current.status==='ready')message.textContent='Сохранение не подтверждено. Проверьте предложение перед повторным применением.';
+  }
+  async function apply(){
+    const receipt=await applyWithRecovery(call,proposal,[...confirmed]);
+    set(receipt);
+    await notifyApplied(receipt);
+  }
   function render(){
     confirmed=new Set();
     root.replaceChildren();message.textContent='';message.className='assistant-message';
     if(!proposal?.id){root.append(node('p','Предложение ещё не подготовлено. Продолжите обсуждение в чате.'));return;}
     const blocked=proposal.status==='ready'&&proposal.preview?.can_apply===false;
-    root.append(node('p',blocked?'Есть конфликт':statusLabels[proposal.status]||proposal.status,'assistant-badge'),node('h2',proposal.title||'Изменения поездки'));
+    const badge=recovery==='unknown'?'Результат неизвестен':recovery==='stale'?'Данные изменились':
+      blocked?'Есть конфликт':statusLabels[proposal.status]||proposal.status;
+    const header=node('div',undefined,'assistant-card-header');
+    header.append(node('p',badge,'assistant-badge'));
+    if(proposal.review_url&&openLink){
+      const link=button('Открыть на сайте',async()=>{await openLink(proposal.review_url);message.textContent='';});
+      link.className='assistant-link';
+      header.append(link);
+    }
+    root.append(header,node('h2',proposal.title||'Изменения поездки'));
     const details=proposal.status==='applied'?proposal.result:proposal.preview;
     const route=Boolean(proposal.planning_commands||proposal.input?.planning_commands||proposal.preview?.domain_changeset||proposal.domain_changeset_id||proposal.result?.schema_version===3);
     const ready=proposal.status==='ready';
-    if(proposal.status==='applied')root.append(node('p','Сервер подтвердил сохранение. Повторное нажатие не создаст дубликатов.','assistant-success'));
+    if(proposal.status==='applied')header.firstChild.classList.add('assistant-success');
+    else if(proposal.status==='cancelled')root.append(node('p','Поездка осталась без изменений.','assistant-muted'));
     else if(route){
-      root.append(node('p',ready?proposal.preview.visibility:'Изменений в общем плане нет.','assistant-muted'));
-      if(blocked)root.append(node('p','Сначала устраните конфликт и обновите предпросмотр.','assistant-error'));
+      if(ready)root.append(node('p',proposal.preview.visibility,'assistant-muted'));
+      if(blocked&&!recovery)root.append(node('p','Уточните изменения в чате или исправьте конфликт в плане.','assistant-error'));
     }
     else root.append(node('p','Места видны публично, если не скрыты. План и заметки доступны только участникам поездки.','assistant-muted'));
     if(details?.changes){
@@ -129,15 +197,21 @@ export function mountAssistant(root,call,{onApplied=()=>{},openLink}={}){
         root.append(fold);
       }
     }else if(route&&proposal.status==='draft'){
-      root.append(node('p','Откройте предпросмотр, чтобы проверить изменения маршрута и подготовки.'));
-    }else if(proposal.operations&&!route){const list=node('ul');for(const op of proposal.operations)list.append(node('li',`${op.data?.name||op.data?.title||'Изменение записи'} — ${op.reason}`));root.append(list,node('p','Черновик сохранён лично для вас. На карту ничего не добавлено.'));}
-    const actions=node('div',undefined,'assistant-actions');
-    if(ready){
+      root.append(node('p','План пока не изменился. Уточнить детали можно в чате.'));
+    }else if(proposal.status==='draft'&&proposal.operations&&!route){const list=node('ul');for(const op of proposal.operations)list.append(node('li',`${op.data?.name||op.data?.title||'Изменение записи'} — ${op.reason}`));root.append(list,node('p','Черновик сохранён лично для вас. На карту ничего не добавлено.'));}
+    if(!ready&&proposal.status!=='draft'){
+      root.append(message);
+      return;
+    }
+    const actions=node('div',undefined,'assistant-actions assistant-decisions');
+    if(blocked&&!recovery){
+      for(const ack of proposal.preview.acknowledgements||[])root.append(node('p',ack.label,'assistant-warning'));
+    }else if(ready&&!recovery){
       const groups=proposal.preview.acknowledgement_groups??
         (proposal.preview.acknowledgements||[]).map(ack=>({keys:[ack.key],details:[],label:ack.label}));
       for(const group of groups){
-        const label=node('label',undefined,'assistant-warning'),input=node('input');input.type='checkbox';
         for(const text of group.details)root.append(node('p',text));
+        const label=node('label',undefined,'assistant-warning'),input=node('input');input.type='checkbox';
         input.addEventListener('change',()=>{
           for(const key of group.keys)input.checked?confirmed.add(key):confirmed.delete(key);
           syncApply();
@@ -145,67 +219,23 @@ export function mountAssistant(root,call,{onApplied=()=>{},openLink}={}){
         label.append(input,document.createTextNode(group.label));root.append(label);
       }
     }
-    if(!['applied','cancelled'].includes(proposal.status)){
-      if(proposal.status==='ready'){const b=button('Подтвердить изменения',async()=>{const receipt=await applyWithRecovery(call,proposal,[...confirmed]);set(receipt);try{await onApplied(receipt);}catch{/* A chat notification is not the write receipt. */}},true);b.dataset.confirmProposal='';actions.append(b);}
-      actions.append(button(proposal.status==='ready'?'Обновить предпросмотр':'Проверить и показать',async()=>set(await call('proposal_preview',{id:proposal.id,version:proposal.version})),proposal.status==='draft'));
-      actions.append(button(route?'Как изменить':'Изменить',edit),button('Оставить черновиком',async()=>set(await call('proposal_draft',{id:proposal.id,version:proposal.version}))),button('Отменить предложение',async()=>set(await call('proposal_cancel',{id:proposal.id,version:proposal.version}))));
+    if(recovery==='unknown'){
+      actions.append(button('Проверить сохранение',checkSaved,true));
+    }else{
+      if(blocked||recovery==='stale'){
+        actions.append(button('Обновить предпросмотр',preview,true));
+      }else if(ready){
+        const confirm=button('Подтвердить изменения',apply,true);
+        confirm.dataset.confirmProposal='';
+        actions.append(confirm);
+      }else actions.append(button('Показать изменения',preview,true));
+      if(ready)actions.append(button('Оставить черновиком',async()=>set(await call('proposal_draft',revision()))));
+      const cancel=button('Отменить предложение',async()=>set(await call('proposal_cancel',revision())));
+      if(ready)cancel.className='assistant-quiet';
+      actions.append(cancel);
     }
-    actions.append(button('Проверить результат',refresh));root.append(actions,message);
+    root.append(message,actions);
     syncApply();
-    if(proposal.review_url&&openLink){const link=button('Открыть на сайте',()=>openLink(proposal.review_url));root.append(link);}
-  }
-  async function edit(){
-    if(proposal.input?.planning_commands||proposal.planning_commands){message.textContent='Уточните изменения в чате или оставьте этот пакет черновиком и внесите правки в плане. После правки нужен новый предпросмотр.';return;}
-    const context=await call('trip_read',{}),input=structuredClone(proposal.input),form=node('form');
-    const field=(parent,label,value,type='text')=>{
-      const wrap=node('label',label),control=node('input');
-      control.type='text';
-      control.value=type==='date'&&value?value.split('-').reverse().join('.'):value??'';
-      if(type==='date'){control.placeholder='ДД.ММ.ГГГГ';control.inputMode='numeric';}
-      wrap.append(control);parent.append(wrap);return control;
-    };
-    const title=field(form,'Название предложения',input.title);title.maxLength=160;
-    const edits=[];
-    for(const op of input.operations){
-      const box=node('fieldset'),legend=node('legend',op.data?.name||op.data?.title||op.reason);box.append(legend);
-      const include=field(box,'Включить в пакет',null,'checkbox');include.checked=true;
-      const update={op,include};
-      if(op.data?.title!==undefined)update.title=field(box,'Название',op.data.title);
-      if(op.data&&op.kind.startsWith('plan.')){
-        const current=context.planning.items.find(i=>i.id===op.id)||{};
-        // Exact time editing needs a timezone-aware form in the calendar.
-        const values={...current,...op.data};
-        if(!values.starts_at&&!values.ends_at){for(const k of ['date_start','date_end'])update[k]=field(box,names[k],values[k],'date');}
-        else box.append(node('p','Точное время и часовой пояс можно уточнить в чате.','assistant-muted'));
-      }
-      if(['place.create','place.visibility'].includes(op.kind)){update.hidden=field(box,'Скрыть место с публичной карты',null,'checkbox');update.hidden.checked=Boolean(op.hidden);}
-      if(op.kind==='place.state'){
-        const label=node('label','Статус места'),select=node('select'),p=context.places.find(p=>p.id===op.id);
-        const none=node('option','Без статуса');none.value='';select.append(none);
-        for(const s of context.statuses.filter(s=>!s.archived)){const option=node('option',s.label);option.value=s.id;select.append(option);}
-        select.value=Object.hasOwn(op.data,'status_id')?op.data.status_id||'':p?.status_id||'';label.append(select);box.append(label);update.status=select;
-      }
-      box.append(node('p',op.reason,'assistant-muted'));form.append(box);edits.push(update);
-    }
-    const buttons=node('div',undefined,'assistant-actions');
-    buttons.append(button('Сохранить и проверить',async()=>{
-      const operations=edits.filter(e=>e.include.checked).map(e=>{
-        const op=e.op;
-        if(e.title)op.data.title=e.title.value;
-        for(const k of ['date_start','date_end'])if(e[k]){
-          const date=parseDateInput(e[k].value);
-          if(date===null)throw Error('Укажите дату в формате ДД.ММ.ГГГГ.');
-          op.data[k]=date||null;
-        }
-        if(e.hidden)op.hidden=e.hidden.checked;
-        if(e.status)op.data.status_id=e.status.value||null;
-        return op;
-      });
-      if(!operations.length)throw new Error('Оставьте хотя бы одно изменение или отмените предложение.');
-      const saved=await call('proposal_save',{id:proposal.id,version:proposal.version,title:title.value,operations,uncertainties:input.uncertainties});
-      set(saved);set(await call('proposal_preview',{id:saved.id,version:saved.version}));
-    },true),button('Вернуться без изменений',async()=>render()));
-    form.addEventListener('submit',e=>e.preventDefault());form.append(buttons,message);root.replaceChildren(node('h2','Уточнить предложение'),node('p','После правки потребуется новый предпросмотр и подтверждение. Зависимые записи должны оставаться в пакете.','assistant-muted'),form);
   }
   return {set};
 }

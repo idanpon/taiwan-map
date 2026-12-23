@@ -234,6 +234,23 @@ test('recovery checks durable receipt before retry and does not retry validation
   let count=0;await assert.rejects(applyWithRecovery(async()=>{count++;const e=new Error('Changed');e.status=409;throw e;},p));assert.equal(count,1);
 });
 
+test('recovery stops sending the previous confirmation when another chat has changed the proposal',async()=>{
+  const ready={id:crypto.randomUUID(),version:1,status:'ready',preview:{confirmation_token:'a'.repeat(48)}};
+  for(const current of [{...ready,status:'draft',preview:null},{...ready,status:'cancelled'},
+      {...ready,version:2},{...ready,preview:{confirmation_token:'b'.repeat(48)}}]){
+    const calls=[];
+    await assert.rejects(applyWithRecovery(async(name,args)=>{
+      calls.push(name);
+      if(name==='proposal_read'){
+        assert.deepEqual(args,{id:ready.id});
+        return current;
+      }
+      throw new Error('Response lost');
+    },ready),error=>error.status===409);
+    assert.deepEqual(calls,['proposal_apply','proposal_read']);
+  }
+});
+
 test('feature is off by default; read-only grants cannot save and expiry is enforced',async t=>{
   const f=await fixture(t),g=await f.grant('alice',{scope:'trip:read'});
   const empty={...f.env,ASSISTANT_USER_IDS:'[]',ASSISTANT_REDIRECT_URIS:'[]'};
