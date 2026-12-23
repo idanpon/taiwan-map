@@ -1,5 +1,5 @@
 import {preparationStates} from './route-preparation-view.js';
-import {preparationOptions,activationLabels} from './route-preparation-options.js';
+import {preparationOptions,activationLabels,taskEditorFeatures} from './route-preparation-options.js';
 import {zoneOptions} from './planning-time-ui.js';
 import {validClock} from './trip-timezones.js';
 import {reviewTicketTime} from './route-ticket-timing.js';
@@ -124,9 +124,27 @@ export function createRouteEditors(ctx){
    return true;
   }
   if(action==='exclude-placement'||action==='include-placement')return stage(one('set_participation','placements',id,{participation:action==='include-placement'?'included':'excluded'}),action==='include-placement'?'Вернуть пункт в маршрут':'Исключить пункт; сохранить брони');
-  if(action==='task-state'){const i=row('items',id);return edit('Состояние задачи',select('state','Состояние',preparationStates,i.state),v=>one('set_task_state','items',id,{state:v.state}),'item:'+id);}
+  if(action==='task-state'){
+   const i=row('items',id),states={...preparationStates};
+   if(!taskEditorFeatures.markInProgress)delete states.in_progress;
+   const current=Object.hasOwn(states,i.state);
+   const fields=current?select('state','Состояние',states,i.state):
+    '<p class="route-caption">Сейчас · '+esc(preparationStates[i.state])+'</p>'+
+    select('state','Новое состояние',{'':'Выберите состояние…',...states});
+   return edit('Состояние задачи',fields,v=>{
+    if(!Object.hasOwn(states,v.state))throw Error('Выберите состояние задачи.');
+    return one('set_task_state','items',id,{state:v.state});
+   },'item:'+id);
+  }
   if(action==='new-need'||action==='edit-need')return editNeed(action==='edit-need'?id:null,action==='new-need'?id:null);
-  if(action==='prepare-need'){const n=row('needs',id);return edit('Подготовка потребности',input('title','Название задачи','Подготовить: '+n.label)+choose('task_id','Или связать существующую задачу','items',t=>live(t)&&t.kind==='task')+check('as_result','Выполнение задачи само является результатом потребности',n.kind==='task_result'),v=>[{key:'prepare',type:'ensure_preparation',need_id:id,expected_version:n.version,data:{title:v.title},...(v.task_id?{task_id:v.task_id}:{}),as_result:Boolean(v.as_result)}],'need:'+id);}
+  if(action==='prepare-need'){
+   const n=row('needs',id),result=n.kind==='task_result';
+   return edit('Подготовка потребности',input('title','Название задачи','Подготовить: '+n.label)+
+    choose('task_id','Или связать существующую задачу','items',t=>live(t)&&t.kind==='task')+
+    (taskEditorFeatures.specialLinks?check('as_result','Выполнение задачи само является результатом потребности',result):''),
+    v=>[{key:'prepare',type:'ensure_preparation',need_id:id,expected_version:n.version,data:{title:v.title},
+     ...(v.task_id?{task_id:v.task_id}:{}),as_result:taskEditorFeatures.specialLinks?Boolean(v.as_result):result}],'need:'+id);
+  }
   if(action==='need-lifecycle')return edit('Актуальность потребности',select('lifecycle','Состояние',{active:'Требуется',retired:'Больше не требуется',waived:'Осознанно отказались'},row('needs',id).lifecycle),v=>one('set_need_lifecycle','needs',id,{lifecycle:v.lifecycle}),'need:'+id);
   if(action==='bind-service')return edit('Связать билет / бронь',choose('service_id','Услуга','services')+input('allocated_units','Использовать единиц','','number','min="1"')+select('use_mode','Использование',{exclusive:'Одно использование',shared:'Многоразовое'},'exclusive')+check('verify_place','Проверено: текстовые места совпадают с пунктом (если нет точек)'),v=>[{key:'bind',type:'set_need_service',expected_version:0,need_id:id,service_id:v.service_id,data:{allocated_units:v.allocated_units?Number(v.allocated_units):null,use_mode:v.use_mode,verify_place:Boolean(v.verify_place)}}],'need:'+id);
   if(action==='exchange-unavailable'){
@@ -191,7 +209,7 @@ export function createRouteEditors(ctx){
   if(action==='link-place'||action==='service-place')return edit('Связать место',choose('place_id','Место на карте','places')+input('label_snapshot','Или название, если точки пока нет')+select('role','Роль',{visit:'Посещение',lodging:'Жильё',departure:'Отправление',arrival:'Прибытие',reference:'Справочно'},action==='service-place'?{stay:'lodging',transport:'departure'}[row('services',id).kind]||'visit':{stay:'lodging',transport:'departure'}[row('items',row('placements',id).item_id).kind]||'visit')+(action==='link-place'?select('selection','Выбор',{chosen:'Выбрано',candidate:'Кандидат'},'chosen'):''),v=>[{key:'place',type:action==='link-place'?'link_place':'set_service_place',expected_version:0,...(action==='link-place'?{placement_id:id}:{service_id:id}),data:{place_id:v.place_id||null,role:v.role,...(v.label_snapshot?{label_snapshot:v.label_snapshot}:{}),...(action==='link-place'?{selection:v.selection}:{})}}],(action==='link-place'?'placement:':'service:')+id);
   if(action==='unlink-place')return stage(one('unlink_place','placement_places',id),'Убрать связь с местом');
   if(action==='unlink-domain'){const [collection,linkId]=id.split(':'),types={need_tasks:'need_task',need_targets:'need_target',need_services:'need_service',task_prerequisites:'prerequisite',need_task_results:'task_result',service_tasks:'service_task',need_decision_results:'decision_result',decision_prerequisites:'decision_prerequisite'};if(types[collection])return stage(one('remove_'+types[collection],collection,linkId),'Убрать связь; сохранить записи');}
-  if(action==='task-scope'||action==='need-scope'){
+  if((action==='task-scope'&&taskEditorFeatures.manualScope)||action==='need-scope'){
    const task=action==='task-scope',r=row(task?'items':'needs',id);
    const scopes={'':'Выберите…',...preparationOptions(sources()).scopes};
    return edit('Область подготовки',select('scope_id','Область',scopes,task?r.activation_scope_id:r.scope_id)+
@@ -207,28 +225,32 @@ export function createRouteEditors(ctx){
   if(action==='reset-transition')return stage(one('remove_transition_override','transition_overrides',id),'Вернуть запас по прямой дистанции');
   if(action==='time-link')return edit('Временная связь',choose('to_placement_id','Какой пункт должен идти после этого','placements',p=>live(p)&&p.id!==id)+input('minimum_minutes','Минимум между окончанием и началом, мин',0,'number','min="0"'),v=>[{key:'link',type:'set_time_link',from_placement_id:id,to_placement_id:v.to_placement_id,expected_version:0,data:{minimum_minutes:Number(v.minimum_minutes)}}],'placement:'+id);
   if(action==='task-links'||action==='need-links'){
-   const task=action==='task-links',s=sources(),decisions=preparationOptions(s).decisions;
-   const relations=task?{prerequisite:'Зависит от задачи',decision_prerequisite:'Зависит от решения',task_result:'Результат для потребности'}:
-    {target:'Ещё один пункт',decision_result:'Результат решения'};
-   const results=options('needs',n=>live(n)&&n.kind==='task_result');
-   const fields=task?
-    choose('required_task_id','Требуемая задача','items',t=>live(t)&&t.kind==='task'&&t.id!==id)+
-    select('need_id','Потребность',{'':Object.keys(results).length?'Выберите…':'Нет подходящих потребностей',...results}):
-    choose('placement_id','Пункт','placements');
-   return edit(task?'Зависимости подготовки':'Связи потребности',select('relation','Вид связи',relations)+fields+
-    select('decision_id','Выбор в маршруте',{'':'Выберите…',...decisions})+
-    select('required_option_id','Конкретный вариант (необязательно)',{'':'Любой вариант'}),v=>{
-     const link={key:'link',type:v.relation==='target'?'set_need_target':'set_'+v.relation,expected_version:0,
+   const task=action==='task-links',simple=task&&!taskEditorFeatures.specialLinks;
+   const required=task?choose('required_task_id',simple?'Зависит от задачи':'Требуемая задача','items',t=>live(t)&&t.kind==='task'&&t.id!==id):'';
+   const results=task&&!simple?options('needs',n=>live(n)&&n.kind==='task_result'):{};
+   let fields=required;
+   if(!simple){
+    const relations=task?{prerequisite:'Зависит от задачи',decision_prerequisite:'Зависит от решения',task_result:'Результат для потребности'}:
+     {target:'Ещё один пункт',decision_result:'Результат решения'};
+    fields=select('relation','Вид связи',relations)+(task?
+     required+select('need_id','Потребность',{'':Object.keys(results).length?'Выберите…':'Нет подходящих потребностей',...results}):
+     choose('placement_id','Пункт','placements'))+
+     select('decision_id','Выбор в маршруте',{'':'Выберите…',...preparationOptions(sources()).decisions})+
+     select('required_option_id','Конкретный вариант (необязательно)',{'':'Любой вариант'});
+   }
+   return edit(task?'Зависимости подготовки':'Связи потребности',fields,v=>{
+     const relation=simple?'prerequisite':v.relation;
+     const link={key:'link',type:relation==='target'?'set_need_target':'set_'+relation,expected_version:0,
       ...(task?{task_id:id}:{need_id:id})};
-     if(v.relation==='prerequisite'){
+     if(relation==='prerequisite'){
       if(!v.required_task_id)throw Error('Выберите задачу, от которой зависит эта.');
       return [{...link,required_task_id:v.required_task_id,data:{}}];
      }
-     if(v.relation==='task_result'){
+     if(relation==='task_result'){
       if(!v.need_id)throw Error(Object.keys(results).length?'Выберите потребность.':'В плане нет потребностей, которые закрываются выполнением задачи.');
       return [{...link,need_id:v.need_id,data:{}}];
      }
-     if(v.relation==='target'){
+     if(relation==='target'){
       if(!v.placement_id)throw Error('Выберите пункт маршрута.');
       return [{...link,placement_id:v.placement_id,data:{}}];
      }

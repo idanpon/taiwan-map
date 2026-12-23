@@ -215,7 +215,9 @@ button.planning-date-action>span { text-decoration: underline; text-decoration-s
 .planning-form textarea { min-height: 90px; resize: vertical; }
 .planning-form .form-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--ui-space-3); }
 .planning-item-dates .form-columns:has(>[data-period-field][hidden]) { grid-template-columns: minmax(0,1fr); }
-.planning-form .form-columns label { margin-block: var(--ui-space-2); }
+/* Only the older flex columns use bottom alignment. In a grid the same
+   justify-content would push dates and time fields to the right. */
+.planning-form:where(:not(.route-form)) .form-columns label { display: flex; flex-direction: column; justify-content: flex-end; margin-block: var(--ui-space-2); }
 .planning-form label.inline-check,.planning-form .linked-options label { display: flex; align-items: center; gap: var(--ui-space-2); }
 .planning-form :is(.inline-check,.linked-options) input[type=checkbox] { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--ui-accent); }
 .planning-form .ui-fieldset>label:first-of-type { margin-top: var(--ui-space-2); }
@@ -227,9 +229,11 @@ button.planning-date-action>span { text-decoration: underline; text-decoration-s
 .planning-form .ui-field-group:not(.ui-date-field) { margin-top: var(--ui-space-2); }
 .planning-form .ui-date-control { margin-block: var(--ui-space-2); }
 .reminder-form select.ui-field { height: var(--ui-control); }
-.reminder-form [data-personal-fields] input[type=time] { min-height: calc(var(--ui-control) + 2px); }
+/* The calendar button sits inside the two borders of the date field. */
+.planning-form .form-columns:has(.ui-date-control) > label > input:is([type=time],[inputmode=numeric]) {
+ min-height: calc(var(--ui-control) + 2px);
+}
 .planning-form .ui-date-control label { margin: 0 0 var(--ui-space-2); }
-.planning-form .form-columns label { display: flex; flex-direction: column; justify-content: flex-end; }
 @media(min-width:721px) {
  .planning-page.app-active { overflow: hidden; overscroll-behavior-x: none; }
  .planning-page #application { height: 100dvh; min-height: 0; }

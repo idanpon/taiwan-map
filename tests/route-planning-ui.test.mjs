@@ -792,3 +792,29 @@ test('preparation distinguishes choices that start at different times on one day
  assert.ok(Object.values(decisions).some(n=>/10 янв.*13:10/.test(n)));
  assert.equal(new Set(Object.values(scopes)).size,Object.keys(scopes).length);
 });
+
+test('v1 offers only a task prerequisite and keeps existing task state without a silent reset',async t=>{
+ const f=await routeFixture(t);
+ const {a,b}=f.write(['a','b'].map(key=>({key,type:'create_item',data:{kind:'task',title:'Задача '+key}})));
+ const id=a.item;
+ let form;
+ const editors=createRouteEditors({getModel:f.model,showForm:(_,html)=>{form=html;}});
+ const settings=edit=>detail(f.model(),'item',id,edit).html;
+ assert.doesNotMatch(settings(true),/data-route-action="task-scope"/);
+ assert.match(settings(true),/data-route-action="task-links"/);
+ assert.doesNotMatch(settings(false),/data-route-action="task-(?:state|scope|links)"/);
+ await editors.handle('task-links',id);
+ assert.match(form,/Зависит от задачи/);
+ assert.match(form,new RegExp(b.item));
+ assert.doesNotMatch(form,new RegExp(id));
+ assert.doesNotMatch(form,/name="(?:relation|need_id|decision_id|required_option_id)"/);
+ await editors.handle('task-state',id);
+ assert.doesNotMatch(form,/value="in_progress"/);
+ assert.match(form,/value="open" selected/);
+ f.write([f.change('items',id,'set_task_state',{state:'in_progress'})]);
+ await editors.handle('task-state',id);
+ assert.match(form,/Сейчас · В работе/);
+ assert.match(form,/value="" selected>Выберите состояние/);
+ assert.doesNotMatch(form,/value="in_progress"|value="open" selected/);
+ assert.equal(f.row('items',id).state,'in_progress');
+});

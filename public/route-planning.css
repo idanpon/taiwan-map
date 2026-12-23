@@ -276,7 +276,9 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .preparation-badges { display:flex; gap:6px; flex-wrap:wrap; margin:0 0 16px; }
 .route-form { display:grid; gap:16px; }
 .route-form .route-restore-fields { display:grid; gap:var(--ui-space-1); min-inline-size:0; }
-.route-form>label,.route-form .form-columns>label { display:grid; gap:6px; margin:0; font-size:13px; line-height:1.5; }
+.route-form>label,.route-form .form-columns>label,.route-form [data-route-date-field] label {
+ display:grid; grid-template-columns:minmax(0,1fr); gap:6px; margin:0; font-size:13px; line-height:1.5;
+}
 .route-form .inline-check { display:flex; align-items:flex-start; gap:10px; }
 .route-form .inline-check input { flex:none; margin:3px 0 0; }
 .route-form .form-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
@@ -338,8 +340,7 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-discard .route-actions { display:grid; gap:var(--ui-space-2); margin-bottom:0; }
 .route-discard .route-button { width:100%; justify-content:center; text-align:center; }
 .route-form [data-route-date-field] { display:grid; gap:8px; }
-.route-form [data-route-date-field] .ui-date-control { margin:0; }
-.route-form [data-route-date-field] label { display:grid; gap:5px; }
+.route-form [data-route-date-field] .ui-date-control { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; margin:0; }
 .route-ticket-management { padding-block:8px; }
 .route-ticket-management .route-actions { margin:4px 0 0; }
 .route-file-preview { width:min(920px,calc(100% - 24px)); }
@@ -549,7 +550,6 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
  .route-dialog-identity { padding-right:44px; }
  .route-dialog-toolbar:has([data-route-back]:not([hidden])) { min-height:44px; }
 }
-.route-form .form-columns>label { grid-template-columns:minmax(0,1fr); justify-content:stretch; margin-block:0; }
 .route-form .ui-field { margin-top:0; }
 .route-sheet .route-actions>.ui-button--primary { width:auto; }
 .route-ticket-time .form-columns:not(:has(>:is(label,[data-route-date-field]):not([hidden])~:is(label,[data-route-date-field]):not([hidden]))) { grid-template-columns:minmax(0,1fr); }
