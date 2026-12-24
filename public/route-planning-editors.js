@@ -104,7 +104,7 @@ export function createRouteEditors(ctx){
  async function handle(action,id='',draftTime=null){
   if(action==='new')return edit('Новая запись',newItemFields(getUsers(),options('places'),model().trip?.timezone||'Asia/Taipei'),createItemCommands);
   if(action==='edit-item'){
-   let base=row('items',id);
+   let base=row('items',id),requiresReview=false;
    const after=getReturn?.()||'item:'+id;
    const title=base.kind==='transport'?'Изменить переезд':'Название и заметка';
    const f=showForm(title,form(metadataFields(base,getUsers(),{assignee:base.kind==='task'}),'Сохранить',{cancel:true}),async f=>{
@@ -122,11 +122,11 @@ export function createRouteEditors(ctx){
      for(const el of f.elements){
       if(el.name&&Object.hasOwn(next,el.name)&&!Object.hasOwn(data,el.name))el.value=next[el.name]??'';
      }
+     // Closing the comparison must not turn a retry into a silent overwrite.
+     if(next.version!==base.version)requiresReview=true;
      base=next;
     };
-    f.inert=true;
-    try{await stage(one('edit_item','items',id,{data,expected_version:base.version}),title,after,{refreshForm,direct:data.transport?false:'simple'});}
-    finally{f.inert=false;}
+    await stage(one('edit_item','items',id,{data,expected_version:base.version}),title,after,{refreshForm,direct:data.transport||requiresReview?false:'simple'});
    },{hasChanges:f=>Object.keys(editedMetadata(base,values(f))).length>0});
    f?.addEventListener('change',event=>{
     if(!['priority','assignee_id'].includes(event.target.name))return;
