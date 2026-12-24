@@ -291,6 +291,27 @@ test('new choice preview matches saved placements including an archived alternat
  assert.equal(f.row('services',ids.museumTicket.service).state,'confirmed');
 });
 
+test('a shared-only working option explains the unused ticket once, without losing the booking confirmation',async t=>{
+ const f=await routeFixture(t),ids=manualRouteDemoScenario(f),id=ids.morningChoice.decision;
+ const added=f.write(addRouteOptionCommands(f.model().sources,id)).newoption;
+ const model=f.model(),titles=[];
+ const editor=createRouteChoiceEditor({getModel:()=>model,stage:(commands,title)=>{titles.push(title);return commands;}});
+ const commands=editor.handle('working',id+':'+added.option);
+ editor.handle('working',ids.overflowChoice.decision+':'+ids.overflowOption2.option);
+ assert.deepEqual(titles,['Оставить только общие пункты','Оставить время свободным']);
+ const draft=f.preview(commands);
+ assert.equal(draft.preview.allowed_acknowledgements.length,1);
+ f.apply(draft);
+ const s=f.model().sources;
+ const {html,bookings,explainedTickets}=changeSummary(draft.preview,s,model);
+ assert.deepEqual([...explainedTickets],[ids.museumTicket.service]);
+ assert.deepEqual(bookings,[]);
+ assert.match(html,/Прежний билет останется действующим[^]*Подходит для варианта 1/);
+ assert.equal(html.match(/Вход в Музей изящных искусств/g).length,1);
+ assert.doesNotMatch(html,/Билет останется в реестре/);
+ assert.equal(f.row('services',ids.museumTicket.service).state,'confirmed');
+});
+
 test('choice composition distinguishes a shared-only branch and sorts the other visits by start',async t=>{
  const f=await routeFixture(t),ids=manualRouteDemoScenario(f),id=ids.morningChoice.decision;
  f.write(addRouteOptionCommands(f.model().sources,id));

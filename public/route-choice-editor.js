@@ -6,7 +6,7 @@ import {routeOptionName,routeOptions} from './planning-presentation.js';
 import {itemAppearance,routeIssueList} from './route-ui.js';
 import {input,form,values,check,formPreview} from './route-planning-forms.js';
 import {variantTargetList} from './route-variant-targets.js';
-import {addRouteOptionCommands,choiceRanges,routeInterval,routeChoiceContext,moveRouteCommands,newChoiceCommands} from './route-choice-actions.js';
+import {addRouteOptionCommands,routeInterval,routeChoiceContext,moveRouteCommands,newChoiceCommands} from './route-choice-actions.js';
 import {ticketTimeReviewFields,ticketTimeCommands,initTicketTimeReview} from './route-ticket-timing.js';
 import {openStayEditor} from './route-stay-editor.js';
 import {civil,validClock} from './trip-timezones.js';
@@ -235,10 +235,10 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
   if(action==='working'){
    const [decision,option_id]=id.split(':'),d=byId(s,'decisions',decision);
    const scope=activeRows(s,'scopes').find(sc=>sc.option_id===option_id);
-   const shared=choiceRanges(s).find(c=>c.decision.id===decision)?.sharedIds;
+   const {sharedIds:shared,common}=choiceContents(s,decision);
    const empty=!activeRows(s,'placements').some(q=>q.scope_id===scope?.id&&q.participation==='included'&&!shared?.has(q.item_id));
    return stage([{key:'working',type:'choose_working',id:decision,option_id,expected_version:d.version,manual_route:true,...(empty?{allow_empty:true}:{})}],
-    empty?'Оставить время свободным':'Сделать рабочим','route-decision:'+decision);
+    !empty?'Сделать рабочим':common.length?'Оставить только общие пункты':'Оставить время свободным','route-decision:'+decision);
   }
   if(!p||!isEditable(routeItem(s,p)))return false;
   const openPlacement=()=>routeDateSource(s,p,routeContext);

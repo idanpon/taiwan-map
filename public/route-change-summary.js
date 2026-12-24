@@ -147,10 +147,12 @@ export function changeSummary(preview,sources,beforeModel){
  }
  const choiceChanges=preview.changes.filter(c=>c.collection==='decisions');
  const afterModel={sources,evaluated_at:beforeModel?.evaluated_at};
+ const explainedTickets=new Set();
  const newTaskDescription=id=>{
-  const followUp=sources.service_tasks.some(l=>l.archived_at==null&&l.task_id===id&&
-   sources.services.some(service=>service.id===l.service_id&&service.state==='confirmed'&&service.route_disposition==='follow_up'));
-  const result=followUp?'Прежний билет останется действующим. Появится задача':'Появится задача';
+  const followUp=sources.services.filter(service=>service.state==='confirmed'&&service.route_disposition==='follow_up'&&
+   sources.service_tasks.some(l=>l.archived_at==null&&l.task_id===id&&l.service_id===service.id));
+  if(choiceChanges.length)for(const service of followUp)if(service.kind!=='stay')explainedTickets.add(service.id);
+  const result=followUp.length?'Прежний билет останется действующим. Появится задача':'Появится задача';
   return [result,...followUpHints(afterModel,id).map(h=>[h.context,h.when,h.label].filter(Boolean).join(' · '))].join('. ');
  };
  const ticketTasks=preview.changes.filter(c=>c.collection==='items'&&!c.before&&['open','in_progress'].includes(c.after?.state))
@@ -160,11 +162,12 @@ export function changeSummary(preview,sources,beforeModel){
  const stayTasks=preview.changes.filter(c=>c.collection==='items'&&!c.before&&c.after?.state==='open'&&
   sources.service_tasks.some(l=>l.archived_at==null&&l.task_id===c.id&&l.stay_followup_json))
   .map(c=>({title:c.after.title,description:newTaskDescription(c.id),tone:'warning',symbol:'bed-double'}));
- const unusedTickets=choiceChanges.length?(preview.route_impact?.bookings||[]).filter(b=>b.needs_action&&
+ const bookings=(preview.route_impact?.bookings||[]).filter(b=>!explainedTickets.has(b.service_id));
+ const unusedTickets=choiceChanges.length?bookings.filter(b=>b.needs_action&&
   !sources.services.some(service=>service.id===b.service_id&&service.kind==='stay')).map(b=>({
   title:labelFor(sources,'service',b.service_id),description:'Билет останется в реестре',symbol:'archive'
  })):[];
- return {html:services+shifts+stays.html+ticketUseSummary([...outcomes,...exchangeTasks,...ticketTasks,...stayTasks,...unusedTickets]),stayDatePlacements:stays.placementIds};
+ return {html:services+shifts+stays.html+ticketUseSummary([...outcomes,...exchangeTasks,...ticketTasks,...stayTasks,...unusedTickets]),stayDatePlacements:stays.placementIds,explainedTickets,bookings};
 }
 
 function itinerarySection(title,rows,items,{empty='Время останется свободным.',contents,finished=false}={}){
