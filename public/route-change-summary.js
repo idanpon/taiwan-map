@@ -1,10 +1,49 @@
 import {followUpHints} from './route-ticket-summary.js';
 import {ticketUseSummary} from './route-ticket-review.js';
-import {compactWhen} from './route-time.js';
+import {constraintLabels,constraintText,compactWhen} from './route-time.js';
+import {transportInfo} from './route-transport.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {labelFor,serviceStateLabels,routeOptions,routeOptionName} from './planning-presentation.js';
 import {nightRanges,nightLabel,plannedNights} from './planning-stay-nights.js';
 import {routeIcon as icon,iconBadge,pill,pills,itemAppearance} from './route-ui.js';
+
+// Filter only the route dialog. Server commands and the conflict comparison retain the full records.
+export function routeChangeFields(c,s){
+ const fields=c.fields.filter(k=>{
+  if(['completion_snapshot_json','coordinate_snapshot_json','commitment'].includes(k))return false;
+  if(c.action!=='create')return true;
+  const v=c.after[k];
+  if(v==null||v===''||v==='[]'||k==='sort_order'||k==='order_key')return false;
+  if(k==='label_snapshot'&&c.after.place_id&&s?.places?.some(p=>p.id===c.after.place_id&&p.name===v))return false;
+  if(k==='fixed_external'&&!v||k==='origin'&&v==='manual')return false;
+  if(k==='event_timezone'&&!c.after.starts_at&&!c.after.ends_at)return false;
+  if(c.entity==='items'&&k==='activation_scope_id'&&c.after.kind!=='task')return false;
+  if(c.entity==='placements'&&['start_timezone','end_timezone'].includes(k)&&c.after.precision==='unscheduled')return false;
+  return true;
+ });
+ return {...c,fields};
+}
+const changeTerms={
+ role:{lodging:'Жильё',arrival:'Прибытие',departure:'Отправление',reference:'Справочно',visit:'Посещение'},
+ location_state:{chosen:'Выбрано',candidates:'Есть кандидаты',unspecified:'Не указано'},
+ action:{review:'Проверить билет или бронь',cancel:'Отмена',exchange:'Обмен'},
+ relation:{produce:'Обеспечивает выполнение требования',finish_before_start:'Следующий пункт начинается после окончания первого'},
+ priority:{high:'Высокий',low:'Низкий',critical:'Срочный'},
+ kind:constraintLabels,
+ state:{closed:'Закрыто'},
+ part_of_day:{morning:'Утро',afternoon:'День',evening:'Вечер',night:'Ночь'}
+};
+export function routeChangeValue(key,v){
+ if(key==='values_json')return constraintText(JSON.parse(v));
+ if(key==='transport_json'){
+  const t=transportInfo({transport_json:v});
+  return [t.label,t.number,t.departure,t.arrival,...t.stops].filter(Boolean).join(' · ');
+ }
+ if(key==='fixed_external')return v?'Да':'Нет';
+ if(key==='source_urls'&&typeof v==='string'&&v.startsWith('['))return JSON.parse(v).join(', ')||'—';
+ const names=changeTerms[key];
+ if(names&&Object.hasOwn(names,v))return names[v];
+}
 
 const rangesText=days=>nightRanges(days).map(nightLabel).join(', ');
 export function bookingImpactText(booking,s){
@@ -107,8 +146,12 @@ export function changeSummary(preview,sources,beforeModel){
  }
  const choiceChanges=preview.changes.filter(c=>c.collection==='decisions');
  const afterModel={sources,evaluated_at:beforeModel?.evaluated_at};
- const newTaskDescription=id=>['Появится задача',...followUpHints(afterModel,id).map(h=>
-  [h.context,h.when,h.label].filter(Boolean).join(' · '))].join('. ');
+ const newTaskDescription=id=>{
+  const followUp=sources.service_tasks.some(l=>l.archived_at==null&&l.task_id===id&&
+   sources.services.some(service=>service.id===l.service_id&&service.state==='confirmed'&&service.route_disposition==='follow_up'));
+  const result=followUp?'Прежний билет останется действующим. Появится задача':'Появится задача';
+  return [result,...followUpHints(afterModel,id).map(h=>[h.context,h.when,h.label].filter(Boolean).join(' · '))].join('. ');
+ };
  const ticketTasks=preview.changes.filter(c=>c.collection==='items'&&!c.before&&['open','in_progress'].includes(c.after?.state))
   .filter(c=>sources.needs.some(n=>n.purchase_task_id===c.id)||sources.services.some(service=>service.route_disposition==='follow_up'&&
    sources.service_tasks.some(link=>link.archived_at==null&&link.service_id===service.id&&link.task_id===c.id)))

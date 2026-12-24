@@ -7,7 +7,7 @@ import {stayPlan} from '../public/route-stay-editor.js';
 import {detail,registry} from '../public/route-planning-details.js';
 import {attachmentBindings,attachmentUses,localAttachmentCommands} from '../public/route-attachments.js';
 import {viewedModel,calendarFacts,preparationRows,routeDayGroups,slotInput,instantInput,commandVersionTarget,excludedRoutePlacements} from '../public/route-planning-model.js';
-import {createItemCommands,editedMetadata,serviceInput} from '../public/route-planning-forms.js';
+import {createItemCommands,editedMetadata,serviceInput,serviceCorrection,constraintValues} from '../public/route-planning-forms.js';
 import {preparationOptions} from '../public/route-preparation-options.js';
 import {preparationTitle,preparationRelations} from '../public/route-preparation-view.js';
 import {planningPlaceSummary} from '../public/planning-links.js';
@@ -16,8 +16,8 @@ import {calendarDots} from '../public/planning-calendar-indicators.js';
 import {presentChanges,sourceLabels} from '../public/planning-presentation.js';
 import {addRouteOptionCommands,moveRouteCommands,newChoiceCommands,routeChoiceContext} from '../public/route-choice-actions.js';
 import {createRouteChoiceEditor} from '../public/route-choice-editor.js';
-import {newOptionPreview,changeSummary} from '../public/route-change-summary.js';
-import {createRouteEditors} from '../public/route-planning-editors.js';
+import {newOptionPreview,changeSummary,routeChangeFields,routeChangeValue} from '../public/route-change-summary.js';
+import {createRouteEditors,durationSlot} from '../public/route-planning-editors.js';
 import {groupInput,groupPreview,groupRestriction} from '../public/route-group-shift.js';
 
 test('retrying a note preserves another editor’s description and absent controls',async t=>{
@@ -31,6 +31,65 @@ test('retrying a note preserves another editor’s description and absent contro
  assert.equal(f.row('items',id).description,'Сохранить на телефон');
  assert.equal(f.row('items',id).note,data.note);
  assert.deepEqual(editedMetadata(f.row('items',id),{note:''}),{note:''});
+});
+
+test('time constraints only include the requested boundaries, including dates without clocks',()=>{
+ const v={starts_at:'2035-01-04T15:00',ends_at:'2035-01-04T16:00',date_start:'2035-01-04',date_end:'2035-01-05',
+  start_timezone:'Asia/Taipei',end_timezone:'Asia/Taipei',minutes:'40'};
+ const values=(kind,patch)=>constraintValues({...v,constraint_kind:kind,...patch});
+ assert.deepEqual(values('fixed_start',{ends_at:'invalid'}),{at:'2035-01-04T07:00:00.000Z',timezone:'Asia/Taipei'});
+ for(const key of ['min_duration','max_duration'])assert.deepEqual(values(key,{starts_at:'invalid'}),{minutes:40});
+ for(const key of ['fixed_interval','window']){
+  assert.equal(values(key).end,'2035-01-04T08:00:00.000Z');
+  assert.throws(()=>values(key,{ends_at:v.starts_at}),/позже/);
+ }
+ assert.deepEqual(values('date_range'),{date_start:v.date_start,date_end:v.date_end,timezone:'Asia/Taipei'});
+ assert.match(routeChangeValue('values_json',JSON.stringify(values('min_duration'))),/40 мин/);
+ const duration=durationSlot({starts_at:'2035-01-04T15:00:00.000Z',start_timezone:'Asia/Taipei',end_timezone:'Asia/Tokyo'},90);
+ assert.equal(duration.date_start,v.date_start);
+ assert.equal(duration.date_end,v.date_end);
+ assert.equal(duration.starts_at,'2035-01-04T15:00:00.000Z');
+ assert.throws(()=>durationSlot(duration,0),/длительность/);
+});
+
+test('place roles and time links respect the item, purchase kind and route scope',async t=>{
+ const f=await routeFixture(t),ids=manualRouteDemoScenario(f);
+ let form;
+ const editors=createRouteEditors({getModel:f.model,showForm:(_,html)=>{form=html;}});
+ for(const [action,id] of [['link-place',ids.museum.placement],['service-place',ids.museumTicket.service]]){
+  await editors.handle(action,id);
+  assert.match(form,/value="visit"/);
+  assert.match(form,/value="reference"/);
+  assert.doesNotMatch(form,/value="(departure|arrival|lodging)"/);
+ }
+ const hotel=routeUIScenario(f);
+ await editors.handle('service-place',hotel.hotelService.service);
+ assert.doesNotMatch(form,/value="lodging"/);
+ assert.match(form,/value="reference"/);
+ await editors.handle('link-place',hotel.hotel.placement);
+ assert.match(form,/value="lodging"/);
+ await editors.handle('time-link',ids.museum.placement);
+ assert.ok(form.includes(ids.gallery.placement)&&form.includes(ids.lunchYongkang.placement));
+ assert.ok(!form.includes(ids.workshop.placement)&&!form.includes(ids.museum.placement));
+});
+
+test('editing one booking field does not fill in missing policies or overwrite untouched data',()=>{
+ const old={terms_json:JSON.stringify({schema_version:1,notes:'Показать паспорт',currency:'TWD'})};
+ const v={kind:'stay',title:'Номер',state:'confirmed',validity:'date_range',date_start:'2035-01-04',date_end:'2035-01-07',
+  start_timezone:'Asia/Taipei',end_timezone:'Asia/Taipei',terms_notes:'Показать паспорт',change_policy:'unknown',cancellation_policy:'unknown'};
+ assert.deepEqual(serviceCorrection(v,old,v),{});
+ assert.deepEqual(serviceCorrection({...v,title:'Двухместный'},old,v),{title:'Двухместный'});
+ assert.deepEqual(serviceCorrection({...v,terms_notes:''},old,v),{terms:{schema_version:1,currency:'TWD',notes:''}});
+ assert.deepEqual(serviceCorrection({...v,date_end:'2035-01-06'},old,v),{date_end:'2035-01-06'});
+});
+
+test('route details omit empty defaults on creation but keep explicit deletion of a note',()=>{
+ const after={kind:'task',title:'Купить билеты',note:'',event_timezone:'Asia/Taipei',fixed_external:0,
+  completion_snapshot_json:null,transport_json:null,source_urls:'[]',sort_order:0,archived_at:null};
+ const c={entity:'items',action:'create',fields:Object.keys(after),after};
+ assert.deepEqual(routeChangeFields(c).fields,['kind','title']);
+ assert.deepEqual(routeChangeFields({...c,action:'update',before:{note:'Текст'},fields:['note']}).fields,['note']);
+ assert.equal(routeChangeValue('state','closed'),'Закрыто');
 });
 
 test('the variant picker preselects eligible placements, blocks an empty list and preserves explicit replacement',async t=>{
@@ -81,6 +140,12 @@ test('the variant picker preselects eligible placements, blocks an empty list an
    async save(){await save(form);return commands;}
   };
  }
+ const ordinary=open('edit-slot',ids.walkOver.placement,{day:'2035-01-11',start:'14:20',duration:'45'});
+ assert.equal(ordinary.disabled,true);
+ ordinary.time('14:20','40');
+ assert.equal(ordinary.disabled,false);
+ ordinary.time('14:20','45');
+ assert.equal(ordinary.disabled,true);
  const allOptions=[ids.museums.option,ids.workshops.option,ids.localMarket.option];
  const hotels=extendedStayScenario(fixture);
  const park=fixture.row('placements',hotels.parkHotel.placement);

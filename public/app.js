@@ -29,8 +29,13 @@ const {apiBase,configurationError,authMode}=readClientConfiguration(config,{miss
 const testStand=config.testStand===true;
 
 let planning=null,loadSequence=0;
-let data,map,selected=null,city='',types=new Set(),status='',query='',tags=new Set(),dirty=false,busy=false,stateDirty=false,tagDirty=false,tagControls;
-function resetDirty(){dirty=false;stateDirty=false;tagDirty=false}
+let data,map,selected=null,city='',types=new Set(),status='',query='',tags=new Set(),dirty=false,busy=false,tagDirty=false,tagControls;
+function resetDirty(){dirty=false;tagDirty=false}
+function syncPlaceChanges(p){
+ const form=$('state-form');
+ dirty=tagDirty||$('place-status').value!==(p.status_id||'')||$('place-note').value!==(p.note||'');
+ $('save-state').disabled=!dirty||form.hasAttribute('aria-busy');
+}
 const themeUI=createThemeUI({document,window,onChange:value=>{map?.setTheme(value);if(data)render()}});
 const notice=createNotice($('toast'));
 const placeRatings=createPlaceRatings({api,notice});
@@ -178,9 +183,14 @@ function detail(p){detailSwipe.cancel();resetDirty();tagControls=undefined;const
  placeRatings.mountCard(ratingSection,p);
  if(data.user&&!canEdit()){const form=$('state-form');form.insertAdjacentHTML('afterbegin','<p class="muted">Доступ только для просмотра</p>');form.querySelectorAll('select,textarea').forEach(el=>el.disabled=true);$('save-state').hidden=true;}
  bindTagHints();
- if(canEdit())tagControls=createPlaceTagControls({root:$('place-tag-editor'),place:p,esc,onDirty:value=>{tagDirty=value;dirty=tagDirty||stateDirty}});
+ if(canEdit()){
+  const form=$('state-form');
+  form.oninput=form.onchange=()=>syncPlaceChanges(p);
+  form.onsubmit=event=>saveState(event,p);
+  tagControls=createPlaceTagControls({root:$('place-tag-editor'),place:p,esc,onDirty:value=>{tagDirty=value;syncPlaceChanges(p)}});
+ }
  for(const button of $('detail').querySelectorAll('[data-place-action]'))button.onclick=()=>button.dataset.placeAction==='hide'?placeUI.hide(p):placeUI.remove(p);
- $('detail').hidden=false;$('application').classList.add('detail-open');$('detail-close').onclick=event=>closeDetail(event.detail===0);if($('state-form'))$('state-form').oninput=event=>{if(!event.target.closest('#place-tag-editor')){stateDirty=true;dirty=true}};if($('state-form'))$('state-form').onsubmit=event=>saveState(event,p);
+ $('detail').hidden=false;$('application').classList.add('detail-open');$('detail-close').onclick=event=>closeDetail(event.detail===0);
 }
 function focusPlaceOnMap(p){
  if(!map)return;
@@ -259,7 +269,7 @@ async function markPlaceVisited(place){
 }
 
 async function saveState(event,p){
- event.preventDefault();if(!canEdit()||busy)return;
+ event.preventDefault();if(!canEdit()||busy||!dirty)return;
  let patch;try{patch=tagControls?.patch()||{}}catch(error){toast(error.message);return}
  const note=$('place-note').value,statusId=$('place-status').value||null,tagDraft=tagDirty?tagControls?.snapshot():null;
  const becameVisited=statusId==='visited'&&p.status_id!=='visited';
@@ -268,25 +278,37 @@ async function saveState(event,p){
  try{
   await writePlaceState(p,statusId,note,tagPayload);
   resetDirty();tagControls?.commit(p.tags);
+  document.querySelector('#detail .planning-status-conflict')?.remove();
   $('detail-tags').innerHTML=tagsHeading(p.tags,esc);$('place-tag-details').innerHTML=tagsDetails(p.tags,esc);bindTagHints();render();
   placeRatings.refreshCard(p);
   showPlaceSaved(p,becameVisited);
  }catch(error){
-  const errorElement=$('place-save-error');if(errorElement)errorElement.textContent=error.message;
-  toast(error.message);
   if(error.details?.code==='planning_decision_required'){
    $('place-status').value=p.status_id||'';
    document.querySelector('.planning-status-conflict')?.remove();
    $('state-form').insertAdjacentHTML('beforebegin',planningConflictContent(error.details,esc));
+   document.querySelector('#detail .planning-status-conflict').scrollIntoView({block:'nearest'});
    return;
   }
+  const errorElement=$('place-save-error');if(errorElement)errorElement.textContent=error.message;
+  toast(error.message);
   if(error.status===409)try{
    data=await api('/api/data');const current=data.places.find(x=>x.id===p.id);populateFilters();render();
-   if(current){detail(current);$('place-note').value=note;if(!statusId||data.statuses.some(s=>s.id===statusId))$('place-status').value=statusId||'';stateDirty=true;dirty=true;if(tagDraft)tagControls?.restore(tagDraft);$('place-save-error').textContent='Данные обновлены. Сверьте изменения и сохраните ещё раз.';toast('Данные обновлены. Ваши изменения оставлены в полях: проверьте и сохраните ещё раз.')}
+   if(current){
+    detail(current);
+    if(!canEdit())return;
+    if(note!==(p.note||''))$('place-note').value=note;
+    if(statusId!==(p.status_id||null)&&(!statusId||data.statuses.some(s=>s.id===statusId)))$('place-status').value=statusId||'';
+    if(tagDraft)tagControls.restore(tagDraft);
+    syncPlaceChanges(current);
+    const message=dirty?'Данные обновлены. Сверьте изменения и сохраните ещё раз.':'Эти изменения уже сохранены.';
+    $('place-save-error').textContent=dirty?message:'';
+    toast(message);
+   }
   }catch(refreshError){toast(refreshError.message)}
  }finally{
   busy=false;const currentForm=$('state-form');
-  if(currentForm){currentForm.removeAttribute('aria-busy');currentForm.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=false);$('save-state').textContent='Сохранить';$('save-state').removeAttribute('aria-busy')}
+  if(currentForm&&canEdit()){currentForm.removeAttribute('aria-busy');currentForm.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=false);$('save-state').textContent='Сохранить';$('save-state').removeAttribute('aria-busy')}
   tagControls?.setBusy(false);
  }
 }

@@ -22,7 +22,7 @@ export function planningPlaceSummary(plan,placeId,esc){
  const renderItem=i=>{const [start,end]=itemDates(i,Intl.DateTimeFormat().resolvedOptions().timeZone);return `<a class="map-planning-link" href="./planning.html#item=${encodeURIComponent(i.id)}"><strong>${esc(i.title)}</strong><span>${esc(kindLabels[i.kind])} · <span class="ui-status" data-state="${esc(i.state)}">${esc(stateLabels[i.state])}</span> · ${start?esc(dateLabel(start)+(end!==start?' — '+dateLabel(end):'')):'Без срока'}</span></a>`};
  return `<section class="map-planning-relations"><h3>В плане поездки</h3>${items.slice(0,3).map(renderItem).join('')}${items.length>3?`<details><summary>Ещё ${items.length-3} связанных записей</summary>${items.slice(3).map(renderItem).join('')}</details>`:''}</section>`;
 }
-export function planningConflictContent(details,esc){return `<p class="planning-status-conflict">Статус меняется через решение в календаре.${(details?.decisions||[]).map(i=>`<a href="./planning.html#item=${encodeURIComponent(i.id)}">${esc(i.title)} →</a>`).join('')}</p>`}
+export function planningConflictContent(details,esc){return `<p class="planning-status-conflict" role="alert">Статус не изменился. Сначала завершите выбор в плане.${(details?.decisions||[]).map(i=>`<a href="./planning.html#item=${encodeURIComponent(i.id)}">${esc(i.title)} →</a>`).join('')}</p>`}
 
 // Optional calendar enrichment must never hold up map/authentication startup.
 // Ignore a late response after logout or a newer data load.

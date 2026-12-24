@@ -5,7 +5,7 @@ import {activePlacement} from './planning-readiness.js';
 import {newRequestId,fileHash} from './browser-crypto.js';
 import {installRouteVisitSwipe} from './route-visit-swipe.js';
 import {installRouteMoreMenu} from './route-more-menu.js';
-import {changeSummary,newOptionPreview,routeCompositionSummary,acknowledgementGroups,bookingImpactText} from './route-change-summary.js';
+import {routeChangeFields,routeChangeValue,changeSummary,newOptionPreview,routeCompositionSummary,acknowledgementGroups,bookingImpactText} from './route-change-summary.js';
 import {groupPreview} from './route-group-shift.js';
 import {mountPdfPreview} from './route-pdf-preview.js';
 import {routeIcon as icon,entityHeading,iconBadge,disclosure,pill,visitResults,visitResultActions} from './route-ui.js';
@@ -162,8 +162,22 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   (content.contains(old.focus)?old.focus:dialog.querySelector('h2')).focus({preventScroll:true});
  }
  function showForm(title,html,submit,options={}){
-  if(!allowed)return;if(!options.appearance&&dialog.open)options={...options,appearance:headingState.get(dialog)};show(title,html,options);if(options.key?.type==='completion')history.replaceState(null,'','#item='+encodeURIComponent(options.key.id));const f=content.querySelector('form');f.addEventListener('input',()=>setDirty(true));f.addEventListener('change',()=>setDirty(true));
-  f.onsubmit=async e=>{e.preventDefault();if(busy)return;const b=f.querySelector('[type=submit]');b.disabled=true;f.querySelector('[data-route-form-error]').textContent='';try{await submit(f);}catch(e){f.querySelector('[data-route-form-error]').textContent=e.message;}finally{b.disabled=false;}};
+  if(!allowed)return;if(!options.appearance&&dialog.open)options={...options,appearance:headingState.get(dialog)};show(title,html,options);if(options.key?.type==='completion')history.replaceState(null,'','#item='+encodeURIComponent(options.key.id));const f=content.querySelector('form');
+  const button=f.querySelector('[type=submit]'),changed=()=>!options.hasChanges||options.hasChanges(f);
+  const markEdit=()=>{
+   const dirty=changed();
+   if(options.hasChanges)button.disabled=!dirty;
+   setDirty(dirty);
+  };
+  f.onsubmit=async e=>{
+   e.preventDefault();
+   if(busy||!changed())return;
+   button.disabled=true;
+   f.querySelector('[data-route-form-error]').textContent='';
+   try{await submit(f);}
+   catch(e){f.querySelector('[data-route-form-error]').textContent=e.message;}
+   finally{button.disabled=!changed();}
+  };
   const showFields=(names,visible,disableHidden=false)=>{for(const name of names){
    const field=f.elements[name]?.closest?.('[data-route-date-field], label');
    if(!field)continue;
@@ -177,6 +191,16 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
     f.querySelector('[data-route-form-error]').textContent='';
     syncPreparationLink(f,model.sources,showFields);
    }
+   if(f.elements.constraint_kind){
+    const interval=['fixed_interval','window'].includes(v.constraint_kind),range=v.constraint_kind==='date_range';
+    const start=interval||v.constraint_kind==='fixed_start';
+    showFields(['date_start','date_end'],range,true);
+    showFields(['starts_at'],start,true);
+    showFields(['start_timezone'],start||range,true);
+    showFields(['ends_at','end_timezone'],interval,true);
+    showFields(['minutes'],!range&&!start,true);
+    f.querySelector('[data-route-form-error]').textContent='';
+   }
    if(f.elements.operation){
     f.querySelector('[data-route-form-error]').textContent='';
     f.querySelector('[data-slot-intro]').hidden=group;
@@ -187,10 +211,12 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    }
    if(f.querySelector('[data-slot-stay-help]'))f.querySelector('[data-slot-stay-help]').hidden=v.kind!=='stay';
    if(hasSlot&&f.querySelector('[data-slot-time-help]')){
+    const clock=['exact','approximate'].includes(v.precision);
     const labels=group?['','','Дата начала','']:v.kind==='transport'?['Дата отправления','Дата прибытия','Отправление, местное время','Прибытие, местное время']:
      v.kind==='stay'?['Заселение','Выезд','Заселение, местное время','Выезд, местное время']:
      ['Дата начала','Дата окончания','Начало, местное время','Окончание, местное время'];
-    ['date_start','date_end','starts_at','ends_at'].forEach((name,index)=>{
+    ['starts_at','ends_at'].forEach((name,i)=>{
+     const index=i+(clock||group?2:0);
      const label=f.elements[name]?.labels?.[0];
      if(label&&label.textContent!==labels[index])label.textContent=labels[index];
     });
@@ -199,9 +225,13 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    if(hasSlot){
     const single=route&&!duration&&!group,clock=single&&['exact','approximate'].includes(v.precision);
     showFields(['precision'],single);
-    showFields(['date_start','date_end'],single&&['day','part_of_day','approximate'].includes(v.precision));
-    showFields(['starts_at'],clock||group);
-    showFields(['ends_at'],clock);
+    const dated=single&&v.precision!=='unscheduled';
+    showFields(['starts_at'],dated||group);
+    showFields(['ends_at'],dated);
+    showFields(['starts_at_time'],clock||group,true);
+    showFields(['ends_at_time'],clock,true);
+    const help=f.querySelector('[data-slot-time-help]');
+    if(help)help.textContent=v.precision==='approximate'?'Если известно только число, оставьте время пустым.':'Время вводится в указанном часовом поясе.';
     showFields(['start_timezone','end_timezone'],single&&v.precision!=='unscheduled');
     showFields(['part_of_day'],single&&v.precision==='part_of_day');
    }
@@ -218,8 +248,27 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
     const help=f.querySelector('[data-deadline-help]');if(help)help.hidden=!relative;
    }
    if(f.elements.split_date){showFields(['split_date'],v.mode==='nights');showFields(['first_units'],v.mode==='capacity');showFields(['connection_arrival','connection_departure','connection_timezone','connection_place'],v.mode==='segments');}
-   if(f.elements.validity){showFields(['starts_at'],['exact_start','exact_interval','open_window'].includes(v.validity));showFields(['ends_at'],['exact_interval','open_window'].includes(v.validity)||(v.kind==='transport'&&v.validity==='exact_start'));showFields(['date_start','date_end'],v.validity==='date_range');showFields(['hold_expires'],v.state==='held');}
-  };f.addEventListener('change',sync);sync();return f;
+   if(f.elements.validity){
+    const select=f.elements.validity;
+    for(const option of select.options){
+     const valid=v.kind==='stay'?['unknown','date_range'].includes(option.value):
+      v.kind!=='transport'||['unknown','exact_start','exact_interval'].includes(option.value);
+     option.disabled=option.hidden=!valid;
+    }
+    if(select.selectedOptions[0]?.disabled)select.value='unknown';
+    const mode=select.value;
+    showFields(['starts_at'],['exact_start','exact_interval','open_window'].includes(mode));
+    showFields(['ends_at'],['exact_interval','open_window'].includes(mode)||(v.kind==='transport'&&mode==='exact_start'));
+    showFields(['date_start','date_end'],mode==='date_range');
+    showFields(['hold_expires'],v.state==='held');
+   }
+  };
+  f.addEventListener('change',sync);
+  f.addEventListener('input',markEdit);
+  f.addEventListener('change',markEdit);
+  sync();
+  if(options.hasChanges)markEdit();
+  return f;
  }
  function open(type,id,{push=true,routeContext}={}){
   if(!model||busy)return;
@@ -506,6 +555,14 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    const booking=bookingChangeText(key,v);
    if(booking!==undefined)return booking;
    if(v==null||v==='')return '—';
+   if(['note','title','description','label','label_snapshot','reference','provider_name','reason'].includes(key))return String(v);
+   if(key==='assignee_id'){
+    const user=getUsers().find(u=>u.id===v);
+    return user?.name||user?.display_name||'Участник поездки';
+   }
+   if(['date_start','date_end'].includes(key))return dateLabel(v);
+   const term=routeChangeValue(key,v);
+   if(term!==undefined)return term;
    if(key==='task_activation'&&activationLabels[v])return activationLabels[v];
    if(['activation_scope_id','scope_id','decision_id'].includes(key)){
     choices??=preparationOptions(s);
@@ -549,8 +606,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   const otherIssues=group.issues.filter(i=>!visibleIssues.includes(i));
   const {html:summaryHtml,stayDatePlacements}=changeSummary(p,s,model);
   const presented=presentChanges(p.changes.filter(c=>c.collection!=='task_completion_exceptions'&&!(preparationOnly&&['preparation_links','task_prerequisites','decision_prerequisites'].includes(c.collection))),s)
-   .map(c=>c.action==='create'&&['decision_prerequisites','task_prerequisites','need_task_results','need_decision_results','need_targets'].includes(c.entity)?
-    {...c,fields:c.fields.filter(k=>k!=='archived_at'||c.after[k]!=null)}:c)
+   .map(c=>routeChangeFields(c,s))
    .map(c=>c.entity==='placements'&&stayDatePlacements.has(c.id)?{...c,fields:c.fields.filter(key=>!['date_start','date_end','stay_nights_json','participation'].includes(key))}:c)
    .filter(c=>c.fields.length);
   const {html:addedOptions,changes}=creatingOptions?newOptionPreview(presented,s):{html:'',changes:grouped?
@@ -562,6 +618,9 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   let detailedChanges=changeList;
   if(stayDatePlacements.size||addedOptions||grouped)detailedChanges=changes.length?disclosure('Другие изменения',changeList,{count:changes.length}):'';
   else if(summary||decisionPreview||preparationOnly&&!taskStateOnly)detailedChanges=disclosure('Все изменения',changeList,{count:changes.length});
+  const simpleEdit=(taskStateOnly||draft.commands.length===1&&draft.commands[0].type==='edit_item'&&
+   changes.length===1&&changes[0].entity==='items')&&!summary&&!visibleIssues.length&&!p.allowed_acknowledgements.length&&
+   !p.route_impact?.bookings?.length&&!p.reminder_impact?.mine?.length&&!p.reminder_impact?.others_count;
   const groups=acknowledgementGroups(p,s);
   const acknowledgements=groups.map(({details,label},i)=>{
    const list=details.length?`<ul>${details.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>`:'';
@@ -569,7 +628,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   }).join('');
   const acknowledgementGroup=acknowledgements&&(decisionPreview||p.allowed_acknowledgements.length>1)?`<fieldset class="route-preview-acknowledgements"><legend>${groups.length===1?'Подтверждение':'Подтверждения'}</legend>${acknowledgements}</fieldset>`:acknowledgements;
   setHeading(preview,draft.title,{icon:icon(p.can_apply?'check':'alert'),label:'Предпросмотр изменений',tone:p.can_apply?'accent':'warning'});preview.querySelector('[data-route-back]').hidden=true;
-  previewContent.innerHTML=`${extra}${!p.can_apply&&!group.html?pill('Сначала устраните конфликт','danger','lock'):''}${group.html}${grouped?transferHint:'<p>Проверьте результат перед сохранением. Брони у поставщиков не меняются автоматически.</p>'}${preparationPreview(draft.commands,model.sources)}${preparationOnly?preparationImpact(p,s):''}${(p.decision_effects||[]).map(d=>`<section class="preparation-section"><h3>Связанные места</h3>${d.effects.map(e=>`<p><strong>${esc(e.name)}</strong> · ${e.before.hidden!==e.after.hidden?(e.after.hidden?'Будет скрыто':'Вернётся на карту'):'Видимость сохранена'}${e.before.status_id!==e.after.status_id?' · Статус: '+esc(({want:'Хотим посетить',maybe:'Под вопросом',visited:'Посетили'})[e.after.status_id]||'Без статуса'):''}</p>`).join('')}${d.warnings.map(w=>`<p class="route-issue">${esc(w)}</p>`).join('')}</section>`).join('')}${summary}${detailedChanges}${visibleIssues.length?section('Проверки и ограничения',issuesHtml(visibleIssues,s)):''}${otherIssues.length?disclosure('Другие предупреждения маршрута',issuesHtml(otherIssues,s),{count:otherIssues.length}):''}${p.route_impact?.bookings?.length?section('Реальные брони сохраняются',p.route_impact.bookings.map(b=>`<p>${esc(bookingImpactText(b,s))}</p>`).join('')):''}${p.reminder_impact?.mine?.length||p.reminder_impact?.others_count?'<p>Будут пересчитаны связанные личные напоминания. Отправленные повторно не отправляются.</p>':''}${acknowledgementGroup}<div class="route-actions"><button type="button" class="ui-button ui-button--primary route-button" data-route-apply>${icon('check')}<span>${applyLabel}</span></button>${btn('refresh-preview','','Обновить предпросмотр')}</div>`;
+  previewContent.innerHTML=`${extra}${!p.can_apply&&!group.html?pill('Сначала устраните конфликт','danger','lock'):''}${group.html}${grouped?transferHint:simpleEdit?'':'<p>Проверьте результат перед сохранением. Брони у поставщиков не меняются автоматически.</p>'}${preparationPreview(draft.commands,model.sources)}${preparationOnly?preparationImpact(p,s):''}${(p.decision_effects||[]).map(d=>`<section class="preparation-section"><h3>Связанные места</h3>${d.effects.map(e=>`<p><strong>${esc(e.name)}</strong> · ${e.before.hidden!==e.after.hidden?(e.after.hidden?'Будет скрыто':'Вернётся на карту'):'Видимость сохранена'}${e.before.status_id!==e.after.status_id?' · Статус: '+esc(({want:'Хотим посетить',maybe:'Под вопросом',visited:'Посетили'})[e.after.status_id]||'Без статуса'):''}</p>`).join('')}${d.warnings.map(w=>`<p class="route-issue">${esc(w)}</p>`).join('')}</section>`).join('')}${summary}${detailedChanges}${visibleIssues.length?section('Проверки и ограничения',issuesHtml(visibleIssues,s)):''}${!simpleEdit&&otherIssues.length?disclosure('Другие предупреждения маршрута',issuesHtml(otherIssues,s),{count:otherIssues.length}):''}${p.route_impact?.bookings?.length?section('Реальные брони сохраняются',p.route_impact.bookings.map(b=>`<p>${esc(bookingImpactText(b,s))}</p>`).join('')):''}${p.reminder_impact?.mine?.length||p.reminder_impact?.others_count?'<p>Будут пересчитаны связанные личные напоминания. Отправленные повторно не отправляются.</p>':''}${acknowledgementGroup}<div class="route-actions"><button type="button" class="ui-button ui-button--primary route-button" data-route-apply>${icon('check')}<span>${applyLabel}</span></button>${btn('refresh-preview','','Обновить предпросмотр')}</div>`;
   previewError.textContent='';if(!preview.open)preview.showModal();preview.querySelector('.ui-overlay-body').scrollTop=0;preview.querySelector('h2').focus({preventScroll:true});
   const b=previewContent.querySelector('[data-route-apply]'),checks=[...previewContent.querySelectorAll('[data-route-ack]')];
   const sync=()=>{b.disabled=!p.can_apply||checks.some(x=>!x.checked);};
@@ -831,7 +890,8 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   const choiceAction=choiceEditor.handle(name,id,routeContext||(current?.id===id?current.routeContext:undefined));
   if(choiceAction!==false)return choiceAction;
   if(preparationEditors.handle(name,id))return;
-  return editors.handle(name,id);
+  const draftTime=name==='edit-advanced-slot'&&trigger?.form&&dirty?choiceEditor.timeDraft(id,trigger.form):null;
+  return editors.handle(name,id,draftTime);
  }
  const click=e=>{const b=e.target.closest('[data-route-action]');if(!b)return;e.preventDefault();void Promise.resolve(action(b.dataset.routeAction,b.dataset.id||'',b)).catch(e=>{if(dialog.open)error.textContent=e.message;else toast(e.message);});};
  for(const el of [canvas,content,previewContent,inspectorContent,error])el.addEventListener('click',click);

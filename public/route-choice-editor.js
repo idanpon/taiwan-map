@@ -56,6 +56,8 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
   const original=routeChoiceContext(model,p,p,mode);
   const common=original.owner?.sharedIds.has(p.item_id)||!original.owner&&original.target&&contains(original.target.range,original.range)&&!original.options.some(o=>o.conflict);
   const originalChoiceId=(original.owner||original.target)?.decision.id;
+  const plainMove=mode==='move'&&!originalChoiceId&&!original.outside.length;
+  const timeChanged=fields=>fields.day!==from[0]||fields.start!==from[1]||Number(fields.duration)!==duration;
   let currentContext,chosen=new Set(),selectionKey='',selectionInitialized=false,added=false,detach=false,detachSet=false,create=false,all=Boolean(common);
   const dateSource=sourceVariant?`<p class="route-caption">Дата и время из ${sourceWorking?'рабочего ':''}варианта ${sourceVariant}</p>`:'';
   const renderFields=`${dateSource}<div class="form-columns">${input('day','Дата',from[0]||p.date_start,'date')}${input('start','Начало',from[1]||'09:00','text','inputmode="numeric" placeholder="ЧЧ:ММ" required')}</div>
@@ -95,7 +97,7 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
     differentChoice?'в другой выбор':createWith.length||showTargets&&mode!=='copy'?'в выбор маршрута':'';
    const notice=destination?{message:item.title+' · перенесено '+destination,day:data.date_start}:null;
    await stage(commands,name,after,{direct:!createWith.length,notice});
-  },mode==='restore'?{appearance:{...itemAppearance(s,item,p),label:item.title}}:{});
+  },mode==='restore'?{appearance:{...itemAppearance(s,item,p),label:item.title}}:plainMove?{hasChanges:f=>timeChanged(values(f))}:{});
   function sync(){
    const fields=values(f),problem=timeProblem(fields);
    let data;
@@ -186,7 +188,7 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
     if(focused)[...fit.querySelectorAll('input')].find(e=>e.name===focused.name&&e.value===focused.value)?.focus({preventScroll:true});
    }
    currentContext={...context,data,showTargets,keepCommon,splitCommon};
-   submit.disabled=Boolean(blocking.length||insideEntries.length||createChoice&&!create||(mode==='copy'||showTargets)&&!selected.size);
+   submit.disabled=Boolean(plainMove&&!timeChanged(fields)||blocking.length||insideEntries.length||createChoice&&!create||(mode==='copy'||showTargets)&&!selected.size);
 
    const key=data.starts_at+'/'+data.ends_at;
    if(key!==reviewTime){
@@ -255,5 +257,11 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
   }
   return false;
  }
- return {handle};
+ function timeDraft(id,form){
+  const v=values(form);
+  if(timeProblem(v))return null;
+  try{return selectedTime(byId(getModel().sources,'placements',id),v);}
+  catch{return null;}
+ }
+ return {handle,timeDraft};
 }

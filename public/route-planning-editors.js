@@ -1,7 +1,7 @@
 import {preparationStates} from './route-preparation-view.js';
 import {preparationOptions,activationLabels,taskEditorFeatures} from './route-preparation-options.js';
 import {zoneOptions} from './planning-time-ui.js';
-import {validClock} from './trip-timezones.js';
+import {validClock,civil} from './trip-timezones.js';
 import {reviewTicketTime} from './route-ticket-timing.js';
 import {compactWhen} from './route-time.js';
 import {itemAppearance} from './route-ui.js';
@@ -10,13 +10,31 @@ import {prepareVariantPurchase,preparePurchase,purchaseKind,purchaseTitle,purcha
 import {createAttachmentEditor} from './route-attachments.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {byId,activeRows,ref,slotInput,instantInput,localInput} from './route-planning-model.js';
+import {compatibleScopes} from './planning-scopes.js';
 import {live} from './planning-readiness.js';
-import {labelFor,parseJson,serviceStateLabels} from './planning-presentation.js';
+import {labelFor,parseJson} from './planning-presentation.js';
 import {deadlineLabels} from './planning-deadline-view.js';
-import {input,area,select,check,form,values,kinds,needKinds,units,metadataFields,editedMetadata,slotFields,createItemCommands,serviceFields,serviceInput} from './route-planning-forms.js';
+import {input,area,select,check,form,values,kinds,needKinds,units,metadataFields,editedMetadata,slotFields,constraintFields,constraintValues,createItemCommands,serviceFields,serviceInput,serviceCorrection} from './route-planning-forms.js';
 
 // V1 keeps group calculations for previews and the API. See docs/BACKLOG.md.
 const groupShiftInEditor=false;
+export function durationSlot(p,minutes){
+ if(!p.starts_at)throw Error('Сначала задайте начало пункта.');
+ if(!Number.isSafeInteger(minutes)||minutes<1)throw Error('Укажите длительность в минутах.');
+ const start_timezone=p.start_timezone||'Asia/Taipei',end_timezone=p.end_timezone||start_timezone;
+ const ends_at=new Date(Date.parse(p.starts_at)+minutes*60000).toISOString();
+ return {precision:'exact',starts_at:p.starts_at,ends_at,start_timezone,end_timezone,part_of_day:null,
+  date_start:civil(p.starts_at,start_timezone).day,date_end:civil(ends_at,end_timezone).day,intended_duration_minutes:minutes};
+}
+function timeEdited(p,v){
+ if(v.operation==='duration')return !p.ends_at||Number(v.duration)!==groupDuration(p);
+ if(v.operation!=='single'||p.precision!==v.precision)return true;
+ if(v.precision==='unscheduled')return false;
+ if(v.start_timezone!==(p.start_timezone||'Asia/Taipei')||v.end_timezone!==(p.end_timezone||p.start_timezone||'Asia/Taipei'))return true;
+ if(['day','part_of_day','approximate'].includes(v.precision)&&(v.date_start!==(p.date_start||'')||v.date_end!==(p.date_end||'')))return true;
+ if(v.precision==='part_of_day')return v.part_of_day!==p.part_of_day;
+ return ['exact','approximate'].includes(v.precision)&&(v.starts_at!==localInput(p.starts_at,p.start_timezone)||v.ends_at!==localInput(p.ends_at,p.end_timezone));
+}
 export function createRouteEditors(ctx){
  const {showForm,stage,getModel,getUsers,upload,getReturn}=ctx;
  const model=()=>getModel(),sources=()=>model().sources;
@@ -25,7 +43,15 @@ export function createRouteEditors(ctx){
  const command=(type,collection,id,extra={})=>({key:'change',type,id,expected_version:row(collection,id).version,...extra});
  const options=(collection,filter=live)=>Object.fromEntries(sources()[collection].filter(filter).map(r=>[r.id,labelFor(sources(),collection,r.id)]));
  const choose=(name,label,collection,filter,value='')=>select(name,label,{'':'Выберите…',...options(collection,filter)},value);
- function edit(title,html,build,after=null){showForm(title,form(html),async f=>{const commands=await build(values(f),f);await stage(commands,title,after);});}
+ function edit(title,html,build,after=null,hasChanges){showForm(title,form(html),async f=>{const commands=await build(values(f),f);await stage(commands,title,after);},{hasChanges});}
+ function editExisting(title,html,build,after){
+  let initial;
+  edit(title,html,v=>build(v,initial),after,f=>{
+   const current=values(f);
+   initial??=current;
+   return JSON.stringify(initial)!==JSON.stringify(current);
+  });
+ }
  const removeRules=rules=>rules.map((r,i)=>({key:'removeRule'+i,type:'remove_deadline_rule',id:r.id,expected_version:r.version}));
  const one=(type,collection,id,extra)=>[command(type,collection,id,extra)];
  function bookingFields(b={}){return select('category','Категория',{activity:'Посещение',lodging:'Жильё',air:'Самолёт',rail:'Поезд',other:'Другое'},b.category||'activity')+input('provider_name','Поставщик',b.provider_name)+input('reference','Номер брони',b.reference)+area('note','Заметка участников',b.note)+area('source_urls','Ссылки, по одной в строке',parseJson(b.source_urls,[]).join('\n'));}
@@ -41,7 +67,8 @@ export function createRouteEditors(ctx){
   if(!id||ticket)quantityFields+=input('ticket_count','Сколько билетов',criteria.ticket_count??'','number','min="1" max="1000000"');
   if(!id||!ticket)quantityFields+=input('required_units','Количество',legacyPeople?'':n.required_units??'','number','min="1" max="1000000"')+
    select('unit_type','Единицы',quantityUnits,initialUnit);
-  edit(id?'Потребность':'Новая потребность',(!id?select('kind','Что требуется',needKinds,kind):'')+input('label','Название',n.label||'','text','required')+quantityFields+
+  const open=id?editExisting:edit;
+  open(id?'Потребность':'Новая потребность',(!id?select('kind','Что требуется',needKinds,kind):'')+input('label','Название',n.label||'','text','required')+quantityFields+
    (p&&!purchaseKind(kind)?check('prepare','Создать отдельную задачу'):''),v=>{
    const nextKind=v.kind||kind,forTicket=['admission','transport'].includes(nextKind);
    const newCriteria={...criteria};
@@ -75,7 +102,7 @@ export function createRouteEditors(ctx){
   },taskId?'item:'+taskId:null);
  }
  const sectionNeeds=needs=>needs.length?'<fieldset><legend>Какие потребности обеспечивает</legend>'+needs.map(n=>check('need_'+n.id,n.label)).join('')+'</fieldset>':'';
- async function handle(action,id=''){
+ async function handle(action,id='',draftTime=null){
   if(action==='new')return edit('Новая запись',select('kind','Тип',kinds,'visit')+metadataFields({},getUsers())+slotFields(),createItemCommands);
   if(action==='edit-item'){
    let base=row('items',id);
@@ -92,19 +119,20 @@ export function createRouteEditors(ctx){
      base=next;
     };
     await stage(one('edit_item','items',id,{data,expected_version:base.version}),title,'item:'+id,{refreshForm});
-   });
+   },{hasChanges:f=>Object.keys(editedMetadata(base,values(f))).length>0});
   }
   if(action==='edit-slot'||action==='edit-advanced-slot'){
    const p=row('placements',id),snapshot=model(),item=row('items',p.item_id);
+   const initial=draftTime||p;
    const fixed=snapshot.derived.schedule.constraints.some(c=>c.placement_id===id&&['fixed_start','fixed_interval','date_range'].includes(c.kind));
    const hasPurchase=activeRows(snapshot.sources,'need_targets').some(l=>l.placement_id===id&&purchaseKind(row('needs',l.need_id)?.kind));
    const after=getReturn?.()||'placement:'+id;
    const restriction=groupShiftInEditor?groupRestriction(snapshot.sources,p,ctx.getViewedOption):'';
    const directions=groupShiftInEditor&&!restriction?{forward:'Сдвинуть группу вперёд',backward:'Сдвинуть группу назад'}:{};
    showForm('Время и перенос',form(`<input type="hidden" name="kind" value="${esc(item.kind)}"><p class="muted" data-slot-intro>${restriction||(hasPurchase?'Время изменится в маршруте и в покупке билета. Перед сохранением покажем, что именно меняется.':'Сначала покажем изменения и ограничения.')}</p>`+
-    select('operation','Что изменить',{'duration':'Только длительность',single:'Перенести один пункт',...directions,...(hasPurchase?{}:{request:'Запросить перенос с проверкой брони'})},fixed?(p.starts_at?'duration':hasPurchase?'single':'request'):'single')+
+    select('operation','Что изменить',{'duration':'Только длительность',single:'Перенести один пункт',...directions,...(hasPurchase?{}:{request:'Запросить перенос с проверкой брони'})},fixed&&!draftTime?(p.starts_at?'duration':hasPurchase?'single':'request'):'single')+
     `<div data-group-help hidden><p>${esc(compactWhen(p))}</p><p class="route-caption" data-group-direction></p></div>`+
-    slotFields(p)+input('duration','Длительность, мин',groupDuration(p),'number','min="1" step="1"')),async f=>{
+    slotFields(initial)+input('duration','Длительность, мин',groupDuration(initial),'number','required min="1" step="1"')),async f=>{
     const v=values(f);
     if(['forward','backward'].includes(v.operation)){
      if(!groupShiftInEditor||restriction)throw Error(restriction||'Выберите доступное действие.');
@@ -112,15 +140,10 @@ export function createRouteEditors(ctx){
      await stage(one('apply_group_shift','placements',id,{data}),'Групповой перенос',after);
      return;
     }
-    let data=slotInput(v);
-    if(v.operation==='duration'){
-     if(!p.starts_at)throw Error('Сначала задайте начало пункта.');
-     const end=new Date(Date.parse(p.starts_at)+Number(v.duration)*60000).toISOString();
-     data={...slotInput({...v,starts_at:localInput(p.starts_at,p.start_timezone),ends_at:localInput(end,p.end_timezone),precision:'exact'}),intended_duration_minutes:Number(v.duration)};
-    }
+    const data=v.operation==='duration'?durationSlot(p,Number(v.duration)):slotInput(v);
     if(reviewTicketTime({showForm,stage},snapshot,p,data,after,{manualRoute:true}))return;
     await stage(one(v.operation==='request'?'request_reschedule':'upsert_placement','placements',id,{data,manual_route:true}),'Время и перенос',after);
-   },{appearance:{...itemAppearance(snapshot.sources,item,p),label:item.title}});
+   },{appearance:{...itemAppearance(snapshot.sources,item,p),label:item.title},hasChanges:f=>timeEdited(p,values(f))});
    return true;
   }
   if(action==='exclude-placement'||action==='include-placement')return stage(one('set_participation','placements',id,{participation:action==='include-placement'?'included':'excluded'}),action==='include-placement'?'Вернуть пункт в маршрут':'Исключить пункт; сохранить брони');
@@ -134,7 +157,7 @@ export function createRouteEditors(ctx){
    return edit('Состояние задачи',fields,v=>{
     if(!Object.hasOwn(states,v.state))throw Error('Выберите состояние задачи.');
     return one('set_task_state','items',id,{state:v.state});
-   },'item:'+id);
+   },'item:'+id,f=>Boolean(f.elements.state.value&&f.elements.state.value!==i.state));
   }
   if(action==='new-need'||action==='edit-need')return editNeed(action==='edit-need'?id:null,action==='new-need'?id:null);
   if(action==='prepare-need'){
@@ -178,27 +201,36 @@ export function createRouteEditors(ctx){
   }
   if(action==='record-result-advanced')return createResult(id);
   if(action==='new-booking')return edit('Новая бронь',bookingFields(),v=>[{key:'booking',type:'record_booking',data:bookingInput(v)}]);
-  if(action==='edit-booking')return edit('Бронь',bookingFields(row('bookings',id)),v=>one('edit_booking','bookings',id,{data:bookingInput(v)}),'booking:'+id);
+  if(action==='edit-booking')return editExisting('Бронь',bookingFields(row('bookings',id)),v=>one('edit_booking','bookings',id,{data:bookingInput(v)}),'booking:'+id);
   if(action==='new-service')return edit('Новая услуга',serviceFields(),v=>[{key:'service',type:'add_service',booking_id:id,data:serviceInput(v)}],'booking:'+id);
   if(action==='edit-service'){
    const old=row('services',id),after=getReturn?.()||'service:'+id;
    const tied=activeRows(sources(),'need_services').some(l=>l.service_id===id&&activeRows(sources(),'need_targets').some(target=>target.need_id===l.need_id));
-   if(tied&&old.kind!=='stay')return edit('Изменить билет',
+   if(tied&&old.kind!=='stay')return editExisting('Изменить билет',
     input('title','Название',old.title,'text','required maxlength="300"')+
     '<p class="route-detail-time" tabindex="0" title="Дата и время меняются в пункте маршрута">'+esc(compactWhen(old,{year:true}))+' · Время меняется в пункте маршрута</p>',
     v=>one('correct_service','services',id,{data:{title:v.title}}),after);
-   return edit('Изменить билет',serviceFields(old),v=>{
-    const data=serviceInput(v,old),commands=one('correct_service','services',id,{data});
+   return editExisting(old.kind==='stay'?'Изменить бронь':'Изменить билет',serviceFields(old),(v,initial)=>{
+    const data=serviceCorrection(v,old,initial);
+    if(!Object.keys(data).length)throw Error('Изменений нет.');
+    const commands=one('correct_service','services',id,{data});
     const links=activeRows(sources(),'need_services').filter(link=>link.service_id===id);
     const link=links.length===1?links[0]:null,need=link?row('needs',link.need_id):null;
-    if(link?.use_mode==='exclusive'&&['admission','transport'].includes(need?.kind)&&data.capacity_units!==old.capacity_units){
+    if(link?.use_mode==='exclusive'&&['admission','transport'].includes(need?.kind)&&Object.hasOwn(data,'capacity_units')&&data.capacity_units!==old.capacity_units){
      const allocated_units=data.capacity_units!=null&&need.required_units!=null?Math.min(data.capacity_units,need.required_units):null;
      commands.push({key:'coverage',type:'set_need_service',id:link.id,expected_version:link.version,need_id:link.need_id,service_id:id,data:{allocated_units}});
     }
     return commands;
    },after);
   }
-  if(action==='service-state')return edit('Изменить состояние услуги','<p>Укажите уже подтверждённый факт поставщика. Приложение не отменяет и не обменивает бронь за вас.</p>'+select('state','Состояние',Object.fromEntries(({pending:['confirmed','cancelled'],held:['confirmed','cancelled'],confirmed:['cancelled']}[row('services',id).state]||[]).map(state=>[state,serviceStateLabels[state]]))),v=>one('set_service_state','services',id,{state:v.state}),'service:'+id);
+  if(action==='service-state'){
+   const state=row('services',id).state;
+   const options=state==='confirmed'?['cancelled']:['confirmed','cancelled'];
+   const labels={pending:'Нужна проверка',held:'Нужна проверка',confirmed:'Подтверждено',cancelled:'Отмена подтверждена'};
+   return edit('Изменить статус','<p>Приложение не отменяет и не обменивает бронь за вас. Укажите результат у поставщика.</p>'+
+    select('state','Состояние',Object.fromEntries([state,...options].map(k=>[k,labels[k]])),state),
+    v=>one('set_service_state','services',id,{state:v.state}),'service:'+id,f=>f.elements.state.value!==state);
+  }
   if(action==='replace-service'){
    const old=row('services',id),links=activeRows(sources(),'need_services').filter(l=>l.service_id===id);
    return edit('Услуга обменена','<p>Сначала добавьте новую подтверждённую услугу в бронь. Здесь фиксируется уже выполненный обмен у поставщика. Старые документы и история сохраняются.</p>'+choose('replacement_id','Новая услуга','services',v=>live(v)&&v.id!==id&&v.kind===old.kind&&['confirmed','used'].includes(v.state))+links.map(l=>check('rebind_'+l.id,'Перенести назначение: '+labelFor(sources(),'need',l.need_id))).join(''),v=>{
@@ -206,7 +238,29 @@ export function createRouteEditors(ctx){
     for(const l of links.filter(l=>v['rebind_'+l.id])){commands.push({key:'release'+commands.length,type:'remove_need_service',id:l.id,expected_version:l.version},{key:'bind'+commands.length,type:'set_need_service',expected_version:0,need_id:l.need_id,service_id:v.replacement_id,data:{allocated_units:l.allocated_units,use_mode:l.use_mode,context_note:l.context_note}});}return commands;
    },'service:'+id);
   }
-  if(action==='link-place'||action==='service-place')return edit('Связать место',choose('place_id','Место на карте','places')+input('label_snapshot','Или название, если точки пока нет')+select('role','Роль',{visit:'Посещение',lodging:'Жильё',departure:'Отправление',arrival:'Прибытие',reference:'Справочно'},action==='service-place'?{stay:'lodging',transport:'departure'}[row('services',id).kind]||'visit':{stay:'lodging',transport:'departure'}[row('items',row('placements',id).item_id).kind]||'visit')+(action==='link-place'?select('selection','Выбор',{chosen:'Выбрано',candidate:'Кандидат'},'chosen'):''),v=>[{key:'place',type:action==='link-place'?'link_place':'set_service_place',expected_version:0,...(action==='link-place'?{placement_id:id}:{service_id:id}),data:{place_id:v.place_id||null,role:v.role,...(v.label_snapshot?{label_snapshot:v.label_snapshot}:{}),...(action==='link-place'?{selection:v.selection}:{})}}],(action==='link-place'?'placement:':'service:')+id);
+  if(action==='link-place'||action==='service-place'){
+   const placement=action==='link-place',s=sources();
+   const kind=placement?row('items',row('placements',id).item_id).kind:row('services',id).kind;
+   const roles=kind==='transport'?{departure:'Отправление',arrival:'Прибытие'}:kind==='stay'?{lodging:'Жильё'}:{visit:'Посещение'};
+   const linked=placement?activeRows(s,'placement_places').filter(l=>l.placement_id===id&&l.selection==='chosen'):
+    activeRows(s,'service_places').filter(l=>l.service_id===id);
+   const occupied=new Set(linked.map(l=>l.role).filter(r=>['lodging','departure','arrival'].includes(r)));
+   // A route placement allows candidates. A booking has a single place per endpoint.
+   const available=Object.keys(roles).filter(r=>!occupied.has(r));
+   const restricted=!placement&&occupied.size>0;
+   const hint=restricted?'<p class="route-caption">В брони уже есть место · '+[...occupied].map(r=>roles[r]).join(', ')+'</p>':'';
+   if(restricted)for(const r of occupied)delete roles[r];
+   const role=available[0]||Object.keys(roles)[0]||'reference';
+   return edit('Связать место',hint+choose('place_id','Место на карте','places')+input('label_snapshot','Или название, если точки пока нет','','text','maxlength="300"')+
+    select('role','Роль',{...roles,reference:'Справочно'},role)+
+    (placement?select('selection','Выбор',{chosen:'Выбрано',candidate:'Кандидат'},occupied.has(role)?'candidate':'chosen'):''),v=>{
+     const label=v.label_snapshot.trim()||row('places',v.place_id)?.name;
+     if(!label)throw Error('Выберите место на карте или введите название.');
+     if(v.selection==='chosen'&&occupied.has(v.role))throw Error('Для этой роли уже выбрано место. Добавьте кандидата или уберите прежнюю связь.');
+     return [{key:'place',type:placement?'link_place':'set_service_place',expected_version:0,...(placement?{placement_id:id}:{service_id:id}),
+      data:{place_id:v.place_id||null,role:v.role,label_snapshot:label,...(placement?{selection:v.selection}:{})}}];
+    },(placement?'placement:':'service:')+id);
+  }
   if(action==='unlink-place')return stage(one('unlink_place','placement_places',id),'Убрать связь с местом');
   if(action==='unlink-domain'){const [collection,linkId]=id.split(':'),types={need_tasks:'need_task',need_targets:'need_target',need_services:'need_service',task_prerequisites:'prerequisite',need_task_results:'task_result',service_tasks:'service_task',need_decision_results:'decision_result',decision_prerequisites:'decision_prerequisite'};if(types[collection])return stage(one('remove_'+types[collection],collection,linkId),'Убрать связь; сохранить записи');}
   if((action==='task-scope'&&taskEditorFeatures.manualScope)||action==='need-scope'){
@@ -219,11 +273,26 @@ export function createRouteEditors(ctx){
       ...(task?[{key:'activation',type:'set_task_activation',id,expected_version:r.version,activation:v.activation}]:[])];
     },(task?'item:':'need:')+id);
   }
-  if(action==='time-constraint'){const p=row('placements',id);return edit('Закрепить время',select('constraint_kind','Ограничение',{fixed_start:'Начало',fixed_interval:'Весь интервал',window:'Временное окно',date_range:'Даты',min_duration:'Минимальная длительность',max_duration:'Максимальная длительность'},p.starts_at?'fixed_start':'date_range')+slotFields(p)+input('minutes','Длительность, мин',60,'number','min="1"')+input('source_url','Источник','','url'),v=>{const slot=slotInput(v),kind=v.constraint_kind,values=kind==='fixed_start'?{at:slot.starts_at,timezone:slot.start_timezone}:['fixed_interval','window'].includes(kind)?{start:slot.starts_at,end:slot.ends_at,start_timezone:slot.start_timezone,end_timezone:slot.end_timezone}:kind==='date_range'?{date_start:slot.date_start,date_end:slot.date_end,timezone:slot.start_timezone}:{minutes:Number(v.minutes)};return [{key:'constraint',type:'set_time_constraint',placement_id:id,expected_version:0,data:{kind,values,source_url:v.source_url||null}}];},'placement:'+id);}
+  if(action==='time-constraint')return edit('Закрепить время',constraintFields(row('placements',id)),v=>[
+   {key:'constraint',type:'set_time_constraint',placement_id:id,expected_version:0,
+    data:{kind:v.constraint_kind,values:constraintValues(v),source_url:v.source_url||null}}
+  ],'placement:'+id);
   if(action==='remove-time-constraint')return stage(one('remove_time_constraint','constraints',id),'Убрать закрепление','placement:'+row('constraints',id).placement_id);
   if(action==='remove-time-link')return stage(one('remove_time_link','time_links',id),'Убрать временную связь');
   if(action==='reset-transition')return stage(one('remove_transition_override','transition_overrides',id),'Вернуть запас по прямой дистанции');
-  if(action==='time-link')return edit('Временная связь',choose('to_placement_id','Какой пункт должен идти после этого','placements',p=>live(p)&&p.id!==id)+input('minimum_minutes','Минимум между окончанием и началом, мин',0,'number','min="0"'),v=>[{key:'link',type:'set_time_link',from_placement_id:id,to_placement_id:v.to_placement_id,expected_version:0,data:{minimum_minutes:Number(v.minimum_minutes)}}],'placement:'+id);
+  if(action==='time-link'){
+   const s=sources(),from=row('placements',id);
+   const targets=activeRows(s,'placements').filter(p=>p.id!==id&&compatibleScopes(s,from.scope_id,p.scope_id));
+   const labels=Object.fromEntries(targets.map(p=>{
+    const variant=row('scopes',p.scope_id)?.option_id;
+    return [p.id,[labelFor(s,'placements',p.id),variant&&labelFor(s,'option',variant),compactWhen(p,{year:true})].filter(Boolean).join(' · ')];
+   }));
+   return edit('Временная связь',select('to_placement_id','Какой пункт должен идти после этого',{'':'Выберите…',...labels})+
+    input('minimum_minutes','Минимум между окончанием и началом, мин',0,'number','required min="0"'),v=>{
+     if(!v.to_placement_id)throw Error('Выберите следующий пункт.');
+     return [{key:'link',type:'set_time_link',from_placement_id:id,to_placement_id:v.to_placement_id,expected_version:0,data:{minimum_minutes:Number(v.minimum_minutes)}}];
+    },'placement:'+id);
+  }
   if(action==='task-links'||action==='need-links'){
    const task=action==='task-links',simple=task&&!taskEditorFeatures.specialLinks;
    const required=task?choose('required_task_id',simple?'Зависит от задачи':'Требуемая задача','items',t=>live(t)&&t.kind==='task'&&t.id!==id):'';

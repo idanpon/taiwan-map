@@ -7,6 +7,12 @@ export function shortZone(zone,at){
   return name+' · '+offset;
  }catch{return zone||'Asia/Taipei';}
 }
+export const constraintLabels={fixed_start:'Закреплено начало',fixed_interval:'Закреплён интервал',window:'Допустимое время',date_range:'Допустимые даты',min_duration:'Минимальная длительность',max_duration:'Максимальная длительность'};
+export function constraintText(v){
+ if(v.minutes!=null)return v.minutes+' мин';
+ if(v.date_start)return compactWhen(v,{year:true})+' · '+zoneName(v.timezone);
+ return compactWhen({starts_at:v.at||v.start,ends_at:v.end,start_timezone:v.timezone||v.start_timezone,end_timezone:v.end_timezone},{year:true});
+}
 export function deadlineWhen(row,projection=row,{showDate=true}={}){
  const zone=row?.timezone;
  if(!showDate&&projection?.at&&zone)return civil(projection.at,zone).time+' · '+shortZone(zone,projection.at);
