@@ -357,8 +357,10 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-change h3 { margin:0 0 10px; font-size:14px; line-height:1.5; }
 .route-change h3 small { display:block; font-size:12px; color:var(--ui-text-muted); font-weight:400; }
 .route-change dl { display:grid; grid-template-columns:minmax(90px,35%) minmax(0,1fr); gap:6px 12px; margin:0; font-size:12px; line-height:1.6; }
+.route-change .route-attachment-uses:not(:last-child) { margin-block-end:var(--ui-space-3); }
+.route-change dl + h3 { margin-top:var(--ui-space-3); }
 .route-change dt { color:var(--ui-text-muted); }
-.route-change dd { margin:0; white-space:pre-wrap; }
+.route-change dd { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
 .route-decision-preview,.route-preview-changes,.route-decision-preview>.route-section,
 .route-decision-preview>.preparation-section,.route-decision-preview .route-disclosure-body {
  display:grid;

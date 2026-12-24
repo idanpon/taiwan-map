@@ -281,6 +281,6 @@ export function bookingCard(model,b){
  const meta=[single?b.provider_name:'',b.reference,services.length>1?'Позиций в заказе: '+services.length:''].filter(Boolean).join(' · ');
  const review=services.map(v=>serviceReview(model,v)).filter(Boolean);
  const badges=review.length?[readinessPill('needs_review')]:[];
- const caption=[meta,review[0],attachmentCountLabel(model.sources,b.id,single?.id)].filter(Boolean).join(' · ');
+ const caption=[meta,review[0],attachmentCountLabel(model.sources,b.id,single?.id,{shared:services.length>1})].filter(Boolean).join(' · ');
  return `<article class="route-card" data-kind="${kind}"><button class="route-card-open" type="button" data-route-action="open" data-id="${esc(target)}">${iconBadge(appearance)}<span class="route-card-copy"><strong class="route-card-name">${esc(label)}</strong>${caption?`<span class="route-caption">${esc(caption)}</span>`:''}${pills(badges)}</span></button></article>`;
 }

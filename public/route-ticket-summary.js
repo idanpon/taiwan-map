@@ -3,10 +3,17 @@ import {byId} from './route-planning-model.js';
 import {routeOptions} from './planning-presentation.js';
 import {nightLabel,nightRanges} from './planning-stay-nights.js';
 const plural=new Intl.PluralRules('ru');
-export function attachmentCountLabel(s,bookingId,serviceId){
+export function attachmentBindings(s,bookingId,serviceId){
  const documents=new Set(s.documents.filter(live).map(d=>d.id));
- const count=new Set(s.booking_documents.filter(l=>live(l)&&l.booking_id===bookingId&&(!serviceId||!l.service_id||l.service_id===serviceId)&&documents.has(l.document_id)).map(l=>l.document_id)).size;
- return count?count+' '+({one:'вложение',few:'вложения',many:'вложений',other:'вложений'}[plural.select(count)]):'Вложений нет';
+ return s.booking_documents.filter(l=>live(l)&&l.booking_id===bookingId&&
+  (!l.service_id||l.service_id===serviceId)&&documents.has(l.document_id));
+}
+export function attachmentCountLabel(s,bookingId,serviceId,{shared=false}={}){
+ const count=new Set(attachmentBindings(s,bookingId,serviceId).map(l=>l.document_id)).size;
+ if(!count)return shared?'Общих вложений нет':'Вложений нет';
+ const forms=shared?{one:'общее вложение',few:'общих вложения',many:'общих вложений'}:
+  {one:'вложение',few:'вложения',many:'вложений'};
+ return count+' '+forms[plural.select(count)];
 }
 export function serviceReview(model,service){
  const s=model.sources;

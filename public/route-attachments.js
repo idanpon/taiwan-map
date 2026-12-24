@@ -6,25 +6,56 @@ import {input,select,form,values} from './route-planning-forms.js';
 import {preparePurchase,prepareVariantPurchase,variantPurchase} from './route-purchase.js';
 import {routeIcon as icon,routeIssueList} from './route-ui.js';
 import {attachmentFields,bindAttachmentFields,normalizeAttachmentUrl} from './route-attachment-fields.js';
+import {attachmentBindings} from './route-ticket-summary.js';
 
-export function attachmentBindings(s,bookingId,serviceId){
- return activeRows(s,'booking_documents').filter(link=>link.booking_id===bookingId&&
-  (!link.service_id||link.service_id===serviceId)&&live(byId(s,'documents',link.document_id)));
+export {attachmentBindings};
+function attachmentLocation(s,bookingId,serviceId){
+ const booking=byId(s,'bookings',bookingId);
+ const reference=booking?.reference?'№ '+booking.reference:'';
+ if(serviceId)return [labelFor(s,'service',serviceId),reference||booking?.provider_name].filter(Boolean).join(' · ');
+ const services=bookingServices(s,bookingId);
+ const name=[booking?.provider_name||'Бронь',reference].filter(Boolean).join(' · ');
+ return services.length?name+' — '+services.map(v=>v.title).join(', '):name;
 }
 
 export function attachmentUses(s,documentId){
  const bindings=activeRows(s,'booking_documents').filter(link=>link.document_id===documentId);
- const taskLinks=(s.task_documents||[]).filter(link=>live(link)&&link.document_id===documentId);
- const labels=new Set(taskLinks.map(link=>labelFor(s,'item',link.task_id)));
+ const tasks=(s.task_documents||[]).filter(link=>live(link)&&link.document_id===documentId);
+ const labels=tasks.map(link=>labelFor(s,'item',link.task_id));
+ const orders=new Set(bindings.filter(l=>!l.service_id).map(l=>l.booking_id));
  for(const link of bindings){
-  const booking=labelFor(s,'booking',link.booking_id);
-  if(link.service_id)labels.add(labelFor(s,'service',link.service_id)+' · '+booking);
-  else{
-   const services=bookingServices(s,link.booking_id);
-   labels.add(booking+(services.length?' · весь заказ ('+services.map(service=>service.title).join(', ')+')':''));
-  }
+  if(link.service_id&&orders.has(link.booking_id))continue;
+  labels.push(attachmentLocation(s,link.booking_id,link.service_id));
  }
- return {labels:[...labels],shared:bindings.length+taskLinks.length>1||bindings.some(link=>!link.service_id&&bookingServices(s,link.booking_id).length>1)};
+ return {labels,shared:bindings.length+tasks.length>1||bindings.some(link=>!link.service_id&&bookingServices(s,link.booking_id).length>1)};
+}
+
+const locationsList=labels=>labels.length?`<ul class="route-attachment-uses">${labels.map(label=>'<li>'+esc(label)+'</li>').join('')}</ul>`:'';
+
+// Use the resolved preview for the new version and any newly created task.
+// Retained sibling links are not the destination of a local replacement.
+export function attachmentPreview(context,preview,before,after){
+ if(!context)return '';
+ const {action,bookingId,serviceId,taskId,documentId,existingId,all}=context;
+ const old=byId(before,'documents',documentId);
+ const created=preview.changes.find(c=>c.collection==='documents'&&!c.before)?.after;
+ const rename=action==='rename-attachment',remove=action==='remove-attachment';
+ const next=remove?null:created||byId(after,'documents',rename?documentId:existingId);
+ if((documentId&&!old)||(!remove&&!next))return '';
+ const target=taskId||preview.changes.find(c=>c.collection==='task_documents'&&!c.before&&c.after?.document_id===next?.id)?.after.task_id;
+ const uses=all?attachmentUses(before,documentId):null;
+ const locations=all?uses.labels:
+  target?[labelFor(after,'item',target)]:bookingId?[attachmentLocation(after,bookingId,serviceId)]:[];
+ if(!locations.length)return '';
+ const scope=all?(uses.shared?'Во всех местах':'Где используется'):
+  target?'В этой задаче':serviceId?'В этом билете':'В этой брони';
+ const describe=d=>esc(d.title)+(rename?'':d.kind==='file'?' · файл':' · ссылка');
+ const from=old?`<dt>${remove?'Убрать':'Сейчас'}</dt><dd>${describe(old)}</dd>`:'';
+ const to=next?`<dt>${old?'Станет':'Добавить'}</dt><dd>${describe(next)}</dd>`:'';
+ const href=next?.external_url&&!rename?`<dt>Адрес</dt><dd>${esc(next.external_url)}</dd>`:'';
+ const retained=old&&!all?attachmentUses(after,documentId).labels:[];
+ const kept=retained.length?`<h3>Где останется прежнее вложение</h3>${locationsList(retained)}`:'';
+ return `<section class="route-change"><h3>${scope}</h3>${locationsList(locations)}<dl>${from}${to}${href}</dl>${kept}</section>`;
 }
 
 export function attachCommand(key,documentId,bookingId,serviceId){
@@ -51,7 +82,8 @@ export function localAttachmentCommands(s,{bookingId,serviceId,documentId,replac
   }
   commands.push(detach);
  }
- if(replacement&&!visible.some(link=>link.document_id===replacement)){
+ if(replacement){
+  if(visible.some(link=>link.document_id===replacement))throw Error('Это вложение уже есть в карточке.');
   commands.push(attachCommand('attachment',replacement,bookingId,serviceId));
  }
  return commands;
@@ -68,8 +100,13 @@ export function createAttachmentEditor({showForm,stage,getModel,upload,getReturn
   const after=getReturn?.()||(variant?'variant-purchase:'+ownerId:taskId?'item:'+taskId:purchaseId?'purchase:'+purchaseId:serviceId?'service:'+serviceId:'booking:'+bookingId);
   const appearance={icon:icon('paperclip'),label:'Вложения',tone:'accent'};
   const {shared,labels}=doc?attachmentUses(s,documentId):{shared:false,labels:[]};
-  const locations=labels.length?`<ul class="route-attachment-uses">${labels.map(label=>'<li>'+esc(label)+'</li>').join('')}</ul>`:'';
-  const edit=(title,html,build)=>showForm(title,form(html),async f=>stage(await build(values(f),f),title,after),{appearance});
+  const locations=locationsList(labels);
+  const edit=(title,html,build,options={})=>showForm(title,form(html),async f=>{
+   const v=values(f),commands=await build(v,f);
+   const attachment={action,bookingId,serviceId,taskId,documentId,existingId:v.existing_document_id,
+    all:action==='rename-attachment'||v.scope==='all'};
+   await stage(commands,title,after,{attachment});
+  },{appearance,...options});
 
   const taskLinks=(s.task_documents||[]).filter(l=>live(l)&&l.task_id===taskId);
   const taskDetach=reason=>{
@@ -82,7 +119,8 @@ export function createAttachmentEditor({showForm,stage,getModel,upload,getReturn
    return edit('Переименовать вложение',
     consequences+
     input('title','Название',doc.title,'text','required maxlength="300"'),
-    v=>[{key:'rename',type:'edit_document',id:doc.id,expected_version:doc.version,data:{title:v.title}}]);
+    v=>[{key:'rename',type:'edit_document',id:doc.id,expected_version:doc.version,data:{title:v.title.trim()}}],
+    {hasChanges:f=>f.elements.title.value.trim()!==doc.title,canSubmit:f=>!!f.elements.title.value.trim()&&f.elements.title.value.trim()!==doc.title});
   }
   if(action==='remove-attachment'){
    return edit('Убрать вложение',
@@ -93,7 +131,8 @@ export function createAttachmentEditor({showForm,stage,getModel,upload,getReturn
   const replacing=action==='replace-attachment';
   const scope=replacing&&shared?select('scope','Где заменить',{all:'Во всех местах',local:taskMode?'Только в этой задаче':serviceId?'Только в этом билете':'Только в этой брони'},'all'):'';
   const scopeFields=scope?`<div class="route-attachment-scope">${scope}<p class="route-caption">Сейчас вложение используется здесь:</p>${locations}</div>`:'';
-  const fields=attachmentFields(s.documents,{excludeId:documentId,sourceFirst:taskMode})+scopeFields;
+  const attached=new Set((taskMode?taskLinks:attachmentBindings(s,bookingId,serviceId)).map(link=>link.document_id));
+  const fields=attachmentFields(s.documents.filter(d=>!attached.has(d.id)))+scopeFields;
   const f=edit(replacing?'Заменить вложение':taskMode?'Добавить файл':'Добавить вложение',fields,async(v,f)=>{
    if(replacing&&shared&&!v.scope)throw Error('Выберите, где заменить вложение.');
    const mode=v.document_mode;
@@ -122,7 +161,7 @@ export function createAttachmentEditor({showForm,stage,getModel,upload,getReturn
      document_id:replacement,task_id:owner.task_id}];
    }
    if(replacing)return [...commands,...localAttachmentCommands(s,{bookingId,serviceId,documentId,replacement,reason:'Вложение заменено в этой карточке'})];
-   if(attachmentBindings(s,bookingId,serviceId).some(link=>link.document_id===replacement))throw Error('Это вложение уже есть в карточке.');
+   if(attached.has(replacement))throw Error('Это вложение уже есть в карточке.');
    return [...commands,attachCommand('attachment',replacement,bookingId,serviceId)];
   });
   if(!f)return false;

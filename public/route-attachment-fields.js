@@ -3,14 +3,13 @@ import {escapeHtml as esc} from './client-runtime.js';
 import {input} from './route-planning-forms.js';
 import {routeIcon as icon} from './route-ui.js';
 
-export function attachmentFields(documents,{excludeId,sourceFirst=false}={}){
- const rows=documents.filter(doc=>live(doc)&&doc.id!==excludeId);
+export function attachmentFields(documents){
+ const rows=documents.filter(live);
  const modes=[['file','Файл','Загрузить файл'],['link','Ссылка','Вставить ссылку']];
  if(rows.length)modes.push(['existing','Сохранённые','Из сохранённых']);
  const title=`<div data-attachment-title hidden>${input('attachment_title','Название','','text','maxlength="300"')}</div>`;
  return `<fieldset class="route-ticket-document" data-attachment-fields>
   <legend>Источник</legend>
-  ${sourceFirst?'':title}
   <div class="route-document-modes">${modes.map(([value,label,accessible])=>`<label title="${accessible}"><input type="radio" name="document_mode" value="${value}" ${value==='file'?'checked':''}><span>${label}</span></label>`).join('')}</div>
   <label class="route-file-field" data-attachment-source="file" hidden>
    <input name="file" type="file" aria-label="Файл для вложения" accept="application/pdf,image/png,image/jpeg"><small>PDF, PNG или JPEG · до 20 МБ</small>
@@ -19,7 +18,7 @@ export function attachmentFields(documents,{excludeId,sourceFirst=false}={}){
   ${rows.length?`<fieldset class="route-attachment-library" data-attachment-source="existing" hidden>
    <legend>Сохранённые вложения</legend><div>${rows.map(doc=>`<label><input type="radio" name="existing_document_id" value="${esc(doc.id)}">${icon(doc.kind==='file'?'file':'link')}<span>${esc(doc.title)}</span></label>`).join('')}</div>
   </fieldset>`:''}
-  ${sourceFirst?title:''}
+  ${title}
  </fieldset>`;
 }
 const attachmentField=(root,name)=>root.querySelector(`[name="${name}"]`);

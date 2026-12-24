@@ -79,9 +79,10 @@ function detailBody(model,type,id,allowed){
  };
  const documents=(bookingId,serviceId=null)=>{
   const rows=attachmentBindings(s,bookingId,serviceId);
-  if(serviceId&&!rows.length&&!allowed)return '';
+  const shared=!serviceId&&bookingServices(s,bookingId).length>1;
+  if(!rows.length&&!allowed)return '';
   const add=allowed?btn('new-document',bookingId+':'+(serviceId||''),'Добавить вложение','soft','paperclip'):'';
-  return section('Вложения',(attachmentList(rows,{bookingId,serviceId})||'<p class="route-caption">Вложений пока нет.</p>')+(add?`<div class="route-actions route-attachment-actions">${add}</div>`:''));
+  return section(shared?'Общие вложения':'Вложения',(attachmentList(rows,{bookingId,serviceId})||'<p class="route-caption">Вложений пока нет.</p>')+(add?`<div class="route-actions route-attachment-actions">${add}</div>`:''));
  };
  const purchaseFacts=needs=>needs.map(need=>{
   const criteria=parseJson(need.criteria_json),count=criteria.ticket_count;
@@ -290,7 +291,14 @@ function detailBody(model,type,id,allowed){
   const placeholders=purchaseKind(row.kind)?btn('open','purchase:'+id,'Открыть покупку','soft','ticket'):'';
   return {title,html:pills([readinessPill(d?.status),quantity])+placeholders+`<div class="route-actions">${!ticket?edit('prepare-need','Подготовить'):''}${edit('bind-service','Связать билет / бронь')}${edit('edit-need','Изменить')}</div>`+disclosure('Настройки потребности',`<div class="route-actions">${ticket&&row.lifecycle==='active'?edit('prepare-need','Отдельная задача'):''}${edit('need-links','Другие связи')}${edit('need-scope','Область потребности')}${edit('need-lifecycle','Актуальность потребности')}</div>`)+section('Пункты маршрута',linked('need_targets',l=>l.need_id===id,'placement_id','placement'))+(activeRows(s,'need_tasks').some(l=>l.need_id===id)?section('Связанные задачи',linked('need_tasks',l=>l.need_id===id,'task_id','item')):'')+(activeRows(s,'need_task_results').some(l=>l.need_id===id)?section('Результат выполнения',linked('need_task_results',l=>l.need_id===id,'task_id','item')):'')+section('Билеты и брони',linked('need_services',l=>l.need_id===id,'service_id','service'))+(activeRows(s,'need_decision_results').some(l=>l.need_id===id)?section('Результат решения',linked('need_decision_results',l=>l.need_id===id,'decision_id','decision')):'')+related};
  }
- if(type==='booking')return {title,html:`<p>${esc(row.reference||'Номер не указан')}</p>`+description(row)+`<div class="route-actions">${edit('edit-booking')}${edit('new-service','Добавить в бронь')}</div>`+section('Состав брони',`<div class="ui-soft-list">${activeRows(s,'services').filter(v=>v.booking_id===id).map(v=>entityRow('service',v.id,serviceStateLabels[v.state])).join('')||'<p class="route-caption">Пока нет услуг.</p>'}</div>`)+documents(id)+related};
+ if(type==='booking'){
+  const services=bookingServices(s,id);
+  const items=services.map(v=>entityRow('service',v.id,attachmentCountLabel(s,id,v.id))).join('');
+  return {title,html:`<p>${esc(row.reference||'Номер не указан')}</p>`+description(row)+
+   `<div class="route-actions">${edit('edit-booking')}${edit('new-service','Добавить в бронь')}</div>`+
+   section('Состав брони',items?`<div class="ui-soft-list">${items}</div>`:'<p class="route-caption">В брони пока нет позиций.</p>')+
+   documents(id)+related};
+ }
  if(type==='service'){
   const d=model.derived.services.find(v=>v.id===id),t=parseJson(row.terms_json),booking=byId(s,'bookings',row.booking_id),places=activeRows(s,'service_places').filter(l=>l.service_id===id);
   const rooms=row.kind==='stay'&&row.unit_type==='room'?row.capacity_units:null;

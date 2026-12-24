@@ -5,7 +5,8 @@ import {extendedStayScenario,manualRouteDemoScenario,routeUIScenario} from './ro
 import {routeHtml,placementCard,preparationHtml,excludedList} from '../public/route-planning-view.js';
 import {stayPlan} from '../public/route-stay-editor.js';
 import {detail,registry} from '../public/route-planning-details.js';
-import {attachmentBindings,attachmentUses,localAttachmentCommands} from '../public/route-attachments.js';
+import {attachmentCountLabel} from '../public/route-ticket-summary.js';
+import {attachmentBindings,attachmentUses,attachmentPreview,localAttachmentCommands} from '../public/route-attachments.js';
 import {viewedModel,calendarFacts,preparationRows,routeDayGroups,slotInput,instantInput,commandVersionTarget,excludedRoutePlacements} from '../public/route-planning-model.js';
 import {createItemCommands,editedMetadata,serviceFields,serviceInput,serviceCorrection,constraintValues} from '../public/route-planning-forms.js';
 import {preparationOptions} from '../public/route-preparation-options.js';
@@ -548,6 +549,39 @@ test('an unused ticket shows its route status and keeps links to other records',
  assert.ok(html.includes('data-id="need:'+ids.ticketNeed.need+'"'));
 });
 
+test('a combined order counts only visible shared documents and each ticket counts its own distinct files',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f);
+ const bookingId=ids.booking.booking,serviceId=ids.ticket.service;
+ const result=f.write([
+  {key:'sibling',type:'add_service',booking_id:bookingId,data:{kind:'admission',title:'Другой билет',state:'confirmed'}},
+  {key:'common',type:'create_document',data:{kind:'link',title:'Общий билет',external_url:'https://example.test/common'}},
+  {key:'orderFile',type:'attach_document',booking_id:bookingId,document_id:ref('common','document'),expected_version:0},
+  {key:'duplicate',type:'attach_document',booking_id:bookingId,service_id:serviceId,document_id:ref('common','document'),expected_version:0},
+  {key:'map',type:'create_document',data:{kind:'link',title:'Схема входа',external_url:'https://example.test/map'}},
+  {key:'personal',type:'attach_document',booking_id:bookingId,service_id:serviceId,document_id:ref('map','document'),expected_version:0}
+ ]);
+ const m=f.model(),s=m.sources,documentId=result.common.document;
+ assert.match(registry(m),/1 общее вложение/);
+ const order=detail(m,'booking',bookingId,false).html;
+ assert.match(order,/2 вложения/);
+ assert.match(order,/1 вложение/);
+ assert.equal(order.split('https://example.test/common').length,2);
+ assert.doesNotMatch(order,/Схема входа/);
+ assert.equal(attachmentCountLabel(s,bookingId,serviceId),'2 вложения');
+ assert.equal(attachmentCountLabel(s,bookingId,result.sibling.service),'1 вложение');
+ assert.equal(attachmentUses(s,documentId).labels.length,1);
+ assert.throws(()=>localAttachmentCommands(s,{bookingId,serviceId,documentId,replacement:result.map.document}),/уже есть/);
+ const removal=f.preview(localAttachmentCommands(s,{bookingId,documentId,reason:'Снять общую привязку'}));
+ f.apply(removal);
+ const after=f.model().sources;
+ assert.equal(attachmentCountLabel(after,bookingId,null,{shared:true}),'Общих вложений нет');
+ assert.equal(attachmentCountLabel(after,bookingId,serviceId),'2 вложения');
+ assert.equal(attachmentCountLabel(after,bookingId,result.sibling.service),'Вложений нет');
+ const summary=attachmentPreview({action:'remove-attachment',bookingId,documentId},removal.preview,s,after);
+ assert.match(summary,/Где останется прежнее вложение/);
+ assert.doesNotMatch(summary.split('Где останется прежнее вложение')[1],/Другой билет/);
+});
+
 test('replacing an inherited attachment in one ticket preserves sibling tickets and other orders',async t=>{
  const f=await routeFixture(t),ids=routeUIScenario(f);
  const bookingId=ids.booking.booking,serviceId=ids.ticket.service;
@@ -565,8 +599,16 @@ test('replacing an inherited attachment in one ticket preserves sibling tickets 
  const stale=build();
  f.write([{key:'third',type:'add_service',booking_id:bookingId,data:{kind:'admission',title:'Добавленный билет'}}]);
  assert.throws(()=>f.preview(stale),/Состав заказа изменился/);
- f.write(build());
+ const before=f.model().sources,p=f.preview(build());
+ f.apply(p);
  const s=f.model().sources;
+ const summary=attachmentPreview({action:'replace-attachment',bookingId,serviceId,documentId,existingId:replacement},p.preview,before,s);
+ assert.match(summary,/В этом билете/);
+ assert.match(summary,/Общий файл.*Другой файл/);
+ const [target,retained]=summary.split('Где останется прежнее вложение');
+ assert.doesNotMatch(target,/Во всех местах|Другой билет|Добавленный билет/);
+ assert.match(retained,/Другой билет/);
+ assert.match(retained,/Добавленный билет/);
  assert.deepEqual(attachmentBindings(s,bookingId,serviceId).map(l=>l.document_id),[replacement]);
  assert.deepEqual(attachmentBindings(s,bookingId,result.sibling.service).map(l=>l.document_id),[documentId]);
  assert.ok(attachmentBindings(s,ids.hotelBooking.booking,ids.hotelService.service).some(l=>l.document_id===documentId));
