@@ -1,7 +1,7 @@
 import {escapeHtml as esc} from './client-runtime.js';
 import {compactWhen} from './route-time.js';
 import {btn} from './route-planning-view.js';
-import {byId,activeRows,instantInput,localInput,slotInput,routeDateSource} from './route-planning-model.js';
+import {byId,activeRows,choiceContents,itineraryOrder,instantInput,localInput,slotInput,routeDateSource} from './route-planning-model.js';
 import {routeOptionName,routeOptions} from './planning-presentation.js';
 import {itemAppearance,routeIssueList} from './route-ui.js';
 import {input,form,values,check,formPreview} from './route-planning-forms.js';
@@ -28,12 +28,13 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
  function optionsView(id){
   const s=getModel().sources,decision=byId(s,'decisions',id),options=routeOptions(s,id);
   if(!decision||decision.resolution==='accepted')return;
-  const shared=choiceRanges(s).find(c=>c.decision.id===id)?.sharedIds;
+  const {sharedIds:shared,common}=choiceContents(s,id);
   const entries=options.map((option,i)=>{
    const scope=activeRows(s,'scopes').find(sc=>sc.option_id===option.id);
    const rows=activeRows(s,'placements').filter(p=>p.scope_id===scope?.id&&p.participation==='included'&&!shared?.has(p.item_id));
    const working=option.id===decision.working_option_id;
-   const description=working?'Рабочий вариант':rows.length?rows.map(p=>routeItem(s,p)?.title).filter(Boolean).join(', '):'Пока пусто';
+   const description=working?'Рабочий вариант':rows.length?rows.sort(itineraryOrder).map(p=>routeItem(s,p)?.title).filter(Boolean).join(', '):
+    common.length?'Только общие пункты':'Пока пусто';
    return `<div class="route-composition-row"><div><strong>${routeOptionName(i+1)}</strong><small>${esc(description)}</small></div>
     ${working||options.length<2?'':btn('remove-route-option',option.id,'Убрать','quiet','close')}</div>`;
   }).join('');

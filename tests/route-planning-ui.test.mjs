@@ -17,7 +17,7 @@ import {calendarDots} from '../public/planning-calendar-indicators.js';
 import {presentChanges,sourceLabels} from '../public/planning-presentation.js';
 import {addRouteOptionCommands,moveRouteCommands,newChoiceCommands,routeChoiceContext} from '../public/route-choice-actions.js';
 import {createRouteChoiceEditor} from '../public/route-choice-editor.js';
-import {newOptionPreview,changeSummary,routeChangeFields,routeChangeValue} from '../public/route-change-summary.js';
+import {newOptionPreview,routeCompositionSummary,changeSummary,routeChangeFields,routeChangeValue} from '../public/route-change-summary.js';
 import {createRouteEditors,durationSlot} from '../public/route-planning-editors.js';
 import {groupInput,groupPreview,groupRestriction} from '../public/route-group-shift.js';
 
@@ -276,7 +276,9 @@ test('new choice preview matches saved placements including an archived alternat
   return newOptionPreview(presentChanges(p.preview.changes,s).reverse(),s);
  };
  const added=preview(addRouteOptionCommands(f.model().sources,id));
- assert.match(added.html,/Вариант 4[\s\S]*Кофе в музейном квартале/);
+ assert.match(added.html,/Вариант 4[\s\S]*Кофе в музейном квартале[^]*Перерыв в музейном квартале/);
+ assert.equal(added.html.match(/Во всех вариантах/g).length,2);
+ assert.doesNotMatch(added.html,/Обед на Юнкан/);
  assert.doesNotMatch(added.html,/Музей изящных искусств/);
  assert.deepEqual(added.changes,[]);
  f.write([f.change('decisions',id,'accept_decision')]);
@@ -287,6 +289,46 @@ test('new choice preview matches saved placements including an archived alternat
  assert.deepEqual(created.changes,[]);
  assert.equal(f.row('items',ids.museumPurchase.item).state,'done');
  assert.equal(f.row('services',ids.museumTicket.service).state,'confirmed');
+});
+
+test('choice composition distinguishes a shared-only branch and sorts the other visits by start',async t=>{
+ const f=await routeFixture(t),ids=manualRouteDemoScenario(f),id=ids.morningChoice.decision;
+ f.write(addRouteOptionCommands(f.model().sources,id));
+ const model=f.model(),s=model.sources;
+ s.placements.sort((a,b)=>(b.starts_at||'').localeCompare(a.starts_at||''));
+ let html;
+ const editor=createRouteChoiceEditor({getModel:()=>model,show:(_,text)=>{html=text;}});
+ editor.handle('route-composition',id);
+ assert.match(html,/Вариант 2[^]*Музей изящных искусств, Гончарная мастерская/);
+ assert.match(html,/Вариант 4[^]*Только общие пункты/);
+ editor.handle('route-composition',ids.overflowChoice.decision);
+ assert.match(html,/Вариант 2<[^]*?Пока пусто/);
+ const cmd=f.change('decisions',id,'choose_working',{option_id:ids.workshops.option,manual_route:true});
+ f.write([cmd]);
+ const preview=routeCompositionSummary(cmd,s,f.model().sources);
+ assert.match(preview,/Музей изящных искусств[^]*Кофе в музейном квартале[^]*Перерыв в музейном квартале[^]*Гончарная мастерская/);
+ assert.equal(preview.match(/Во всех вариантах/g).length,2);
+ assert.doesNotMatch(preview,/Выставка иллюстраций|Обед на Юнкан/);
+ const working=f.model().sources,accept=f.change('decisions',id,'accept_decision');
+ f.write([accept]);
+ const final=routeCompositionSummary(accept,working,f.model().sources);
+ assert.match(final,/В общей ленте[^]*Кофе в музейном квартале[^]*Перерыв в музейном квартале[^]*Гончарная мастерская/);
+ assert.doesNotMatch(final,/Во всех вариантах|Обед на Юнкан/);
+});
+
+test('choice preview includes a shared checkout without the rest of the hotel stay',async t=>{
+ const f=await routeFixture(t),ids=extendedStayScenario(f),id=ids.lastChoice.decision;
+ const s=f.model().sources;
+ const walk=s.placements.find(p=>p.id===ids.firstWalk.placement);
+ Object.assign(walk,{starts_at:'2035-01-22T13:00:00.000Z',ends_at:'2035-01-22T14:00:00.000Z',
+  date_start:'2035-01-22',date_end:'2035-01-22'});
+ const museum=s.placements.find(p=>p.id===ids.lastMuseum.placement);
+ Object.assign(museum,{starts_at:'2035-01-22T15:15:00.000Z',ends_at:'2035-01-22T16:30:00.000Z',
+  date_start:'2035-01-22',date_end:'2035-01-23'});
+ const preview=routeCompositionSummary({type:'choose_working',id},s,s);
+ assert.match(preview,/Отель у реки[^]*Выезд 23 января[^]*Во всех вариантах/);
+ assert.equal(preview.match(/Отель у реки/g).length,1);
+ assert.doesNotMatch(preview,/18 янв/);
 });
 
 test('the demo saves the real choice commands through preview, apply and a fresh route read',async t=>{

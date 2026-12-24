@@ -4,8 +4,9 @@ import {constraintLabels,constraintText,compactWhen} from './route-time.js';
 import {transportInfo} from './route-transport.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {labelFor,serviceStateLabels,routeOptions,routeOptionName} from './planning-presentation.js';
-import {nightRanges,nightLabel,plannedNights} from './planning-stay-nights.js';
-import {routeIcon as icon,iconBadge,pill,pills,itemAppearance} from './route-ui.js';
+import {choiceContents,itineraryOrder} from './route-planning-model.js';
+import {nightRanges,nightLabel,plannedNights,stayDayLabel} from './planning-stay-nights.js';
+import {routeIcon as icon,iconBadge,pill,pills,itemAppearance,sharedOptionLabel} from './route-ui.js';
 
 // Filter only the route dialog. Server commands and the conflict comparison retain the full records.
 export function routeChangeFields(c,s){
@@ -166,12 +167,22 @@ export function changeSummary(preview,sources,beforeModel){
  return {html:services+shifts+stays.html+ticketUseSummary([...outcomes,...exchangeTasks,...ticketTasks,...stayTasks,...unusedTickets]),stayDatePlacements:stays.placementIds};
 }
 
-function itinerarySection(title,rows,items,empty='Время останется свободным.'){
- const list=rows.filter(p=>items.has(p.item_id)).toSorted((a,b)=>
-  (a.starts_at||a.date_start||'').localeCompare(b.starts_at||b.date_start||'')||a.order_key-b.order_key
- ).map(p=>{
+function itinerarySection(title,rows,items,{empty='Время останется свободным.',contents,finished=false}={}){
+ const included=new Set(rows.map(p=>p.item_id));
+ const visible=[...rows];
+ for(const {row,date,stayPhase} of contents?.external||[]){
+  if(included.has(row.item_id))continue;
+  if(stayPhase)visible.push({...row,starts_at:null,date_start:date,stayPhase});
+  else{
+   visible.push(row);
+   included.add(row.item_id); // One ride may appear on both travel dates.
+  }
+ }
+ const list=visible.filter(p=>items.has(p.item_id)).sort(itineraryOrder).map(p=>{
   const item=items.get(p.item_id);
-  return `<li><strong>${esc(item.title)}</strong><small>${esc(compactWhen(p,{transport:item.kind==='transport'}))}</small></li>`;
+  const shared=!finished&&contents&&(contents.sharedIds?.has(p.item_id)||contents.external.some(e=>e.row.id===p.id));
+  const when=p.stayPhase?p.stayPhase+' '+stayDayLabel(p.date_start):compactWhen(p,{transport:item.kind==='transport'});
+  return `<li><strong>${esc(item.title)}</strong><small>${esc(when)}</small>${shared?sharedOptionLabel():''}</li>`;
  }).join('');
  return `<section class="route-section"><h3>${esc(title)}</h3>${list?'<ul class="route-preview-route-list">'+list+'</ul>':'<p>'+esc(empty)+'</p>'}</section>`;
 }
@@ -185,11 +196,12 @@ export function newOptionPreview(changes,s){
  const choice=s.decisions.find(d=>d.id===added[0].after.item_id);
  if(!choice||added.some(o=>o.after.item_id!==choice.id))return {html:'',changes};
  const items=new Map(s.items.filter(i=>i.archived_at==null).map(i=>[i.id,i]));
+ const contents=choiceContents(s,choice.id);
  const html=routeOptions(s,choice.id).map(({id},index)=>{
   if(!newIds.has(id))return '';
   const scope=s.scopes.find(sc=>sc.option_id===id);
   const rows=s.placements.filter(p=>p.scope_id===scope.id&&p.archived_at==null&&p.participation==='included');
-  return itinerarySection(routeOptionName(index+1)+(choice.working_option_id===id?' · рабочий':''),rows,items,'Пока нет пунктов.');
+  return itinerarySection(routeOptionName(index+1)+(choice.working_option_id===id?' · рабочий':''),rows,items,{empty:'Пока нет пунктов.',contents});
  }).join('');
  const removed=changes.filter(c=>c.entity==='placements'&&c.before?.participation==='included'&&c.after?.archived_at!=null);
  const previous=removed.length?itinerarySection('Что уберём из прежних вариантов',removed.map(c=>c.before),items):'';
@@ -226,6 +238,9 @@ export function routeCompositionSummary(command,before,after){
   [...new Set(included.filter(p=>oldScopes.has(p.scope_id)&&!retained.has(p.item_id)).map(p=>p.item_id))]:[];
  const title=finishes?'В общей ленте':'В рабочем варианте';
  const hidden=excluded.filter(id=>items.has(id)).map(id=>`<li>${esc(items.get(id).title)}</li>`).join('');
- return itinerarySection(title,rows,items)+
+ // A finished choice no longer has a window. Its ordinary shared events
+ // are still in the feed, in the same positions as before acceptance.
+ const contents=choiceContents(finishes?before:after,id);
+ return itinerarySection(title,rows,items,{contents,finished:finishes})+
   (hidden?`<section class="route-section"><h3>В исключённых пунктах</h3><ul class="route-preview-route-list">${hidden}</ul></section>`:'');
 }

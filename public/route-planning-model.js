@@ -316,8 +316,7 @@ function entryOccursOnDay(s,entry,day){
  return entry.branch.some(child=>entryOccursOnDay(s,child,day));
 }
 
-export function routeDayGroups(model,scopeId,{focusDay,kind='',state='active',search=''}){
- const s=model.sources;
+function scopeEntries(s,scopeId,filters,ranges=choiceRanges(s)){
  const membersByScope=new Map();
  for(const placement of s.placements){
   if(!includedPlacement(placement)||!live(byId(s,'items',placement.item_id)))continue;
@@ -329,7 +328,31 @@ export function routeDayGroups(model,scopeId,{focusDay,kind='',state='active',se
    membersByScope.get(scope.id).push(placement);
   }
  }
- const entries=routeEntries({s,filters:{kind,state,search},membersByScope,ranges:choiceRanges(s)},scopeId);
+ return routeEntries({s,filters,membersByScope,ranges},scopeId);
+}
+
+// The feed also projects ordinary events into the choice without copying
+// them into its scopes. Read that projection once, even for ten new tabs.
+export function choiceContents(s,id){
+ const ranges=choiceRanges(s),choice=ranges.find(c=>c.decision.id===id);
+ if(!choice?.range)return {sharedIds:choice?.sharedIds,common:[],external:[]};
+ const entries=scopeEntries(s,choice.decision.scope_id,{state:'',kind:'',search:''},ranges);
+ const branch=entries.find(e=>e.type==='decision'&&e.row.id===id)?.branch||[];
+ const common=branch.filter(e=>e.shared&&e.type==='placement');
+ const members=new Set(choice.members.map(p=>p.id));
+ // A stay can share just one morning. Its other nights belong to the
+ // selected tab. Never import the working tab's stay into a spare tab.
+ return {sharedIds:choice.sharedIds,common,external:common.filter(e=>!members.has(e.row.id))};
+}
+
+export function itineraryOrder(a,b){
+ return (a.starts_at||a.date_start||'9999').localeCompare(b.starts_at||b.date_start||'9999')||
+  (a.order_key||0)-(b.order_key||0)||a.id.localeCompare(b.id);
+}
+
+export function routeDayGroups(model,scopeId,{focusDay,kind='',state='active',search=''}){
+ const s=model.sources;
+ const entries=scopeEntries(s,scopeId,{kind,state,search});
  const groups=new Map(groupRouteEntries(entries));
  const focused=entries.filter(entry=>entry.date===focusDay||entry.type==='placement'&&entryOccursOnDay(s,entry,focusDay));
  const inBranch=entries.some(entry=>entry.type==='decision'&&entry.branch.some(child=>entryOccursOnDay(s,child,focusDay)));
