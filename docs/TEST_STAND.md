@@ -23,7 +23,19 @@ SSH-терминале или передаёт реквизиты через м�
 
 ## Приёмка 24 декабря
 
-На тесте [выпуск `26385d0b591d`](https://github.com/idanpon/taiwan-map/commit/26385d0b591ddcfd0ce5564ab5f35da3b7eade79)
+На тесте [выпуск `c8a96cb1642f`](https://github.com/idanpon/taiwan-map/commit/c8a96cb1642f6bbcbdc1f5dd4589bf5a160a2673) с номером исходного
+варианта при исключении. Включает [выпуск `914940d318bf`](https://github.com/idanpon/taiwan-map/commit/914940d318bf476f1dbffa999fed369e1bfbe739)
+с [переносами](../specs/2026-11-20-manual-route-moves.md#уточнения-приёмки-перетаскивания)
+и [выпуск `8866819b8af0`](https://github.com/idanpon/taiwan-map/commit/8866819b8af084954e94337861cdbe68bdeafc1b)
+с [уточнениями предпросмотра](../specs/2026-11-20-planning-manual-route-choices.md#согласовано-после-приёмки).
+Последовательно прошли 523, 525 и 526 тестов локально, 197, 199 и 200 на VPS.
+Проверены сборки Pages, отсутствие новых миграций, снимки перед переключением,
+целостность базы, ревизии и файлы. Сброса не было. Страницы и health по HTTPS
+ответили 200, план без сессии 401. Содержимое шести модулей сверено с выпуском.
+Браузерные проверки записи выполнялись на опубликованных страницах с изолированным
+API и отдельными демоданными.
+
+Ранее проверен [выпуск `26385d0b591d`](https://github.com/idanpon/taiwan-map/commit/26385d0b591ddcfd0ce5564ab5f35da3b7eade79)
 с [предпросмотром состава вариантов](../specs/2026-11-20-planning-manual-route-choices.md#сверка-состава-и-предпросмотра-24-декабря).
 До него установлен [выпуск `a137d18bf7c2`](https://github.com/idanpon/taiwan-map/commit/a137d18bf7c2a907b8c3134612dbd1f1eb19f56f)
 с [выбором последней даты и календарём в низких окнах](../specs/2026-11-15-planning-calendar-gestures.md#приоритет-выбранной-даты-и-высота-в-низком-окне).
@@ -421,7 +433,7 @@ origin. Пакет собирается из проверенного комми
 Для другого выпуска укажите его проверенный коммит.
 
 ```sh
-rev=$(git rev-parse 26385d0b591ddcfd0ce5564ab5f35da3b7eade79)
+rev=$(git rev-parse c8a96cb1642f6bbcbdc1f5dd4589bf5a160a2673)
 archive=taiwan-map-test-$rev.tar.gz
 git archive --format=tar --prefix="taiwan-map-test-$rev/" "$rev" | gzip -n > "$archive"
 shasum -a 256 "$archive" > "$archive.sha256"
