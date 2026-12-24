@@ -26,13 +26,13 @@ import {taskConditions} from './planning-preparation-graph.js';
 import {createRouteEditors} from './route-planning-editors.js';
 import {fieldNames,valueNames,bookingChangeText} from './planning-change-fields.js';
 import {returnableTicket} from './route-purchase.js';
-import {presentChanges,serviceStateLabels,sourceLabels,labelFor,when,previewBackground,collectionLabels} from './planning-presentation.js';
+import {routeOptions,routeOptionName,presentChanges,serviceStateLabels,sourceLabels,labelFor,when,previewBackground,collectionLabels} from './planning-presentation.js';
 import {reminderCard} from './planning-reminders-ui.js';
 import {createTimeReview} from './planning-time-ui.js';
 import {derivePlanning} from './planning-projection.js';
 import {form,values} from './route-planning-forms.js';
 import {createRoutePlanningDrag} from './route-planning-drag.js';
-import {routeDropClock} from './route-drop-plan.js';
+import {routeMoveInterval} from './route-drop-plan.js';
 import {moveRouteCommands} from './route-choice-actions.js';
 import {ticketTimeReviewFields,ticketTimeCommands,initTicketTimeReview} from './route-ticket-timing.js';
 import {compactWhen as dropWhen} from './route-time.js';
@@ -530,6 +530,18 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    area.scrollTop+=target.getBoundingClientRect().top-area.getBoundingClientRect().top-header.offsetHeight-12;
   }
  }
+ function revealMove(placement){
+  const card=placement&&canvas.querySelector(`[data-placement="${CSS.escape(placement)}"]`);
+  if(!card)return scrollToDay();
+  const area=canvas.querySelector('[data-planning-scroller]');
+  const header=canvas.querySelector(compact.matches?'.route-sidebar':'.route-agenda-controls');
+  const top=header.getBoundingClientRect().bottom+12;
+  const toastTop=document.querySelector('.ui-notice:not([hidden])')?.getBoundingClientRect().top??window.innerHeight;
+  const bottom=Math.min(toastTop,compact.matches?window.innerHeight:area.getBoundingClientRect().bottom)-12;
+  const box=card.getBoundingClientRect();
+  const delta=box.top<top||box.height>bottom-top?box.top-top:Math.max(0,box.bottom-bottom);
+  if(delta)(compact.matches?document.scrollingElement:area).scrollTop+=delta;
+ }
  function scrollToDay({focus=false}={}){
   const day=display.focusDay;
   const selected=CSS.escape(day);
@@ -735,6 +747,12 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   for(const control of previewContent.querySelectorAll('[data-route-apply],[data-route-ack]'))control.disabled=true;
   previewError.scrollIntoView({block:'nearest'});
  }
+ function selectAddedOption(){
+  const added=draft.commands.find(c=>c.type==='add_option'&&draft.after==='route-decision:'+c.decision_id);
+  if(!added)return false;
+  choices[added.decision_id]=draft.preview.resolved_ids[added.key].option;
+  return true;
+ }
  async function apply({direct=false,acknowledgements=[]}={}){
   if(busy||!draft?.preview.can_apply||acknowledgements.length!==draft.preview.allowed_acknowledgements.length)return;
   setBusy(true);
@@ -746,14 +764,13 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    const notice=draft.notice;
    const source=stack.findLast(entry=>entry.current?.type+':'+entry.current?.id===after)?.current;
    preparationEditors.applied(draft.commands);preview.close();setDirty(false);stack=[];setBusy(false);
-   const added=after?.startsWith('route-decision:')&&draft.commands.find(c=>c.type==='add_option'&&after==='route-decision:'+c.decision_id);
-   if(added)choices[added.decision_id]=draft.preview.resolved_ids[added.key].option;
+   const added=selectAddedOption();
    if(notice?.day)display={...display,focusDay:notice.day,calendarMonth:notice.day.slice(0,7)};
    await onRefresh();
-   if(notice?.day)scrollToDay();
    if(notice?.undo&&receipt.undo_move_until)showMoveNotice(draft.id,notice);
    else if(notice)saveNotice=toast(notice.message,'neutral',notice.action);
    else if(!resume)saveNotice=toast('Изменения сохранены.');
+   if(notice?.day)revealMove(notice.placement);
    if(resume){stack=parents;preparationEditors.handle('complete-preparation',resume.id,{resume:true});}
    else if(after){
     const [type,id]=after.split(':');
@@ -781,8 +798,8 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
     const day=notice.undo.day;
     if(day)Object.assign(display,{focusDay:day,visibleDay:day,calendarMonth:day.slice(0,7)});
     await onRefresh();
-    if(day)scrollToDay();
     toast('Перенос отменён.');
+    if(day)revealMove(notice.placement);
    }catch(e){
     if(e.status===409)await onRefresh().catch(()=>{});
     if(!e.status||e.status>=500)showMoveNotice(id,{...notice,message:e.message},'warning');
@@ -798,9 +815,11 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   try{
    const status=await api('/api/planning/changesets/'+draft.id);if(status.result){
     const {id,notice}=draft;
+    selectAddedOption();
     preview.close();setDirty(false);setBusy(false);await onRefresh();dialog.close();
     if(notice?.undo&&status.result.undo_move_until)showMoveNotice(id,notice);
     else toast('Сохранение подтверждено.');
+    if(notice?.placement)revealMove(notice.placement);
     draft=null;return;
    }
    const fresh=await api('/api/planning?model=3'),old=model,changed=[];draft={...draft,...status};const commands=structuredClone(draft.commands);
@@ -858,13 +877,11 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   const snapshot=model,s=snapshot.sources,title=byId(s,'items',p.item_id).title;
   const noticeFor=slot=>{
    const oldDecision=fit.sourceDecision,newDecision=fit.options.decisionId||null;
-   const movedOut=oldDecision&&!newDecision;
-   const changedChoice=Boolean(oldDecision!==newDecision||fit.options.createWith?.length);
-   const label=movedOut?'в общий маршрут':newDecision||fit.options.createWith?.length?
-    (oldDecision!==newDecision&&oldDecision?'в другой выбор':'в выбор маршрута'):'';
-   const difference=p.date_start!==slot.date_start||routeDropClock(p)!==routeDropClock(slot);
-   const text=title+' — '+(changedChoice&&label?'перенос '+label:'перенос сохранён');
-   return {day:slot.date_start,message:difference?text+' · '+dropWhen(p)+' → '+dropWhen(slot):text,
+   const number=newDecision&&routeOptions(s,newDecision).findIndex(o=>o.id===fit.options.optionIds[0])+1;
+   const target=fit.options.createWith?.length?'Новый выбор':number?
+    (oldDecision&&oldDecision!==newDecision?'Другой выбор · ':'')+routeOptionName(number):oldDecision?'Общий маршрут':'';
+   const when=routeMoveInterval(p,slot);
+   return {day:slot.date_start,placement:p.id,message:[when,target,!when&&!target?'Перенос сохранён':'',title].filter(Boolean).join(' · '),
     undo:{day:p.date_start}};
   };
   const save=async(slot,review,answers={})=>{
@@ -880,7 +897,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    <input id="route-move-duration" class="ui-field" name="route_move_duration" type="number" min="${fit.minimum}" max="${fit.available}" step="1" value="${fit.duration}" required>
    <button type="button" class="ui-button ui-button--quiet route-button" data-route-use-duration>Подставить ${fit.available} мин</button>
    ${fit.reason?`<p class="route-caption">${esc(fit.reason)}</p>`:''}</div>`:'';
-  const summary=`<p class="route-caption" data-manual-move-time>${esc(dropWhen(fit.preview,{year:true}))}</p>`;
+  const summary=`<p class="route-caption" data-manual-move-time ${short||review?.tickets.length?'hidden':''}>${esc(dropWhen(fit.preview,{year:true}))}</p>`;
   const f=showForm(short?'Сократить длительность':'Билеты при переносе',
    form(duration+summary+`<div data-manual-ticket-review>${review?.html||''}</div>`,fit.options.createWith?.length?'Создать выбор':'Перенести',{cancel:true}),
    async f=>{
@@ -893,8 +910,11 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    const update=()=>{
     const valid=input.validity.valid,slot=valid?fit.slot(input.valueAsNumber):null;
     f.querySelector('[type=submit]').disabled=!valid;
-    f.querySelector('[data-manual-move-time]').textContent=slot?dropWhen(slot,{year:true}):'';
-    reviewBox.innerHTML=slot?ticketTimeReviewFields(snapshot,p,slot)?.html||'':'';
+    const timing=slot&&ticketTimeReviewFields(snapshot,p,slot);
+    const time=f.querySelector('[data-manual-move-time]');
+    time.hidden=!slot||Boolean(timing?.tickets.length);
+    time.textContent=slot?dropWhen(slot,{year:true}):'';
+    reviewBox.innerHTML=timing?.html||'';
     for(const field of reviewBox.querySelectorAll('select[name^="purchase_"]'))field.required=true;
    };
    f.querySelector('[data-route-use-duration]').onclick=()=>{input.value=String(fit.available);input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();};

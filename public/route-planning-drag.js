@@ -1,3 +1,5 @@
+import {escapeHtml as esc} from './client-runtime.js';
+import {compactWhen} from './route-time.js';
 import {installPlanningDrag} from './planning-drag.js';
 import {byId} from './route-planning-model.js';
 import {routeDropGhost,routeDropMarker} from './route-drop-target.js';
@@ -49,13 +51,14 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
   return {day,decisionId,optionId};
  }
  function paint(record,visible){
-  const {node,marker,empty}=record;
+  const {node,marker,empty,context}=record;
   node.toggleAttribute('data-active-drop',visible);
   if(empty)node.querySelector('p')?.setAttribute('aria-hidden',String(visible));
   marker.hidden=!visible;
   if(!visible)return;
   const {fit}=record;
-  marker.innerHTML=(empty?'<strong>Перенести на этот день</strong>':'')+routeDropMarker({
+  const label=empty&&context.optionId?'В этот вариант · '+compactWhen({date_start:context.day}):'Перенести на этот день';
+  marker.innerHTML=(empty?'<strong>'+esc(label)+'</strong>':'')+routeDropMarker({
    layout:empty?'day':'line',title:selectedName(),status:fit.status,
    label:fit.status==='blocked'?fit.reason:'',value:fit.status==='blocked'?'Перенос недоступен':fit.status==='short'?'Доступно '+fit.available+' мин':routeDropClock(fit.preview)
   });
@@ -71,7 +74,7 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
   const query={...context,prev,next};let calculated;
   const node=empty||element('<div class="route-drop-gap"></div>');
   const marker=element('<div class="route-drop-place" hidden></div>');
-  const record={node,marker,empty,get fit(){return calculated??=targetFit(query);}};
+  const record={node,marker,empty,context,get fit(){return calculated??=targetFit(query);}};
   if(!empty){if(prev)node.dataset.dropPrevious='';if(next)node.dataset.dropNext='';lane.insertBefore(node,next||null);}
   else node.classList.add('route-drop-empty');
   node.append(marker);
@@ -92,7 +95,7 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
   if(context.day==='9999')return;
   const cards=elements(lane,cardSelector),neighbors=cards.filter(c=>c.dataset.placement!==source.id&&c.dataset.kind!=='stay');
   if(!neighbors.length){
-   let empty=lane.querySelector(':scope>.route-empty');
+   let empty=lane.matches('.route-option-viewport')?lane:lane.querySelector(':scope>.route-empty');
    if(!empty){
     if(cards.some(c=>c.dataset.placement===source.id))return;
     empty=element('<div class="route-empty" data-synthetic-drop><p>'+(cards.length?'Можно добавить пункт':'На этот день планов нет')+'</p></div>');

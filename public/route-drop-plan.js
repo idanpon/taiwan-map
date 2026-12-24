@@ -1,4 +1,5 @@
 import {byId,occursOnDay} from './route-planning-model.js';
+import {compactWhen} from './route-time.js';
 import {fitRouteDrop} from './route-drop-target.js';
 import {civil,civilDayStart,localInstants,minute,zoneAt} from './trip-timezones.js';
 import {transition} from './planning-transitions.js';
@@ -155,6 +156,16 @@ export function planRouteDrop(model,p,target,zonePlan){
   options:combine?{createWith:[combine.id]}:decisionId?{decisionId,optionIds:[target.optionId],
    ...(syntheticCommon&&former===decisionId?{sharedOptionIds:s.options.filter(o=>o.item_id===decisionId&&o.archived_at==null&&o.id!==target.optionId).map(o=>o.id)}:{})
   }:owner?{detach:true}:{}};
+}
+
+export function routeMoveInterval(from,to){
+ const simple=p=>p.start_timezone===from.start_timezone&&(!p.end_timezone||p.start_timezone===p.end_timezone)&&
+  (!p.date_end||p.date_start===p.date_end);
+ if(!simple(from)||!simple(to))return [from,to].map(p=>compactWhen(p)).join(' → ');
+ const before=routeDropClock(from),after=routeDropClock(to);
+ if(from.date_start===to.date_start)return before===after?'':before+' → '+after;
+ const dates=[from,to].map(p=>compactWhen({date_start:p.date_start}));
+ return before===after?dates.join(' → ')+' · '+after:dates[0]+' '+before+' → '+dates[1]+' '+after;
 }
 
 export function routeDropClock(slot){

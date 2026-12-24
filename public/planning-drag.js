@@ -9,14 +9,16 @@ export function installPlanningDrag({
  function cancel(){
   const old=session;
   if(!old)return;
-  const anchor=old.preview?(scrollAnchor?.(old.source,old.scroller)||old.source):null;
-  const before=anchor?.getBoundingClientRect().top;
   session=null;window.cancelAnimationFrame(frame);frame=0;
   target?.classList.remove('is-drop-target');target=null;
   window.clearTimeout(old.timer);old.preview?.remove();old.source.classList.remove('is-drag-source');
   if(old.pointerId!==undefined&&old.source.hasPointerCapture(old.pointerId))old.source.releasePointerCapture(old.pointerId);
   if(old.preview){
+   // Measure after removing the temporary insertion gap. Only compensate
+   // for rows that disappear when leaving drag mode (legacy empty days).
    onDragEnd();
+   const anchor=scrollAnchor?.(old.source,old.scroller)||old.source;
+   const before=anchor.getBoundingClientRect().top;
    document.body.classList.remove('planning-dragging');
    if(anchor.isConnected)scrollPlanningBy(old.scroller,anchor.getBoundingClientRect().top-before,window);
   }

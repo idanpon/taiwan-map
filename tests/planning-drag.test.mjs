@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {installPlanningDrag} from '../public/planning-drag.js';
 import {createRoutePlanningDrag} from '../public/route-planning-drag.js';
-import {planRouteDrop,routeDropClock} from '../public/route-drop-plan.js';
+import {planRouteDrop,routeDropClock,routeMoveInterval} from '../public/route-drop-plan.js';
 import {moveRouteCommands} from '../public/route-choice-actions.js';
 import {routeFixture,ref} from './route-ui-fixture.mjs';
 
 const classes=()=>{const values=new Set();return {add:v=>values.add(v),remove:v=>values.delete(v),contains:v=>values.has(v)}};
 const events=()=>({handlers:{},addEventListener(name,fn){this.handlers[name]=fn}});
-function fixture({overGrid=false,overRouteCalendar=false}={}){
+function fixture({overGrid=false,overRouteCalendar=false,onDragEnd}={}){
  const body={classList:classes(),append(node){this.preview=node}},surface=events(),document=events(),window=events();
  const area={scrollTop:30,getBoundingClientRect:()=>({top:200,bottom:500})};
  let preview,frame,hold,blocked=0,blockedIds=[],drops=[],captures=false,pageScroll=0;
@@ -28,7 +28,7 @@ function fixture({overGrid=false,overRouteCalendar=false}={}){
  Object.assign(surface,{contains:()=>true,getBoundingClientRect:()=>({left:0,right:1000})});
  Object.assign(document,{body,hidden:false,elementFromPoint:()=>hit});
  Object.assign(window,{innerWidth:1000,innerHeight:700,getComputedStyle:()=>({overflowY:'auto'}),requestAnimationFrame:fn=>(frame=fn,1),cancelAnimationFrame(){},setTimeout(fn){hold=fn;return 1},clearTimeout(){hold=null},scrollBy(x,y){pageScroll+=y}});
- const drag=installPlanningDrag({surface,document,window,enabled:()=>true,onDrop:(...args)=>drops.push(args),onBlocked:id=>{blocked++;blockedIds.push(id)},onError:error=>{throw error}});
+ const drag=installPlanningDrag({surface,document,window,enabled:()=>true,onDragEnd,onDrop:(...args)=>drops.push(args),onBlocked:id=>{blocked++;blockedIds.push(id)},onError:error=>{throw error}});
  const event=(x,y,extra={})=>({target:node,clientX:x,clientY:y,pointerId:1,pointerType:'mouse',button:0,preventDefault(){},...extra});
  const touch=(name,x,y)=>{
   const point={identifier:1,clientX:x,clientY:y};
@@ -44,6 +44,19 @@ test('drag preserves card dimensions, scrolls its pane and saves only after rele
  f.tick();assert.equal(f.area.scrollTop,40);assert.equal(f.pageScroll(),0);
  f.document.handlers.pointerup(f.event(300,475));assert.deepEqual(f.drops,[['task','2026-11-08','2026-11-07']]);assert.equal(f.preview.removed,true);assert.equal(f.drag.active,false);
  assert.equal(f.captures,false);
+});
+test('closing a gap above the dragged card does not scroll the feed on cancel',()=>{
+ let gap=0;
+ const f=fixture({onDragEnd:()=>{gap=0;}});
+ const rect=f.source.getBoundingClientRect;
+ f.source.getBoundingClientRect=()=>({...rect(),top:rect().top+gap});
+ f.surface.handlers.pointerdown(f.event(200,230));
+ f.document.handlers.pointermove(f.event(230,260));
+ gap=34;
+ f.document.handlers.keydown({key:'Escape',preventDefault(){}});
+ assert.equal(f.area.scrollTop,30);
+ assert.equal(f.source.getBoundingClientRect().top,200);
+ assert.deepEqual(f.drops,[]);
 });
 test('a mouse click on the nested drag handle never captures the pointer',()=>{
  const f=fixture();
@@ -123,6 +136,15 @@ function movedFixture(){
  };
  return {day,model,placement,add,addChoice};
 }
+test('the drop notice leads with both times and only includes dates for another day',()=>{
+ const {placement}=movedFixture();
+ const p=placement('walk','14:20','15:05');
+ assert.equal(routeMoveInterval(p,p),'');
+ assert.equal(routeMoveInterval(p,placement('walk','10:20','10:30')),'14:20–15:05 → 10:20–10:30');
+ const tomorrow={date:'2035-01-06'};
+ assert.match(routeMoveInterval(p,placement('walk','14:20','15:05',tomorrow)),/^5 .* → 6 .* · 14:20–15:05$/);
+ assert.match(routeMoveInterval(p,placement('walk','11:30','12:15',tomorrow)),/^5 .* 14:20–15:05 → 6 .* 11:30–12:15$/);
+});
 const card=id=>({dataset:{placement:id}}),decisionCard=id=>({dataset:{decisionId:id}});
 
 function mobileCalendarFixture(t){
