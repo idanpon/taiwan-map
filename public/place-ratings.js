@@ -56,7 +56,7 @@ export function createPlaceRatings({api,notice}){
   }finally{saving.delete(place.id)}
  }
 
- function offer(places,{warning}={}){
+ function offer(places,{warning,action}={}){
   const candidates=places.filter(place=>place.my_rating===null);
   if(!candidates.length)return false;
 
@@ -82,7 +82,7 @@ export function createPlaceRatings({api,notice}){
    });
    content.append(input.element,error);
    const progress=candidates.length>1?(index+1)+' из '+candidates.length+' · ':'';
-   shown=notice.show(progress+'Оценить «'+place.name+'»',{content,tone:index===0&&warning?'warning':'neutral'});
+   shown=notice.show(progress+'Оценить «'+place.name+'»',{content,action,tone:index===0&&warning?'warning':'neutral'});
   }
 
   show(0);

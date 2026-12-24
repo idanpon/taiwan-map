@@ -185,7 +185,15 @@ function detail(p){detailSwipe.cancel();resetDirty();tagControls=undefined;const
  bindTagHints();
  if(canEdit()){
   const form=$('state-form');
-  form.oninput=form.onchange=()=>syncPlaceChanges(p);
+  form.oninput=()=>syncPlaceChanges(p);
+  form.onchange=event=>{
+   syncPlaceChanges(p);
+   if(!dirty||busy||$('place-note').value!==(p.note||''))return;
+   if(event.target===$('place-status')&&!tagDirty)void saveState(event,p,'status');
+   if(event.target.name==='photoSpot'&&$('place-status').value===(p.status_id||'')){
+    if(tagControls.onlyPhotoSpotChanged())void saveState(event,p,'photoSpot');
+   }
+  };
   form.onsubmit=event=>saveState(event,p);
   tagControls=createPlaceTagControls({root:$('place-tag-editor'),place:p,esc,onDirty:value=>{tagDirty=value;syncPlaceChanges(p)}});
  }
@@ -268,10 +276,34 @@ async function markPlaceVisited(place){
  }
 }
 
-async function saveState(event,p){
+function undoPlaceChange(p,previous){
+ const {id,version,tags_version}=p;
+ return {label:'Отменить',run:async()=>{
+  if(!canEdit()||busy||dirty)return toast('Сначала завершите изменения в карточке.');
+  const current=data.places.find(x=>x.id===id);
+  if(!current||current.version!==version||current.tags_version!==tags_version)
+   return toast('Место уже изменилось. Проверьте карточку.','warning');
+  busy=true;
+  const form=$('state-form');
+  if(form)form.inert=true;
+  try{
+   const tags=previous.photoSpot==null?{}:{tags:{photoSpot:previous.photoSpot},tags_version};
+   await writePlaceState(current,previous.statusId,current.note,tags);
+   render();
+   if(selected===id)detail(current);
+   toast('Изменение отменено.','success');
+  }catch(error){
+   if(error.status===409)await load().catch(()=>{});
+   toast(error.message,'warning');
+  }finally{busy=false;if(form)form.inert=false;}
+ }};
+}
+
+async function saveState(event,p,quick=null){
  event.preventDefault();if(!canEdit()||busy||!dirty)return;
  let patch;try{patch=tagControls?.patch()||{}}catch(error){toast(error.message);return}
  const note=$('place-note').value,statusId=$('place-status').value||null,tagDraft=tagDirty?tagControls?.snapshot():null;
+ const previous={statusId:p.status_id||null,photoSpot:quick==='photoSpot'?Boolean(p.tags?.photoSpot):null};
  const becameVisited=statusId==='visited'&&p.status_id!=='visited';
  const tagPayload=Object.keys(patch).length?{tags:patch,tags_version:p.tags_version}:{};
  busy=true;const form=$('state-form');form.setAttribute('aria-busy','true');$('place-save-error').textContent='';$('save-state').textContent='Сохраняем…';$('save-state').setAttribute('aria-busy','true');form.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=true);tagControls?.setBusy(true);
@@ -281,7 +313,11 @@ async function saveState(event,p){
   document.querySelector('#detail .planning-status-conflict')?.remove();
   $('detail-tags').innerHTML=tagsHeading(p.tags,esc);$('place-tag-details').innerHTML=tagsDetails(p.tags,esc);bindTagHints();render();
   placeRatings.refreshCard(p);
-  showPlaceSaved(p,becameVisited);
+  if(quick){
+   const action=undoPlaceChange(p,previous);
+   if(!becameVisited||!placeRatings.offer([p],{action}))
+    notice.show(quick==='status'?'Статус изменён.':patch.photoSpot?'Фотоспот добавлен.':'Фотоспот убран.',{tone:'success',action});
+  }else showPlaceSaved(p,becameVisited);
  }catch(error){
   if(error.details?.code==='planning_decision_required'){
    $('place-status').value=p.status_id||'';

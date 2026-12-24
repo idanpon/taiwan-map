@@ -39,6 +39,10 @@ export function createPlaceTagControls({root,place,esc,onDirty}){
  }
  write(baseline);root.oninput=update;root.onchange=update;update();
  return {
+  onlyPhotoSpotChanged(){
+   const keys=Object.keys(tagsPatch(baseline,tagValues()));
+   return keys.length===1&&keys[0]==='photoSpot';
+  },
   patch(){
    const values=tagValues();
    const {startDate,endDate}=values.limitedDates;

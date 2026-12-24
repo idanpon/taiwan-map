@@ -49,7 +49,7 @@ export function preparationPreview(commands,s){
   const e=preparationEdges(s).find(e=>e.collection===c.collection&&e.id===c.id);if(!e)return '';
   return `<section class="preparation-section"><h3>Изменение связи</h3>${relationDiagram(s,e)}<p>${e.kind==='required'?'Обязательная задача':'Связь по порядку'} → ${c.relation==='required'?'Обязательная задача':'Связь по порядку'}</p><p class="route-caption">Меняется только эта связь. Состояния обеих записей сохраняются.</p></section>`;
  }).join('');
- const choices=commands.filter(c=>c.type==='complete_preparation_task');
+ const choices=commands.filter(c=>c.type==='complete_preparation_task'&&c.actions.length);
  return relations+choices.map(c=>`<section class="preparation-section"><h3>Завершение задачи</h3><p>${esc(title(s,c.id))}</p><div class="ui-list ui-soft-list">${c.actions.map(a=>{const e=preparationEdges(s).find(e=>e.id===a.id&&e.collection===a.collection);return e?preparationItemRow(s,e.from,{meta:({keep_open_once:'Состояние сохранится · разовое исключение для этого завершения',complete_source:'Будет выполнена · общий факт для всех связанных записей',soften_link:'Состояние сохранится · только эта связь станет необязательной'})[a.action]}):'';}).join('')}</div>${c.reason?`<p>Пояснение: ${esc(c.reason)}</p>`:''}<p class="route-caption">Билеты, брони и потребности не подтверждаются выполнением задачи.</p></section>`).join('');
 }
 export function preparationImpact(p,s){

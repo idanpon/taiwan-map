@@ -32,3 +32,17 @@ test('a combined-save conflict can restore every tag draft and the schedule disc
  const snapshot=f.ui.snapshot(),next=fixture();next.ui.restore(snapshot);assert.equal(next.fields.get('endDate').value,'05.01.2027');assert.equal(next.fields.get('scheduleText').value,'Keep this text');assert.equal(next.schedule.open,true);assert.equal(next.dirty.at(-1),true);
  assert.deepEqual(next.ui.patch(),{limitedDates:{enabled:true,endDate:'2027-01-05',scheduleText:'Keep this text'}});
 });
+
+test('only an isolated photo spot toggle is eligible for immediate save',()=>{
+ const f=fixture();
+ assert.equal(f.ui.onlyPhotoSpotChanged(),false);
+ f.fields.get('photoSpot').checked=true;
+ assert.equal(f.ui.onlyPhotoSpotChanged(),true);
+ f.fields.get('limitedDates').checked=true;
+ assert.equal(f.ui.onlyPhotoSpotChanged(),false);
+ f.ui.commit(mergeTags(undefined,{limitedDates:{enabled:true,startDate:'2027-01-05'}}));
+ f.fields.get('photoSpot').checked=true;
+ assert.equal(f.ui.onlyPhotoSpotChanged(),true);
+ f.fields.get('startDate').value='31.02.2027';
+ assert.equal(f.ui.onlyPhotoSpotChanged(),false);
+});

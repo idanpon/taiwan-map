@@ -258,7 +258,6 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 @media(hover:hover) and (pointer:fine) { :where(:root:not([data-ui-touch])) :is(.route-disclosure,.preparation-next)>summary:hover { background:var(--ui-hover-layer); } }
 .route-disclosure-body { padding-top:8px; }
 .route-disclosure-body>.route-section:first-child { margin-top:8px; }
-.route-item-settings { display:grid; gap:var(--ui-space-4); }
 .route-item-settings-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap:var(--ui-space-2); }
 .route-item-settings-grid .route-button { min-height:var(--ui-control); justify-content:flex-start; text-align:start; }
 .route-item-settings-grid .route-button>svg { flex:none; }
@@ -633,11 +632,8 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 
 .planning-model-3 :is(.planner-toolbar,.planner-filter-row,.planner-navigation) { display:none; }
 @media(max-width:720px) {
- .route-task-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch; }
- .route-task-actions.route-purchase-actions { grid-template-columns:minmax(0,1fr); }
- .route-task-actions>.route-button { min-height:52px; padding:8px; }
- .route-task-actions.route-purchase-actions>.route-button { min-height:44px; }
- .route-task-actions>[data-route-action=edit-item] { grid-column:1/-1; min-height:44px; }
+ .route-task-actions { display:grid; grid-template-columns:minmax(0,1fr); }
+ .route-task-actions>.route-button { min-height:var(--ui-control); padding:var(--ui-space-2); }
 }
 
 

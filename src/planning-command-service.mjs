@@ -98,7 +98,10 @@ function evaluate(db,user,commands,ids,now,expectedHash=null){
   result.decision_effects=legacyPreviews;
   result.affected_references=affectedReferences(snapshot.sources,result.sources,result.changes);
   const beforeDerived=derivePlanning(snapshot.sources,now);
-  const applicabilityChanged=new Set(result.sources.items.filter(i=>i.kind==='task'&&taskApplicable(snapshot.sources,snapshot.sources.items.find(t=>t.id===i.id))!==taskApplicable(result.sources,i)).map(i=>i.id));
+  // The target can keep its date and scope while completion pauses delivery.
+  const activeTask=(s,task)=>Boolean(task&&['open','in_progress'].includes(task.state)&&taskApplicable(s,task));
+  const applicabilityChanged=new Set(result.sources.items.filter(i=>i.kind==='task'&&
+    activeTask(snapshot.sources,snapshot.sources.items.find(t=>t.id===i.id))!==activeTask(result.sources,i)).map(i=>i.id));
   const oldAnchors=taskAnchors(snapshot.sources),newAnchors=taskAnchors(result.sources);
   const moment=item=>JSON.stringify([reminderAnchor(item),item?._reminder_timezone]);
   const moved=new Set(reminders.filter(r=>r.item_id&&moment(oldAnchors.get(r.item_id))!==moment(newAnchors.get(r.item_id))).map(r=>r.item_id));
@@ -321,7 +324,7 @@ export function applyMetadataCommands(db,user,body,now=Date.now()){
   return transaction(db,()=>{
     authorizePlanning(db,user,true);requireModel3(db);
     const commands=commandBody(body);
-    if(commands.some(c=>c.type!=='edit_item'))problem(409,'PREVIEW_REQUIRED','Для этого изменения нужен предварительный просмотр.');
+    if(commands.some(c=>c.type!=='edit_item'||Object.hasOwn(c.data,'transport')))problem(409,'PREVIEW_REQUIRED','Для этого изменения нужен предварительный просмотр.');
     const hash=fingerprint(body),previous=receipt(db,user,body.idempotency_key,hash);if(previous)return previous;
     return persist(db,user,evaluate(db,user,commands,{},now),{key:body.idempotency_key,hash,now});
   });

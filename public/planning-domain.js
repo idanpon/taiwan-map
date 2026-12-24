@@ -3,6 +3,7 @@ import {setStayDates} from './planning-stay-nights.js';
 import {recoveryFields,validateRecoveryCommand,recoveryContext} from './planning-preparation-recovery.js';
 import {preparationEdges,conditionContext} from './planning-preparation-graph.js';
 import { validDate, dayInZone } from './planning-model.js';
+import {transportModes} from './planning-travel.js';
 import { PlanningDomainError, invalid, object, closed, validId, reference, checkVersion, textField, validateIdentity, zoneValid } from './planning-domain-common.js';
 import { derivePlanning } from './planning-projection.js';
 import { placementConstraints } from './planning-schedule.js';
@@ -21,7 +22,23 @@ export const foundationCapabilities = Object.freeze({
   requirements: true, bookings: true, preparation: true, route_options: true, documents: true,
   route_completion: true, deadline_reminders: true, time_constraints: true, distance_buffer: true, group_shift: true, route_interval_conflicts: true, planned_stay_nights: true,
 });
-const identityFields = ['title', 'description', 'note', 'priority', 'assignee_id'];
+const identityFields = ['title', 'description', 'note', 'priority', 'assignee_id', 'transport'];
+// Keep the command shape separate from the persisted JSON column.
+function itemFields(data,kind,timezone,old=null){
+  if (!Object.hasOwn(data,'transport')) return data;
+  const {transport:t,...fields}=data;
+  if (kind!=='transport') invalid('INVALID_TRANSPORT','Детали переезда доступны только для транспорта.');
+  closed(t,['mode','service_number','departure_details','arrival_details','stops','arrival_timezone']);
+  const {mode,arrival_timezone=timezone,stops=[],service_number='',departure_details='',arrival_details=''}={...(old?JSON.parse(old):{}),...t};
+  if (typeof mode!=='string'||!Object.hasOwn(transportModes,mode)||!zoneValid(arrival_timezone))
+    invalid('INVALID_TRANSPORT','Проверьте вид транспорта и пояс прибытия.');
+  textField(service_number,'Номер рейса или маршрута',100);
+  textField(departure_details,'Сведения об отправлении',300);
+  textField(arrival_details,'Сведения о прибытии',300);
+  if (!Array.isArray(stops)||stops.length>30) invalid('INVALID_TRANSPORT','Укажите не более 30 остановок.');
+  for (const stop of stops) textField(stop,'Остановка',200,true);
+  return {...fields,transport_json:JSON.stringify({mode,arrival_timezone,service_number,departure_details,arrival_details,stops})};
+}
 const placementFields = ['date_start', 'date_end', 'starts_at', 'ends_at', 'start_timezone', 'end_timezone', 'precision', 'part_of_day', 'intended_duration_minutes', 'order_key','stay_nights'];
 const commandFields = {
   create_item: ['id', 'scope_id', 'data'], edit_item: ['id', 'expected_version', 'data'],
@@ -128,7 +145,7 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now, assets=
       event_timezone: snapshot.trip.timezone, sort_order: 0, fixed_external: 0, source_urls: '[]', selected_option_id: null,
       transport_json: data.kind === 'transport' ? JSON.stringify({mode:'other',arrival_timezone:snapshot.trip.timezone,service_number:'',departure_details:'',arrival_details:'',stops:[]}) : null,
       activation_scope_id: scopeId, route_owner_decision_id: null, decision_mode: null,
-      preparation_state_version:1,task_completion_key:null,task_activation: data.kind === 'task' ? 'independent' : null, completion_placement_id: null, completion_snapshot_json: null, ...audit, ...data };
+      preparation_state_version:1,task_completion_key:null,task_activation: data.kind === 'task' ? 'independent' : null, completion_placement_id: null, completion_snapshot_json: null, ...audit, ...itemFields(data,data.kind,snapshot.trip.timezone) };
     validateIdentity(item,sources); sources.items.push(item); mark('items',item); touched.add(id);
     if (['visit','stay','transport'].includes(item.kind)) {
       const scope=sources.scopes.find(x=>x.id===scopeId);if(!scope||scope.archived_at!=null)invalid('TARGET_UNAVAILABLE','Область пункта недоступна.',404);
@@ -153,7 +170,7 @@ export function evaluateFoundation(snapshot, input, ids, { actorId, now, assets=
     if (c.type === 'edit_item') {
       const id=reference(c.id,prep.resolved,'item'), item=sources.items.find(i=>i.id===id);
       checkVersion(before.items.find(i=>i.id===id),c); uniqueTarget('items',id);
-      Object.assign(item,c.data);validateIdentity(item,sources);mark('items',item);touched.add(id);
+      Object.assign(item,itemFields(c.data,item.kind,snapshot.trip.timezone,item.transport_json));validateIdentity(item,sources);mark('items',item);touched.add(id);
     } else if (c.type === 'upsert_placement') {
       const id=reference(c.id,ids,'placement'), p=sources.placements.find(v=>v.id===id), original=before.placements.find(v=>v.id===id);
       if (original) checkVersion(original,c);

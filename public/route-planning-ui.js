@@ -21,10 +21,11 @@ import {calendar as routeCalendar,routeDayLabel,routeHtml,preparationCount,prepa
 import {byId,activeRows,viewedModel,commandVersionTarget,excludedRoutePlacements,routeDateSource} from './route-planning-model.js';
 import {detail,registry} from './route-planning-details.js';
 import {createRouteChoiceEditor} from './route-choice-editor.js';
+import {taskConditions} from './planning-preparation-graph.js';
 import {createRouteEditors} from './route-planning-editors.js';
 import {fieldNames,valueNames,bookingChangeText} from './planning-change-fields.js';
 import {returnableTicket} from './route-purchase.js';
-import {presentChanges,sourceLabels,labelFor,when,previewBackground,collectionLabels} from './planning-presentation.js';
+import {presentChanges,serviceStateLabels,sourceLabels,labelFor,when,previewBackground,collectionLabels} from './planning-presentation.js';
 import {reminderCard} from './planning-reminders-ui.js';
 import {createTimeReview} from './planning-time-ui.js';
 import {derivePlanning} from './planning-projection.js';
@@ -41,7 +42,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  const fileNames=new Map(),compact=window.matchMedia('(max-width:1000px)');
  const widthOwner=canvas.closest('.planner')||canvas;
  const closeMoreMenu=installRouteMoreMenu(canvas);
- let divider;
+ let divider,saveNotice;
  let stopSidebarResize;
  let stopCalendar;
  let calendarRowAdjustment=0;
@@ -139,6 +140,10 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  function show(title,html,{push=true,key=null,appearance}={}){
   if(busy)return;
   reminder?.dismissNotice();
+  if(push){
+   saveNotice?.dismiss();
+   saveNotice=null;
+  }
   if(push&&dialog.open){
    const fragment=document.createDocumentFragment();
    // Detaching the list resets scrollTop and focus. Save both before moving it.
@@ -184,7 +189,21 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    field.hidden=!visible;
    if(disableHidden||field.hasAttribute('data-route-date-field'))for(const control of field.querySelectorAll('input, select'))control.disabled=!visible;
   }};
+  const creation=f.elements.kind&&f.elements.transport_mode;
+  let previousKind,previousPrecision;
   const sync=()=>{
+   if(creation){
+    const kind=f.elements.kind.value,stay=kind==='stay',travel=kind==='transport',task=kind==='task';
+    if(kind!==previousKind){
+     if(stay){previousPrecision=f.elements.precision.value;f.elements.precision.value='day';}
+     if(previousKind==='stay')f.elements.precision.value=previousPrecision;
+     previousKind=kind;
+    }
+    showFields(['place_id'],kind==='visit'||stay,true);
+    showFields(['transport_mode','departure_id','arrival_id','service_number','departure_details','arrival_details','stops'],travel,true);
+    for(const role of ['departure','arrival'])showFields([role+'_label'],travel&&!f.elements[role+'_id'].value,true);
+    showFields(['assignee_id','priority','local_date','deadline_time','timezone'],task,true);
+   }
    const v=values(f),hasSlot=Boolean(f.elements.precision),route=v.kind!=='task',duration=v.operation==='duration';
    const group=['forward','backward'].includes(v.operation);
    if(f.elements.relation&&f.elements.required_option_id){
@@ -224,7 +243,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    if(f.querySelector('[data-slot-time-help]'))f.querySelector('[data-slot-time-help]').hidden=group||duration||!['exact','approximate'].includes(v.precision);
    if(hasSlot){
     const single=route&&!duration&&!group,clock=single&&['exact','approximate'].includes(v.precision);
-    showFields(['precision'],single);
+    showFields(['precision'],single&&!(creation&&v.kind==='stay'));
     const dated=single&&v.precision!=='unscheduled';
     showFields(['starts_at'],dated||group);
     showFields(['ends_at'],dated);
@@ -232,8 +251,8 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
     showFields(['ends_at_time'],clock,true);
     const help=f.querySelector('[data-slot-time-help]');
     if(help)help.textContent=v.precision==='approximate'?'Если известно только число, оставьте время пустым.':'Время вводится в указанном часовом поясе.';
-    showFields(['start_timezone','end_timezone'],single&&v.precision!=='unscheduled');
-    showFields(['part_of_day'],single&&v.precision==='part_of_day');
+    showFields(['start_timezone','end_timezone'],single&&v.precision!=='unscheduled'&&!(creation&&v.kind==='stay'));
+    showFields(['part_of_day'],single&&v.precision==='part_of_day',true);
    }
    if(f.elements.ticket_count&&f.elements.kind){
     const ticket=['admission','transport'].includes(v.kind);
@@ -541,9 +560,34 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   }
   finally{setBusy(false);}
  }
+ function simpleChange(p){
+  const [change]=p.changes;
+  if(p.changes.length!==1||change.collection!=='items'||!change.before||!change.after||
+     p.route_impact?.bookings?.length||p.reminder_impact?.mine?.length||p.reminder_impact?.others_count||
+     p.decision_effects?.length||preparationImpact(p,model.sources))return false;
+  const background=previewBackground(p);
+  return !p.issues.some(issue=>!background(issue));
+ }
+ function taskNotice(change){
+  const {before,after,id}=change;
+  const message={done:'Задача выполнена',cancelled:'Задача отменена',open:'Задача снова в работе'}[after.state];
+  return {message:message+' · '+after.title,action:{label:'Отменить',run:async()=>{
+   if(!allowed||busy||dirty||stack.some(s=>s.dirty))return;
+   const task=byId(model.sources,'items',id);
+   if(task?.version!==before.version+1||task.state!==after.state)return toast('Задача уже изменилась. Проверьте её состояние.');
+   try{
+    const undo=before.state==='done'?{type:'complete_preparation_task',actions:[]}:{type:'set_task_state',state:before.state};
+    await stage([{key:'undo',...undo,id,expected_version:task.version}],
+     'Отменить изменение задачи','item:'+id,{direct:'simple',notice:{message:'Изменение отменено.'}});
+   }catch(e){toast(e.message,'warning');}
+  }}};
+ }
  async function prepare({direct=false}={}){
   const d=await post('/api/planning/changesets/'+draft.id+'/preview',{version:draft.version});draft={...draft,...d};
-  if(direct&&draft.preview.can_apply&&!draft.preview.allowed_acknowledgements.length){
+  if(direct&&draft.preview.can_apply&&!draft.preview.allowed_acknowledgements.length&&
+     (direct!=='simple'||simpleChange(draft.preview))){
+   if(direct==='simple'&&!draft.notice&&['set_task_state','complete_preparation_task'].includes(draft.commands[0].type))
+    draft.notice=taskNotice(draft.preview.changes[0]);
    setBusy(false);
    await apply({direct:true});
   }else drawPreview();
@@ -568,6 +612,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
     choices??=preparationOptions(s);
     return choices.scopes[v]||choices.decisions[v]||labels[v]||'—';
    }
+   if(key==='state'&&row.booking_id&&serviceStateLabels[v])return serviceStateLabels[v];
    if(key==='state'&&row.kind==='task'&&preparationStates[v])return preparationStates[v];
    if(key==='state'&&row.kind==='visit'&&Object.hasOwn(visitResults,v))return visitResults[v].label;
    if(['completed_at','archived_at'].includes(key)&&typeof v==='number')return new Date(v).toLocaleString('ru');
@@ -611,16 +656,22 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    .filter(c=>c.fields.length);
   const {html:addedOptions,changes}=creatingOptions?newOptionPreview(presented,s):{html:'',changes:grouped?
    presented.filter(c=>c.entity!=='placements'||c.fields.some(k=>!['date_start','date_end','starts_at','ends_at','intended_duration_minutes'].includes(k))):presented};
+  const taskStateOnly=draft.commands.length===1&&(draft.commands[0].type==='set_task_state'||
+   draft.commands[0].type==='complete_preparation_task'&&!draft.commands[0].actions.length)&&
+   changes.length===1&&changes[0].entity==='items'&&changes[0].after?.kind==='task';
+  // The actual completion time is recorded on apply, not when this preview was opened.
+  if(taskStateOnly)changes[0].fields=changes[0].fields.filter(key=>key!=='completed_at');
   const summary=(decisionPreview?routeCompositionSummary(draft.commands[0],model.sources,s):addedOptions)+summaryHtml,fieldDiff=changeRows(changes,s);
   const changeList=structured?`<div class="route-preview-changes">${fieldDiff}</div>`:fieldDiff;
-  const taskStateOnly=draft.commands.length===1&&draft.commands[0].type==='set_task_state'&&
-   changes.length===1&&changes[0].entity==='items'&&changes[0].after?.kind==='task';
   let detailedChanges=changeList;
   if(stayDatePlacements.size||addedOptions||grouped)detailedChanges=changes.length?disclosure('Другие изменения',changeList,{count:changes.length}):'';
   else if(summary||decisionPreview||preparationOnly&&!taskStateOnly)detailedChanges=disclosure('Все изменения',changeList,{count:changes.length});
+  const reminderMessage=taskStateOnly?
+   (changes[0].after.state==='open'?'Связанные личные напоминания снова станут активны, если их срок ещё не прошёл.':'Связанные личные напоминания приостановятся.') :
+   'Будут пересчитаны связанные личные напоминания. Отправленные повторно не отправляются.';
   const simpleEdit=(taskStateOnly||draft.commands.length===1&&draft.commands[0].type==='edit_item'&&
    changes.length===1&&changes[0].entity==='items')&&!summary&&!visibleIssues.length&&!p.allowed_acknowledgements.length&&
-   !p.route_impact?.bookings?.length&&!p.reminder_impact?.mine?.length&&!p.reminder_impact?.others_count;
+   !p.route_impact?.bookings?.length;
   const groups=acknowledgementGroups(p,s);
   const acknowledgements=groups.map(({details,label},i)=>{
    const list=details.length?`<ul>${details.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>`:'';
@@ -628,7 +679,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   }).join('');
   const acknowledgementGroup=acknowledgements&&(decisionPreview||p.allowed_acknowledgements.length>1)?`<fieldset class="route-preview-acknowledgements"><legend>${groups.length===1?'Подтверждение':'Подтверждения'}</legend>${acknowledgements}</fieldset>`:acknowledgements;
   setHeading(preview,draft.title,{icon:icon(p.can_apply?'check':'alert'),label:'Предпросмотр изменений',tone:p.can_apply?'accent':'warning'});preview.querySelector('[data-route-back]').hidden=true;
-  previewContent.innerHTML=`${extra}${!p.can_apply&&!group.html?pill('Сначала устраните конфликт','danger','lock'):''}${group.html}${grouped?transferHint:simpleEdit?'':'<p>Проверьте результат перед сохранением. Брони у поставщиков не меняются автоматически.</p>'}${preparationPreview(draft.commands,model.sources)}${preparationOnly?preparationImpact(p,s):''}${(p.decision_effects||[]).map(d=>`<section class="preparation-section"><h3>Связанные места</h3>${d.effects.map(e=>`<p><strong>${esc(e.name)}</strong> · ${e.before.hidden!==e.after.hidden?(e.after.hidden?'Будет скрыто':'Вернётся на карту'):'Видимость сохранена'}${e.before.status_id!==e.after.status_id?' · Статус: '+esc(({want:'Хотим посетить',maybe:'Под вопросом',visited:'Посетили'})[e.after.status_id]||'Без статуса'):''}</p>`).join('')}${d.warnings.map(w=>`<p class="route-issue">${esc(w)}</p>`).join('')}</section>`).join('')}${summary}${detailedChanges}${visibleIssues.length?section('Проверки и ограничения',issuesHtml(visibleIssues,s)):''}${!simpleEdit&&otherIssues.length?disclosure('Другие предупреждения маршрута',issuesHtml(otherIssues,s),{count:otherIssues.length}):''}${p.route_impact?.bookings?.length?section('Реальные брони сохраняются',p.route_impact.bookings.map(b=>`<p>${esc(bookingImpactText(b,s))}</p>`).join('')):''}${p.reminder_impact?.mine?.length||p.reminder_impact?.others_count?'<p>Будут пересчитаны связанные личные напоминания. Отправленные повторно не отправляются.</p>':''}${acknowledgementGroup}<div class="route-actions"><button type="button" class="ui-button ui-button--primary route-button" data-route-apply>${icon('check')}<span>${applyLabel}</span></button>${btn('refresh-preview','','Обновить предпросмотр')}</div>`;
+  previewContent.innerHTML=`${extra}${!p.can_apply&&!group.html?pill('Сначала устраните конфликт','danger','lock'):''}${group.html}${grouped?transferHint:simpleEdit?'':'<p>Проверьте результат перед сохранением. Брони у поставщиков не меняются автоматически.</p>'}${preparationPreview(draft.commands,model.sources)}${preparationOnly?preparationImpact(p,s):''}${(p.decision_effects||[]).map(d=>`<section class="preparation-section"><h3>Связанные места</h3>${d.effects.map(e=>`<p><strong>${esc(e.name)}</strong> · ${e.before.hidden!==e.after.hidden?(e.after.hidden?'Будет скрыто':'Вернётся на карту'):'Видимость сохранена'}${e.before.status_id!==e.after.status_id?' · Статус: '+esc(({want:'Хотим посетить',maybe:'Под вопросом',visited:'Посетили'})[e.after.status_id]||'Без статуса'):''}</p>`).join('')}${d.warnings.map(w=>`<p class="route-issue">${esc(w)}</p>`).join('')}</section>`).join('')}${summary}${detailedChanges}${visibleIssues.length?section('Проверки и ограничения',issuesHtml(visibleIssues,s)):''}${!simpleEdit&&otherIssues.length?disclosure('Другие предупреждения маршрута',issuesHtml(otherIssues,s),{count:otherIssues.length}):''}${p.route_impact?.bookings?.length?section('Реальные брони сохраняются',p.route_impact.bookings.map(b=>`<p>${esc(bookingImpactText(b,s))}</p>`).join('')):''}${p.reminder_impact?.mine?.length||p.reminder_impact?.others_count?'<p>'+reminderMessage+'</p>':''}${acknowledgementGroup}<div class="route-actions"><button type="button" class="ui-button ui-button--primary route-button" data-route-apply>${icon('check')}<span>${applyLabel}</span></button>${btn('refresh-preview','','Обновить предпросмотр')}</div>`;
   previewError.textContent='';if(!preview.open)preview.showModal();preview.querySelector('.ui-overlay-body').scrollTop=0;preview.querySelector('h2').focus({preventScroll:true});
   const b=previewContent.querySelector('[data-route-apply]'),checks=[...previewContent.querySelectorAll('[data-route-ack]')];
   const sync=()=>{b.disabled=!p.can_apply||checks.some(x=>!x.checked);};
@@ -649,13 +700,14 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    if(!receipt?.operation_id)throw Error('Результат пока не подтверждён. Обновите предпросмотр, чтобы проверить сохранение.');
    const after=draft.after,resumeIndex=stack.findLastIndex(s=>s.current?.type==='completion'),resume=resumeIndex>=0?stack[resumeIndex].current:null,parents=resume?stack.slice(0,resumeIndex):[];
    const notice=draft.notice;
+   const source=stack.findLast(entry=>entry.current?.type+':'+entry.current?.id===after)?.current;
    preparationEditors.applied(draft.commands);preview.close();setDirty(false);stack=[];setBusy(false);
    if(notice?.day)display={...display,focusDay:notice.day,calendarMonth:notice.day.slice(0,7)};
    await onRefresh();
    if(notice?.day)scrollToDay();
    if(notice?.undo&&receipt.undo_move_until)showMoveNotice(draft.id,notice);
-   else if(notice)toast(notice.message,'neutral',notice.action);
-   else toast('Изменения сохранены.');
+   else if(notice)saveNotice=toast(notice.message,'neutral',notice.action);
+   else saveNotice=toast('Изменения сохранены.');
    if(resume){stack=parents;preparationEditors.handle('complete-preparation',resume.id,{resume:true});setDirty(true);}
    else if(after){
     const [type,id]=after.split(':');
@@ -665,7 +717,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
      const focusTarget=header?.querySelector('.route-option-action .route-button')||
       header?.querySelector('[role=tab][aria-selected=true]')||header?.querySelector('h4');
      focusTarget?.focus({preventScroll:true});
-    }else open(type,id,{push:false});
+    }else open(type,id,{push:false,routeContext:source?.routeContext});
    }else if(dialog.open)dialog.close();
    draft=null;
   }catch(e){
@@ -754,8 +806,8 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  const choiceEditor=createRouteChoiceEditor({show,showForm,stage,getModel:()=>model,
   getDay:()=>display.focusDay,getViewedOption:id=>choices[id],getReturn:()=>current?current.type+':'+current.id:null});
  const preparationEditors=createPreparationEditors({showForm,stage,getModel:()=>model});
- const editors=createRouteEditors({showForm,stage,getModel:()=>model,getUsers,upload,getViewedOption:id=>choices[id],
-  getReturn:()=>['placement-preparation','variant-purchase','purchase','item'].includes(current?.type)?current.type+':'+current.id:null});
+ const editors=createRouteEditors({showForm,showActions:(title,html)=>show(title,html,{appearance:headingState.get(dialog)}),stage,getModel:()=>model,getUsers,upload,getViewedOption:id=>choices[id],
+  getReturn:()=>['placement','placement-preparation','variant-purchase','purchase','item'].includes(current?.type)?current.type+':'+current.id:null});
  async function commitManualMove(p,fit){
   const snapshot=model,s=snapshot.sources,title=byId(s,'items',p.item_id).title;
   const noticeFor=slot=>{
@@ -889,6 +941,11 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   }
   const choiceAction=choiceEditor.handle(name,id,routeContext||(current?.id===id?current.routeContext:undefined));
   if(choiceAction!==false)return choiceAction;
+  if(name==='complete-preparation'&&taskConditions(model.sources,id).every(e=>e.satisfied)){
+   const task=byId(model.sources,'items',id);
+   return stage([{key:'complete',type:'complete_preparation_task',id,expected_version:task.version,actions:[]}],
+    'Завершить задачу','item:'+id,{direct:'simple'});
+  }
   if(preparationEditors.handle(name,id))return;
   const draftTime=name==='edit-advanced-slot'&&trigger?.form&&dirty?choiceEditor.timeDraft(id,trigger.form):null;
   return editors.handle(name,id,draftTime);

@@ -4,7 +4,7 @@ import {routeOptions,labelFor} from './planning-presentation.js';
 import {civil} from './trip-timezones.js';
 
 // Presentation only. Existing task states, scopes and dependency rules stay active.
-export const taskEditorFeatures={manualScope:false,specialLinks:false,markInProgress:false};
+export const taskEditorFeatures={manualScope:false,specialLinks:false};
 
 export const activationLabels={
  independent:'Во всей своей области',

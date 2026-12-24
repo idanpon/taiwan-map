@@ -1,10 +1,9 @@
-import {preparationStates} from './route-preparation-view.js';
 import {preparationOptions,activationLabels,taskEditorFeatures} from './route-preparation-options.js';
 import {zoneOptions} from './planning-time-ui.js';
 import {validClock,civil} from './trip-timezones.js';
 import {reviewTicketTime} from './route-ticket-timing.js';
 import {compactWhen} from './route-time.js';
-import {itemAppearance} from './route-ui.js';
+import {itemAppearance,actionButton} from './route-ui.js';
 import {groupInput,groupDuration,groupRestriction} from './route-group-shift.js';
 import {prepareVariantPurchase,preparePurchase,purchaseKind,purchaseTitle,purchasesForTask,assignedPurchase,returnableTicket} from './route-purchase.js';
 import {createAttachmentEditor} from './route-attachments.js';
@@ -12,9 +11,9 @@ import {escapeHtml as esc} from './client-runtime.js';
 import {byId,activeRows,ref,slotInput,instantInput,localInput} from './route-planning-model.js';
 import {compatibleScopes} from './planning-scopes.js';
 import {live} from './planning-readiness.js';
-import {labelFor,parseJson} from './planning-presentation.js';
+import {labelFor,parseJson,serviceStateLabels} from './planning-presentation.js';
 import {deadlineLabels} from './planning-deadline-view.js';
-import {input,area,select,check,form,values,kinds,needKinds,units,metadataFields,editedMetadata,slotFields,constraintFields,constraintValues,createItemCommands,serviceFields,serviceInput,serviceCorrection} from './route-planning-forms.js';
+import {input,area,select,check,form,values,newItemFields,needKinds,units,metadataFields,editedMetadata,slotFields,constraintFields,constraintValues,createItemCommands,serviceFields,serviceInput,serviceCorrection} from './route-planning-forms.js';
 
 // V1 keeps group calculations for previews and the API. See docs/BACKLOG.md.
 const groupShiftInEditor=false;
@@ -103,23 +102,38 @@ export function createRouteEditors(ctx){
  }
  const sectionNeeds=needs=>needs.length?'<fieldset><legend>Какие потребности обеспечивает</legend>'+needs.map(n=>check('need_'+n.id,n.label)).join('')+'</fieldset>':'';
  async function handle(action,id='',draftTime=null){
-  if(action==='new')return edit('Новая запись',select('kind','Тип',kinds,'visit')+metadataFields({},getUsers())+slotFields(),createItemCommands);
+  if(action==='new')return edit('Новая запись',newItemFields(getUsers(),options('places'),model().trip?.timezone||'Asia/Taipei'),createItemCommands);
   if(action==='edit-item'){
    let base=row('items',id);
-   const title='Название и заметка';
-   return showForm(title,form(metadataFields(base,getUsers(),{assignee:base.kind==='task'})),async f=>{
+   const after=getReturn?.()||'item:'+id;
+   const title=base.kind==='transport'?'Изменить переезд':'Название и заметка';
+   const f=showForm(title,form(metadataFields(base,getUsers(),{assignee:base.kind==='task'}),'Сохранить',{cancel:true}),async f=>{
     const data=editedMetadata(base,values(f));
     if(!Object.keys(data).length)throw Error('Изменений нет.');
     const refreshForm=fresh=>{
      const next=byId(fresh.sources,'items',id);
      if(!next)return;
+     const transport=next.kind==='transport'?parseJson(next.transport_json):null;
+     if(transport&&!data.transport){
+      f.elements.transport_mode.value=transport.mode;
+      for(const field of ['service_number','departure_details','arrival_details'])f.elements[field].value=transport[field]||'';
+      f.elements.stops.value=transport.stops?.join('\n')||'';
+     }
      for(const el of f.elements){
       if(el.name&&Object.hasOwn(next,el.name)&&!Object.hasOwn(data,el.name))el.value=next[el.name]??'';
      }
      base=next;
     };
-    await stage(one('edit_item','items',id,{data,expected_version:base.version}),title,'item:'+id,{refreshForm});
+    f.inert=true;
+    try{await stage(one('edit_item','items',id,{data,expected_version:base.version}),title,after,{refreshForm,direct:data.transport?false:'simple'});}
+    finally{f.inert=false;}
    },{hasChanges:f=>Object.keys(editedMetadata(base,values(f))).length>0});
+   f?.addEventListener('change',event=>{
+    if(!['priority','assignee_id'].includes(event.target.name))return;
+    const keys=Object.keys(editedMetadata(base,values(f)));
+    if(keys.length===1&&keys[0]===event.target.name)f.requestSubmit();
+   });
+   return f;
   }
   if(action==='edit-slot'||action==='edit-advanced-slot'){
    const p=row('placements',id),snapshot=model(),item=row('items',p.item_id);
@@ -148,16 +162,9 @@ export function createRouteEditors(ctx){
   }
   if(action==='exclude-placement'||action==='include-placement')return stage(one('set_participation','placements',id,{participation:action==='include-placement'?'included':'excluded'}),action==='include-placement'?'Вернуть пункт в маршрут':'Исключить пункт; сохранить брони');
   if(action==='task-state'){
-   const i=row('items',id),states={...preparationStates};
-   if(!taskEditorFeatures.markInProgress)delete states.in_progress;
-   const current=Object.hasOwn(states,i.state);
-   const fields=current?select('state','Состояние',states,i.state):
-    '<p class="route-caption">Сейчас · '+esc(preparationStates[i.state])+'</p>'+
-    select('state','Новое состояние',{'':'Выберите состояние…',...states});
-   return edit('Состояние задачи',fields,v=>{
-    if(!Object.hasOwn(states,v.state))throw Error('Выберите состояние задачи.');
-    return one('set_task_state','items',id,{state:v.state});
-   },'item:'+id,f=>Boolean(f.elements.state.value&&f.elements.state.value!==i.state));
+   const reopen=['done','cancelled'].includes(row('items',id).state);
+   return stage(one('set_task_state','items',id,{state:reopen?'open':'cancelled'}),
+    reopen?'Вернуть в работу':'Отменить задачу','item:'+id,{direct:'simple'});
   }
   if(action==='new-need'||action==='edit-need')return editNeed(action==='edit-need'?id:null,action==='new-need'?id:null);
   if(action==='prepare-need'){
@@ -223,14 +230,24 @@ export function createRouteEditors(ctx){
     return commands;
    },after);
   }
-  if(action==='service-state'){
-   const state=row('services',id).state;
-   const options=state==='confirmed'?['cancelled']:['confirmed','cancelled'];
-   const labels={pending:'Нужна проверка',held:'Нужна проверка',confirmed:'Подтверждено',cancelled:'Отмена подтверждена'};
-   return edit('Изменить статус','<p>Приложение не отменяет и не обменивает бронь за вас. Укажите результат у поставщика.</p>'+
-    select('state','Состояние',Object.fromEntries([state,...options].map(k=>[k,labels[k]])),state),
-    v=>one('set_service_state','services',id,{state:v.state}),'service:'+id,f=>f.elements.state.value!==state);
+  if(action==='service-state'||action==='correct-service-state'){
+   const {state}=row('services',id);
+   const current='<p class="route-caption">Сейчас · '+esc(serviceStateLabels[state])+'</p>';
+   if(action==='correct-service-state'){
+    const options=Object.fromEntries(['confirmed','pending','cancelled'].filter(k=>k!==state).map(k=>[k,serviceStateLabels[k]]));
+    return edit('Исправить ошибку',current+select('state','Верный статус',{'':'Выберите…',...options}),
+     v=>one('correct_service','services',id,{data:{state:v.state}}),'service:'+id,f=>Boolean(f.elements.state.value));
+   }
+   const pending=['pending','held'].includes(state);
+   const results=(pending?actionButton('service-confirm',id,'Бронь подтверждена','soft','check'):'')+
+    (pending||state==='confirmed'?actionButton('service-cancel',id,'Отмена подтверждена','soft','skipped'):'');
+   return ctx.showActions('Изменить статус',current+
+    (results?'<p>Укажите результат у поставщика. Приложение само не отменяет бронь.</p><div class="route-item-settings-grid">'+results+'</div>':'')+
+    '<div class="route-actions">'+actionButton('correct-service-state',id,'Исправить ошибку','quiet','pencil')+'</div>');
   }
+  if(action==='service-confirm'||action==='service-cancel')
+   return stage(one('set_service_state','services',id,{state:action==='service-confirm'?'confirmed':'cancelled'}),
+    'Изменить статус','service:'+id);
   if(action==='replace-service'){
    const old=row('services',id),links=activeRows(sources(),'need_services').filter(l=>l.service_id===id);
    return edit('Услуга обменена','<p>Сначала добавьте новую подтверждённую услугу в бронь. Здесь фиксируется уже выполненный обмен у поставщика. Старые документы и история сохраняются.</p>'+choose('replacement_id','Новая услуга','services',v=>live(v)&&v.id!==id&&v.kind===old.kind&&['confirmed','used'].includes(v.state))+links.map(l=>check('rebind_'+l.id,'Перенести назначение: '+labelFor(sources(),'need',l.need_id))).join(''),v=>{

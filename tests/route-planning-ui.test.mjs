@@ -7,7 +7,7 @@ import {stayPlan} from '../public/route-stay-editor.js';
 import {detail,registry} from '../public/route-planning-details.js';
 import {attachmentBindings,attachmentUses,localAttachmentCommands} from '../public/route-attachments.js';
 import {viewedModel,calendarFacts,preparationRows,routeDayGroups,slotInput,instantInput,commandVersionTarget,excludedRoutePlacements} from '../public/route-planning-model.js';
-import {createItemCommands,editedMetadata,serviceInput,serviceCorrection,constraintValues} from '../public/route-planning-forms.js';
+import {createItemCommands,editedMetadata,serviceFields,serviceInput,serviceCorrection,constraintValues} from '../public/route-planning-forms.js';
 import {preparationOptions} from '../public/route-preparation-options.js';
 import {preparationTitle,preparationRelations} from '../public/route-preparation-view.js';
 import {planningPlaceSummary} from '../public/planning-links.js';
@@ -858,12 +858,13 @@ test('preparation distinguishes choices that start at different times on one day
  assert.equal(new Set(Object.values(scopes)).size,Object.keys(scopes).length);
 });
 
-test('v1 offers only a task prerequisite and keeps existing task state without a silent reset',async t=>{
+test('v1 offers a task prerequisite and explicit cancellation, including for legacy tasks',async t=>{
  const f=await routeFixture(t);
  const {a,b}=f.write(['a','b'].map(key=>({key,type:'create_item',data:{kind:'task',title:'Задача '+key}})));
  const id=a.item;
  let form;
- const editors=createRouteEditors({getModel:f.model,showForm:(_,html)=>{form=html;}});
+ let staged;
+ const editors=createRouteEditors({getModel:f.model,stage:async(...args)=>{staged=args;},showForm:(_,html)=>{form=html;}});
  const settings=edit=>detail(f.model(),'item',id,edit).html;
  assert.doesNotMatch(settings(true),/data-route-action="task-scope"/);
  assert.match(settings(true),/data-route-action="task-links"/);
@@ -874,17 +875,16 @@ test('v1 offers only a task prerequisite and keeps existing task state without a
  assert.doesNotMatch(form,new RegExp(id));
  assert.doesNotMatch(form,/name="(?:relation|need_id|decision_id|required_option_id)"/);
  await editors.handle('task-state',id);
- assert.doesNotMatch(form,/value="in_progress"/);
- assert.match(form,/value="open" selected/);
+ assert.equal(staged[0][0].state,'cancelled');
+ assert.equal(staged[3].direct,'simple');
  f.write([f.change('items',id,'set_task_state',{state:'in_progress'})]);
  await editors.handle('task-state',id);
- assert.match(form,/Сейчас · В работе/);
- assert.match(form,/value="" selected>Выберите состояние/);
- assert.doesNotMatch(form,/value="in_progress"|value="open" selected/);
+ assert.equal(staged[0][0].state,'cancelled');
+ assert.equal(staged[0][0].expected_version,f.row('items',id).version);
  assert.equal(f.row('items',id).state,'in_progress');
 });
 
-test('task state has one entry and only completed tasks move it above settings',async t=>{
+test('task state has one entry and only finished or cancelled tasks offer reopening',async t=>{
  const f=await routeFixture(t),ids=routeUIScenario(f);
  const {a}=f.write([{key:'a',type:'create_item',data:{kind:'task',title:'Проверить документы'}}]);
  function check(id,done){
@@ -892,14 +892,64 @@ test('task state has one entry and only completed tasks move it above settings',
   const [main,settings]=html.split('<summary>Настройки задачи</summary>');
   assert.equal(html.match(/data-route-action="task-state"/g)?.length,1);
   assert.match(done?main:settings,/data-route-action="task-state"/);
-  assert.match(done?main:settings,done?/Изменить состояние/:/Состояние задачи/);
-  assert.doesNotMatch(html,/Вернуть в работу/);
+  assert.match(done?main:settings,done?/Вернуть в работу/:/Отменить задачу/);
+  if(!done)assert.doesNotMatch(html,/Вернуть в работу/);
   assert.doesNotMatch(detail(f.model(),'item',id,false).html,/data-route-action="task-state"/);
  }
  check(ids.ticketTask.item,true);
  check(a.item,false);
  for(const state of ['in_progress','done','open','cancelled']){
   f.write([f.change('items',a.item,'set_task_state',{state})]);
-  check(a.item,state==='done');
+  check(a.item,['done','cancelled'].includes(state));
+ }
+});
+
+test('creation applies only the selected kind, allowing unknown dates and optional place links',async t=>{
+ const f=await routeFixture(t),defaults={title:'Проверка',description:'',note:'',priority:'high',assignee_id:'other'};
+ const task=f.write(createItemCommands({...defaults,kind:'task',timezone:'Asia/Taipei',local_date:'2035-01-11',deadline_time:'1025',place_id:'taipei-101'}));
+ const deadline=f.row('deadlines',task.deadline.link);
+ assert.equal(deadline.task_id,task.new.item);
+ assert.equal(deadline.at,'2035-01-11T02:25:00.000Z');
+ assert.equal(f.row('items',task.new.item).assignee_id,'other');
+ assert.equal(task.slot,undefined);
+ const stay=f.write(createItemCommands({...defaults,kind:'stay',precision:'day',place_id:'taipei-101'}));
+ assert.equal(f.row('placements',stay.new.placement).precision,'unscheduled');
+ assert.equal(f.row('items',stay.new.item).assignee_id,null);
+ assert.equal(f.row('placement_places',stay.lodging.link).label_snapshot,'Taipei 101');
+ assert.throws(()=>createItemCommands({...defaults,kind:'stay',date_start:'2035-01-12',date_end:'2035-01-12'}),/выезда/);
+ assert.throws(()=>createItemCommands({...defaults,kind:'task',deadline_time:'13:10'}),/дату/);
+});
+
+test('transport details and text endpoints survive preview and edits, with no metadata bypass',async t=>{
+ const f=await routeFixture(t);
+ const commands=createItemCommands({kind:'transport',title:'Переезд',note:'',description:'',transport_mode:'train',precision:'unscheduled',
+  departure_label:'Тайбэй',arrival_id:'taipei-101',arrival_label:'Черновик',service_number:'125',stops:'А\nБ',assignee_id:'other'});
+ const ids=f.write(commands),item=f.row('items',ids.new.item);
+ assert.equal(f.row('placement_places',ids.departure.link).label_snapshot,'Тайбэй');
+ assert.equal(f.row('placement_places',ids.arrival.link).label_snapshot,'Taipei 101');
+ assert.equal(item.assignee_id,null);
+ assert.deepEqual(JSON.parse(item.transport_json).stops,['А','Б']);
+ const data=editedMetadata(item,{transport_mode:'bus',service_number:'220',stops:'А\nБ'});
+ const command=f.change('items',item.id,'edit_item',{data});
+ const response=await f.call('/api/planning/commands','POST',{version:3,idempotency_key:'direct-transport',commands:[command]});
+ assert.equal(response.status,409);
+ assert.equal(JSON.parse(f.row('items',item.id).transport_json).mode,'train');
+ for(const transport of [{mode:'bad'},{mode:'train',stops:['']},{mode:'bus',unexpected:1}])
+  assert.throws(()=>f.preview([{...command,data:{transport}}]));
+ f.write([command]);
+ assert.equal(JSON.parse(f.row('items',item.id).transport_json).mode,'bus');
+ assert.throws(()=>f.preview([{key:'bad',type:'create_item',data:{kind:'task',title:'Задача',transport:{mode:'train'}}}]));
+});
+
+test('one place for service status and one owner for each route action',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),m=f.model();
+ const old=f.row('services',ids.hotelService.service);
+ assert.doesNotMatch(serviceFields(old),/<select[^>]+name="state"/);
+ assert.match(serviceFields(),/<select[^>]+name="state"/);
+ const html=detail(m,'placement',ids.walk.placement,true).html;
+ for(const action of ['time-constraint','time-link','new-need','new-route-choice']){
+  assert.equal(html.split('data-route-action="'+action+'"').length,2);
+  assert.ok(html.indexOf(action)>html.indexOf(action==='new-need'?'Подготовка':action==='new-route-choice'?'Настройки пункта':'Время и дорога'));
+  assert.ok(!detail(m,'placement',ids.walk.placement,false).html.includes('data-route-action="'+action+'"'));
  }
 });

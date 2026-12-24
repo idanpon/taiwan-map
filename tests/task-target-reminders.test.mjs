@@ -138,3 +138,19 @@ test('0026 preserves delivery history and refuses to overwrite an existing perso
  assert.equal(one(f.db,'SELECT reminder_id FROM push_deliveries').reminder_id,'legacy');
  assert.deepEqual(all(f.db,'PRAGMA foreign_key_check'),[]);
 });
+
+test('closing or reopening a task previews pending reminders from either entry without exposing other settings',async t=>{
+ const {f,task,save,read}=await setup(t);
+ assert.equal((await save('deadlines')).status,200);
+ assert.equal((await save('items',{},'editor')).status,200);
+ const preview=state=>f.preview([f.change('items',task,'set_task_state',{state})]);
+ assert.deepEqual(preview('in_progress').preview.reminder_impact,{mine:[],others_count:0});
+ for(const state of ['cancelled','open','done','open']){
+  const p=preview(state),impact=p.preview.reminder_impact;
+  assert.equal(impact.others_count,1);
+  assert.deepEqual(impact.mine.map(r=>r.action),['recheck_applicability']);
+  assert.deepEqual(Object.keys(impact).sort(),['mine','others_count']);
+  f.apply(p);
+  assert.equal((await read('items')).active,state==='open');
+ }
+});
