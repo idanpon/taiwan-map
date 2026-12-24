@@ -23,7 +23,19 @@ SSH-терминале или передаёт реквизиты через м�
 
 ## Приёмка 24 декабря
 
-Установлен [выпуск `d2dc6b99609d`](https://github.com/idanpon/taiwan-map/commit/d2dc6b99609dc7accb6372c2bbd09f04dce98e9b)
+Установлен [выпуск `3ee07f85a27a`](https://github.com/idanpon/taiwan-map/commit/3ee07f85a27ae9403131bb47db9e0794f02381ff)
+с [ограничением высоты календаря](../specs/2026-11-15-planning-calendar-gestures.md)
+и адаптацией полей фильтрации к ширине колонок. Перед ним установлен
+[выпуск `916d0cec6d1a`](https://github.com/idanpon/taiwan-map/commit/916d0cec6d1ab795b7819fdccb7220a6b1c7ae44)
+с [раздельными состояниями](../specs/2026-11-15-unified-planning-page.md).
+На каждом этапе собраны Pages, пройдены 519 тестов локально и 149 на VPS.
+При обоих переключениях сверены миграции, снимок демопоездки с вложением,
+целостность базы, ревизии и контрольные суммы файлов. По HTTPS проверены карта,
+планировщик и health (200), отказ анониму для плана (401). Шесть изменённых
+клиентских файлов совпали с выпуском. В Chromium и WebKit проверены страницы
+стенда с изолированной демопоездкой. Общая поездка на стенде сохранена.
+
+Ранее установлен [выпуск `d2dc6b99609d`](https://github.com/idanpon/taiwan-map/commit/d2dc6b99609dc7accb6372c2bbd09f04dce98e9b)
 с [исправлениями поиска и фильтров](../specs/2026-11-15-unified-planning-page.md).
 Сборка Pages и 518 тестов локально, 127 на VPS. На страницах по HTTPS с
 отдельным API проверены поиск в вариантах и задачах, состояния посещений,
@@ -396,7 +408,7 @@ origin. Пакет собирается из проверенного комми
 Для другого выпуска укажите его проверенный коммит.
 
 ```sh
-rev=$(git rev-parse d2dc6b99609dc7accb6372c2bbd09f04dce98e9b)
+rev=$(git rev-parse 3ee07f85a27ae9403131bb47db9e0794f02381ff)
 archive=taiwan-map-test-$rev.tar.gz
 git archive --format=tar --prefix="taiwan-map-test-$rev/" "$rev" | gzip -n > "$archive"
 shasum -a 256 "$archive" > "$archive.sha256"
