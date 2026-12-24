@@ -32,7 +32,10 @@ test('one corner groups open tasks in the target zone, independently of points, 
  assert.doesNotMatch(list,/2035/);
  assert.match(button(render(m,{kind:'transport'}),day),/data-deadline-count="3"/);
  assert.match(button(render(m,{search:'Утро'}),day),/data-deadline-count="1"/);
- assert.doesNotMatch(button(render(m,{state:'done'}),day),/data-deadline-count/);
+ assert.match(button(render(m,{state:'done'}),day),/data-deadline-count="3"/);
+ assert.doesNotMatch(button(render(m,{prepState:'done'}),day),/data-deadline-count/);
+ assert.equal(deadlineTaskList(m,day,{state:'cancelled'}),list);
+ assert.doesNotMatch(deadlineTaskList(m,day,{prepState:'cancelled'}),/Без времени/);
 });
 
 test('moving and completing the last task updates empty days and the count',async t=>{
@@ -56,4 +59,28 @@ test('browsing another option leaves markers unchanged until the working route c
  assert.doesNotMatch(render(f.model(),{choices:{[decision]:ids.early.option}}),/route-deadline-corner/);
  f.write([f.change('decisions',decision,'choose_working',{option_id:ids.early.option})]);
  assert.match(button(render(f.model()),day),/data-deadline-count="1"/);
+});
+
+test('route and preparation states are independent, including all tasks and shared search',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f);
+ const open=task(f,'Обед открытый'),done=task(f,'Обед готовый'),cancelled=task(f,'Обед отменённый');
+ task(f,'Другой запрос');
+ deadline(f,open,{local_date:day});
+ f.write([f.change('items',ids.lunch.item,'set_route_state',{state:'cancelled'})]);
+ f.write([f.change('items',done,'set_task_state',{state:'done'})]);
+ f.write([f.change('items',cancelled,'set_task_state',{state:'cancelled'})]);
+ const m=f.model();
+ function check(prepState,expected){
+  const html=render(m,{kind:'visit',state:'cancelled',search:'Обед',prepState});
+  assert.match(html,/value="cancelled" selected>Пропущено/);
+  assert.match(html,/Обед перед прогулкой/);
+  assert.doesNotMatch(html,/Другой запрос/);
+  assert.ok(html.includes('Подготовка · '+expected.length+'<'));
+  for(const id of [open,done,cancelled])assert.equal(html.includes('data-id="item:'+id+'"'),expected.includes(id));
+  assert.equal(button(html,day).includes('data-deadline-count'),expected.includes(open));
+ }
+ check(undefined,[open]);
+ check('',[open,done,cancelled]);
+ check('done',[done]);
+ check('cancelled',[cancelled]);
 });

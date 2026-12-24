@@ -143,11 +143,11 @@ export function preparationRows(model,{mode='trip',day,search='',state='active'}
 
 // One target per task. The source of truth is the working route, even while
 // the user browses a different option. Personal reminders are never included.
-export function calendarDeadlines(model,{search='',state=''}={}){
+export function calendarDeadlines(model,{search='',prepState='active'}={}){
  const targets=new Map(model.derived.deadlines.filter(d=>d.task_id&&d.complete!==false).map(d=>[d.task_id,d]));
  const days=new Map();
  if(!targets.size)return days;
- for(const task of preparationRows(model,{search,state:state||'active'})){
+ for(const task of preparationRows(model,{search,state:prepState})){
   if(task.kind!=='task'||!task.derived.applicable||!['open','in_progress'].includes(task.state))continue;
   const target=targets.get(task.id),day=target&&deadlineDay(model.sources,target);
   if(!day)continue;

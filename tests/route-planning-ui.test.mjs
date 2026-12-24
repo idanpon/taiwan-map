@@ -466,7 +466,7 @@ test('visit marks retain the route interval and require confirmation only for a 
   const html=routeHtml(model,{focusDay:day,today:day,allowed:true});
   assert.ok(html.includes('data-placement="'+ids.lunch.placement+'"'));
   assert.match(html,/<option value="" selected>Все<\/option>/);
-  assert.equal(preparationHtml(model,{state:''}),prep);
+  assert.equal(preparationHtml(model,{}),prep);
   const card=placementCard(model,f.row('placements',ids.lunch.placement),{allowed:true});
   assert.match(card,/<article class="route-card route-visit-row"[^>]*><div class="route-visit-clip"><div class="route-visit-track"><div class="route-visit-frame"><button type="button" class="route-card-open"/);
   assert.match(card,/class="route-readiness[^"]*"[^>]*>.*<\/div><div class="route-visit-actions" inert role="group"/);

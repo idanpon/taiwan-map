@@ -134,7 +134,6 @@ export function ticketRequirementRow(requirement){
   attributes:`data-route-action="open" data-id="purchase:${esc(need.id)}"`});
 }
 function preparationEntries(model,filters={}){
- filters={...filters,state:filters.state||'active'};
  const tasks=preparationRows(model,filters),active=tasks.filter(t=>t.derived.applicable),inactive=tasks.filter(t=>!t.derived.applicable);
  const requirements=ticketRequirements(model,filters).filter(r=>!purchaseTask(model.sources,r.need));
  return {active,inactive,requirements,count:active.length+requirements.length};
@@ -143,10 +142,14 @@ export const preparationCount=(model,filters)=>preparationEntries(model,filters)
 export function preparationHtml(model,filters){
  const {active,inactive,requirements,count}=preparationEntries(model,filters);
  const rows=requirements.map(r=>ticketRequirementRow(r)).join('')+active.map(t=>taskCard(t,model)).join('');
- const scope=`<select class="ui-field" data-route-prep-filter aria-label="Область подготовки"><option value="trip" ${filters.mode==='trip'?'selected':''}>Вся поездка</option><option value="linked_day" ${filters.mode==='linked_day'?'selected':''}>Для выбранного дня</option><option value="scheduled_day" ${filters.mode==='scheduled_day'?'selected':''}>Со сроком в этот день</option></select>`;
+ const field=(key,label,value,options)=>`<label class="route-filter"><span>${label}</span><select class="ui-field" data-route-prep-filter="${key}" aria-label="${label} подготовки">${Object.entries(options).map(([id,title])=>`<option value="${id}" ${id===value?'selected':''}>${title}</option>`).join('')}</select></label>`;
+ const controls=`<div class="route-prep-filters">
+  ${field('prepMode','Область',filters.mode??'trip',{trip:'Вся поездка',linked_day:'Для выбранного дня',scheduled_day:'Со сроком в этот день'})}
+  ${field('prepState','Состояние',filters.state??'active',{'':'Все',active:'Открытые',done:'Выполненные',cancelled:'Отменённые'})}
+ </div>`;
  const list=`<div class="ui-list ui-soft-list route-task-list">${rows||'<p class="muted">Нет записей с выбранными условиями.</p>'}</div>${inactive.length?`<details class="preparation-section preparation-next"><summary>Вне рабочего маршрута · ${inactive.length}</summary><div class="ui-list ui-soft-list">${inactive.map(t=>taskCard(t,model)).join('')}</div></details>`:''}`;
- if(filters.modal)return `<p class="route-caption">Записей: ${count}</p><label class="route-filter">Область${scope}</label>${list}`;
- return `<div class="list-heading route-prep-heading"><h2>Подготовка <span>· ${count}</span></h2>${scope}</div>
+ if(filters.modal)return `<p class="route-caption">Записей: ${count}${filters.search?.trim()?' · Поиск «'+esc(filters.search.trim())+'»':''}</p>${controls}${list}`;
+ return `<div class="list-heading route-prep-heading"><h2>Подготовка <span>· ${count}</span></h2>${controls}</div>
  <div class="place-list route-prep-scroll" role="region" aria-label="Задачи подготовки" tabindex="0">${list}</div>`;
 }
 
@@ -166,7 +169,7 @@ function deadlineButton(day,tasks){
  return `<button type="button" class="ui-button ui-button--compact route-deadline-caption" data-route-action="day-deadlines" data-id="${day}" aria-label="Задач со сроком ${esc(dateLabel(day))} — ${tasks.length}">Сроки · ${tasks.length}</button>`;
 }
 
-export function calendar(model,{focusDay,today,calendarMonth,kind,state,search},due=calendarDeadlines(model,{search,state})){
+export function calendar(model,{focusDay,today,calendarMonth,kind,state,search,prepState},due=calendarDeadlines(model,{search,prepState})){
  const first=calendarMonth+'-01',grid=monthDays(first);
  const {start_date,end_date}=model.trip;
  const header=`<div class="route-month-heading">${navButton('month','-1','left','Предыдущий месяц')}<h2 aria-live="polite" tabindex="-1">${esc(monthLabel.format(noon(first)))}</h2>${navButton('month','1','right','Следующий месяц')}</div>`;
@@ -181,7 +184,7 @@ export function calendar(model,{focusDay,today,calendarMonth,kind,state,search},
  return `<section id="route-calendar" class="route-month ui-panel" aria-label="Календарь поездки" data-weeks="${weeks}">${header}<div class="route-month-grid">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d=>`<span class="route-caption">${d}</span>`).join('')}${days}</div><div class="route-month-actions">${btn('day',today,'Сегодня','quiet')}${model.trip.start_date&&model.trip.start_date!==today?btn('day',model.trip.start_date,'К началу поездки','quiet'):''}</div></section>`;
 }
 const routeKinds={'':'Все типы',visit:'Посещения',stay:'Проживание',transport:'Переезды',decision:'Решения'};
-const routeStates={'':'Все',active:'Активные',done:'Выполненные',cancelled:'Отменённые'};
+const routeStates={'':'Все',active:'Запланировано',done:'Состоялось',cancelled:'Пропущено'};
 function clearLabel(kind,state,search){
  if(!search.trim())return 'Сбросить фильтры';
  return kind||state?'Сбросить поиск и фильтры':'Очистить поиск';
@@ -236,9 +239,9 @@ function routeDecisionCard(s,{row,options,option,branch,matchingOptions},{focusD
  </header>${panel}</section>`;
 }
 
-export function routeHtml(model,{focusDay,visibleDay=focusDay,today,calendarMonth=focusDay.slice(0,7),kind='',state='',search='',choices={},prepMode='trip',allowed=false,calendarOpen=false,filtersOpen=false}){
+export function routeHtml(model,{focusDay,visibleDay=focusDay,today,calendarMonth=focusDay.slice(0,7),kind='',state='',search='',choices={},prepMode='trip',prepState='active',allowed=false,calendarOpen=false,filtersOpen=false}){
  const viewed=viewedModel(model,choices),s=viewed.sources,root=s.scopes.find(sc=>!sc.parent_scope_id&&live(sc));
- const filters={kind,state,search},due=calendarDeadlines(model,{search,state});
+ const filters={kind,state,search},due=calendarDeadlines(model,{search,prepState});
  const hasFilters=Boolean(kind||search.trim()||state);
  const renderEntries=(entries,compact=false)=>{
   const stays=entries.filter(entry=>entry.stayPhase&&byId(s,'items',entry.row.item_id)?.state!=='cancelled');
@@ -253,7 +256,7 @@ export function routeHtml(model,{focusDay,visibleDay=focusDay,today,calendarMont
     {compact,shared:entry.shared,stayPhase:entry.stayPhase,day:entry.date,allowed,afterCheckout,fromCommon});
   }).join('');
  };
- const prep={mode:prepMode,day:focusDay,search,state,allowed};
+ const prep={mode:prepMode,day:focusDay,search,state:prepState,allowed};
  const taskCount=preparationCount(model,{...prep,day:visibleDay});
  const groups=root?routeDayGroups(viewed,root.id,{focusDay,...filters}):[];
  const hasResults=groups.some(([,entries])=>entries.length);

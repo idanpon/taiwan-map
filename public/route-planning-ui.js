@@ -39,7 +39,7 @@ import {compactWhen as dropWhen} from './route-time.js';
 
 // One snapshot and one command path for every structural writer in this screen.
 export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifications,openSettings,onRefresh,toast,onState}){
- let model=null,allowed=false,display={},choices={},prepMode='trip',busy=false,dirty=false,current=null,stack=[],draft=null,epoch=0,reminder=null,refreshTimer=null;
+ let model=null,allowed=false,display={},choices={},busy=false,dirty=false,current=null,stack=[],draft=null,epoch=0,reminder=null,refreshTimer=null;
  const fileNames=new Map(),compact=window.matchMedia('(max-width:1000px)');
  const widthOwner=canvas.closest('.planner')||canvas;
  const closeMoreMenu=installRouteMoreMenu(canvas);
@@ -50,7 +50,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  let visibleDayFrame=0;
  let preparationDay;
  function mobilePreparation(){
-  return preparationHtml(model,{modal:true,mode:prepMode,day:preparationDay,search:display.search,state:display.state,allowed});
+  return preparationHtml(model,{modal:true,mode:display.prepMode,day:preparationDay,search:display.search,state:display.prepState,allowed});
  }
  const makeDialog=(id,title)=>{const d=document.createElement('dialog');d.id=id;d.className='ui-panel ui-overlay ui-sheet route-sheet';d.setAttribute('aria-labelledby',id+'-title');d.innerHTML=`<header class="ui-overlay-heading"><div class="route-dialog-toolbar"><button type="button" class="ui-button ui-button--quiet route-button" data-route-back>${icon('back')}<span>Назад</span></button><button type="button" class="ui-button ui-button--quiet route-button" data-route-close aria-label="Закрыть">${icon('close')}</button></div><div class="route-dialog-identity">${entityHeading(title,{icon:icon('clipboard-check'),label:'Маршрут и подготовка'},{id:id+'-title'})}</div></header><div class="ui-overlay-body"><div data-route-content></div><p class="ui-error" data-route-error role="alert"></p></div>`;document.body.append(d);return d;};
  const dialog=makeDialog('route-planning-dialog','Маршрут и подготовка'),preview=makeDialog('route-planning-preview','Предпросмотр изменений'),content=dialog.querySelector('[data-route-content]'),error=dialog.querySelector('[data-route-error]'),body=dialog.querySelector('.ui-overlay-body'),previewContent=preview.querySelector('[data-route-content]'),previewError=preview.querySelector('[data-route-error]');
@@ -327,9 +327,9 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   const label=routeDayLabel(day);
   button.querySelector('span').textContent=label;
   button.setAttribute('aria-label','Календарь, день в ленте '+label);
-  if(compact.matches&&prepMode!=='trip'){
+  if(compact.matches&&display.prepMode!=='trip'){
    const caption=canvas.querySelector('.route-mobile-tools [data-route-action=preparation]>span');
-   const count=preparationCount(model,{mode:prepMode,day,search:display.search,state:display.state});
+   const count=preparationCount(model,{mode:display.prepMode,day,search:display.search,state:display.prepState});
    caption.textContent='Подготовка · '+count;
   }
  }
@@ -390,7 +390,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   const today=options.today||display.today||new Date().toISOString().slice(0,10);
   const start=model.trip.start_date,end=model.trip.end_date;
   const focusDay=options.focusDay||display.focusDay||(start&&(today<start||end&&today>end)?start:today);
-  display={kind:'',state:'',search:'',calendarOpen:false,filtersOpen:false,...display,...options,today,focusDay,
+  display={kind:'',state:'',prepMode:'trip',prepState:'active',search:'',calendarOpen:false,filtersOpen:false,...display,...options,today,focusDay,
    visibleDay:options.focusDay||display.visibleDay||focusDay};
   display.calendarMonth=options.calendarMonth||(options.focusDay?focusDay.slice(0,7):display.calendarMonth)||focusDay.slice(0,7);
   stopSidebarResize?.();
@@ -401,7 +401,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   manualMove.beforeRender();
   const stripOffsets=new Map([...canvas.querySelectorAll('.route-option-tabs')].map(strip=>[strip.getAttribute('aria-labelledby'),strip.scrollLeft]));
   optionStrips.disconnect();
-  const html=routeHtml(model,{...display,choices,prepMode,allowed});
+  const html=routeHtml(model,{...display,choices,allowed});
   if(typing){
    refreshSearchResults(html);
    // WebKit can leave the end of the query behind the clear button.
@@ -426,7 +426,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   }
   let control;
   if(focus?.routeFilter)control=canvas.querySelector(`[data-route-filter="${CSS.escape(focus.routeFilter)}"]`);
-  else if(focus?.routePrepFilter!==undefined)control=canvas.querySelector('[data-route-prep-filter]');
+  else if(focus?.routePrepFilter)control=canvas.querySelector(`[data-route-prep-filter="${focus.routePrepFilter}"]`);
   else if(focus?.routeAction)control=[...canvas.querySelectorAll('[data-route-action]')].find(button=>
    button.dataset.routeAction===focus.routeAction&&button.dataset.id===focus.id);
   else if(active?.matches('.route-date')){
@@ -497,7 +497,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   const date=CSS.escape(day),agenda=canvas.querySelector('.route-agenda');
   if(!agenda.querySelector(`[data-route-date="${date}"],[data-route-branch-date="${date}"]`)){
    const template=document.createElement('template');
-   template.innerHTML=routeHtml(model,{...display,choices,prepMode,allowed});
+   template.innerHTML=routeHtml(model,{...display,choices,allowed});
    const entry=template.content.querySelector(`[data-route-date="${date}"]`);
    if(entry)agenda.insertBefore(entry,[...agenda.children].find(s=>s.dataset.routeDate>day)||null);
   }
@@ -987,11 +987,11 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  for(const el of [canvas,content,previewContent,inspectorContent,error])el.addEventListener('click',click);
  const change=e=>{
   if(e.target.matches('[data-route-prep-filter]')){
-   prepMode=e.target.value;
-   render();
+   const key=e.target.dataset.routePrepFilter;
+   render({[key]:e.target.value});
    if(dialog.open&&!current&&!content.querySelector('form')){
     content.innerHTML=mobilePreparation();
-    content.querySelector('[data-route-prep-filter]')?.focus({preventScroll:true});
+    content.querySelector(`[data-route-prep-filter="${key}"]`)?.focus({preventScroll:true});
    }
   }else if(e.target.matches('select[data-route-filter]'))render({[e.target.dataset.routeFilter]:e.target.value});
  };
@@ -1032,5 +1032,5 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    open(type,id,{routeContext});
    break;
   }
- },reset(){epoch++;optionStrips.disconnect();closeMoreMenu();stopSidebarResize?.();stopSidebarResize=null;stopCalendar?.();stopCalendar=null;calendarRowAdjustment=0;divider?.remove();divider=null;widthOwner.style.removeProperty('--sidebar-width-factor');visitSwipe.close();optionSwipe.cancel();dateSwipe.cancel();manualMove.reset();clearTimeout(refreshTimer);model=null;display={};choices={};prepMode='trip';draft=null;preparationEditors.reset();fileNames.clear();stack=[];setDirty(false);setBusy(false);discard.close();filePreview.close();preview.close();inspector.close();dialog.close();canvas.classList.remove('route-canvas');}};
+ },reset(){epoch++;optionStrips.disconnect();closeMoreMenu();stopSidebarResize?.();stopSidebarResize=null;stopCalendar?.();stopCalendar=null;calendarRowAdjustment=0;divider?.remove();divider=null;widthOwner.style.removeProperty('--sidebar-width-factor');visitSwipe.close();optionSwipe.cancel();dateSwipe.cancel();manualMove.reset();clearTimeout(refreshTimer);model=null;display={};choices={};draft=null;preparationEditors.reset();fileNames.clear();stack=[];setDirty(false);setBusy(false);discard.close();filePreview.close();preview.close();inspector.close();dialog.close();canvas.classList.remove('route-canvas');}};
 }
