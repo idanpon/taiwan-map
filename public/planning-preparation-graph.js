@@ -1,6 +1,15 @@
 // Explicit directed relations. Titles never determine purpose or blocking.
 import {scopeActive, decisionSatisfied, optionIssues} from './planning-scopes.js';
 const live=r=>r&&r.archived_at==null;
+// These tasks have mutually exclusive outcomes. Completing a different task
+// must never choose one of those outcomes as a side effect.
+export function requiredTaskOutcome(s,id){
+ const links=s.service_tasks.filter(l=>live(l)&&l.task_id===id);
+ if(links.some(l=>l.stay_followup_json))return 'stay';
+ if(id.startsWith('ticket-follow-up-')&&links.some(l=>l.action==='review'))return 'ticket';
+ if(s.reschedule_requests.some(r=>live(r)&&r.task_id===id&&r.state==='open'&&r.ticket_subjects_json))return 'exchange';
+ return null;
+}
 export function preparationEdges(s,{dedupe=true}={}){
  const edges=[];
  for(const l of (s.task_prerequisites||[]).filter(live))edges.push({id:l.id,collection:'task_prerequisites',from:l.required_task_id,to:l.task_id,kind:'required',version:l.version,option:null});

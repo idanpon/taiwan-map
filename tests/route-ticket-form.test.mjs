@@ -8,6 +8,7 @@ import {placementCard} from '../public/route-planning-view.js';
 import {variantPurchase,prepareVariantPurchase,preparePurchase,returnableTicket} from '../public/route-purchase.js';
 import {detail,registry} from '../public/route-planning-details.js';
 import {changeSummary} from '../public/route-change-summary.js';
+import {requiredTaskOutcome} from '../public/planning-preparation-graph.js';
 import {preparationImpact} from '../public/route-preparation-view.js';
 import {ticketTimeCommands,ticketTimeReviewFields} from '../public/route-ticket-timing.js';
 import {normalizeAttachmentUrl} from '../public/route-attachment-fields.js';
@@ -266,6 +267,7 @@ for(const oldTicketAction of [false,true])test('exchange unavailable starts one 
  const changed=f.write(ticketTimeCommands(f.model().sources,f.row('placements',p.id),shifted(p,15),[f.row('services',serviceId)],{['ticket_'+serviceId]:'other'}));
  const request=f.row('reschedule_requests',changed.change.request);
  assert.match(detail(f.model(),'item',request.task_id,true).html,/Обмен невозможен/);
+ assert.equal(requiredTaskOutcome(f.model().sources,request.task_id),'exchange');
  f.write([f.change('reschedule_requests',request.id,'close_reschedule_request',{outcome:'exchange_unavailable',old_ticket_action:oldTicketAction})]);
  assert.equal(f.row('reschedule_requests',request.id).state,'closed');
  assert.equal(f.row('items',request.task_id).state,'done');

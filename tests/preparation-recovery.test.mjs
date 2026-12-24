@@ -4,6 +4,10 @@ import {routeFixture,ref,NOW} from './route-ui-fixture.mjs';
 import {preparationEdges,taskConditions} from '../public/planning-preparation-graph.js';
 import {preparationRows} from '../public/route-planning-model.js';
 import {detail} from '../public/route-planning-details.js';
+import {createPreparationEditors} from '../public/route-preparation-editors.js';
+import {preparationPreview} from '../public/route-preparation-view.js';
+import {manualRouteDemoScenario,routeUIScenario} from './route-ui-scenario.mjs';
+import {stayPlan} from '../public/route-stay-editor.js';
 import {preparationHtml} from '../public/route-planning-view.js';
 import {run,all,one} from '../src/sqlite.mjs';
 import {TRIP,SHARED_USER} from '../src/auth.mjs';
@@ -126,4 +130,47 @@ test('legacy decision is an explicit prerequisite, cannot be completed as a task
  assert.equal(p.preview.decision_effects[0].effects[0].after.hidden,0);assert(p.preview.decision_effects[0].warnings.length);f.apply(p);
  assert.equal(f.model().derived.tasks.find(t=>t.id==='t').blocked_by.length,0);
  f.write([f.change('items','d','resolve_legacy_decision',{mode:'reopen'})]);assert.equal(f.model().derived.tasks.find(t=>t.id==='t').blocked_by.length,1);
+});
+
+test('only a real change of role can proceed, with one summary of the affected pair',async t=>{
+ const f=await routeFixture(t),ids=f.write([create('a'),create('b'),required('ab','a','b')]);
+ const m=f.model(),[edge]=taskConditions(m.sources,ids.b.item);
+ let form;
+ const editors=createPreparationEditors({getModel:()=>m,showForm:(title,html,submit,options)=>{form=options;}});
+ editors.handle('preparation-link',edge.collection+':'+edge.id);
+ const changed=value=>form.hasChanges({elements:{relation:{value}}});
+ assert.equal(changed('required'),false);
+ assert.equal(changed('order'),true);
+ const {html}=preparationPreview([{type:'change_preparation_link',collection:edge.collection,id:edge.id,relation:'order'}],m.sources);
+ assert.match(html,/Обязательная задача → Связь по порядку/);
+ assert.equal((html.match(/class="preparation-flow"/g)||[]).length,1);
+ const result=preparationPreview([completion(f,ids.b.item,{[ids.a.item]:'complete_source'})],m.sources);
+ assert.deepEqual(result.completedTasks,new Set([ids.a.item,ids.b.item]));
+ assert.deepEqual(preparationPreview([completion(f,ids.b.item)],m.sources).completedTasks,new Set([ids.b.item]));
+});
+
+for(const kind of ['stay','ticket'])test('a dependent task cannot choose a '+kind+' outcome',async t=>{
+ const f=await routeFixture(t);
+ let source;
+ if(kind==='stay'){
+  const ids=routeUIScenario(f),segment={start:'2035-01-04',end:'2035-01-07'};
+  f.write(stayPlan(f.model(),f.row('placements',ids.hotel.placement),{...segment,end:'2035-01-06',segment}).commands);
+  source=f.model().sources.service_tasks.find(l=>l.stay_followup_json).task_id;
+ }else{
+  const ids=manualRouteDemoScenario(f);
+  f.write([f.change('decisions',ids.morningChoice.decision,'choose_working',{option_id:ids.workshops.option,manual_route:true})]);
+  source=f.model().sources.service_tasks.find(l=>l.service_id===ids.museumTicket.service&&l.action==='review').task_id;
+ }
+ const next=f.write([create('budget'),{...required('link','source','budget'),required_task_id:source}]).budget.item;
+ const before=f.model(),services=before.sources.services;
+ let content;
+ const editor=createPreparationEditors({getModel:()=>before,showForm:(title,html)=>{content=html;}});
+ editor.handle('complete-preparation',next);
+ assert.doesNotMatch(content,/complete_source/);
+ assert.ok(content.includes('data-id="item:'+source+'"'));
+ assert.throws(()=>f.preview([completion(f,next,{[source]:'complete_source'})]),code('TASK_OUTCOME_REQUIRED'));
+ assert.equal(f.row('items',next).state,'open');
+ f.write([completion(f,next)]);
+ assert.equal(f.row('items',source).state,'open');
+ assert.deepEqual(f.model().sources.services,services);
 });

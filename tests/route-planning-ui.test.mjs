@@ -9,7 +9,7 @@ import {attachmentBindings,attachmentUses,localAttachmentCommands} from '../publ
 import {viewedModel,calendarFacts,preparationRows,routeDayGroups,slotInput,instantInput,commandVersionTarget,excludedRoutePlacements} from '../public/route-planning-model.js';
 import {createItemCommands,editedMetadata,serviceFields,serviceInput,serviceCorrection,constraintValues} from '../public/route-planning-forms.js';
 import {preparationOptions} from '../public/route-preparation-options.js';
-import {preparationTitle,preparationRelations} from '../public/route-preparation-view.js';
+import {preparationTitle,preparationRelations,preparationPreview} from '../public/route-preparation-view.js';
 import {planningPlaceSummary} from '../public/planning-links.js';
 import {escapeHtml} from '../public/client-runtime.js';
 import {calendarDots} from '../public/planning-calendar-indicators.js';
@@ -848,6 +848,10 @@ test('preparation shows the date of the choice and the matching option in depend
  const html=preparationRelations(m,task,true);
  assert.match(html,/6 янв.*Вариант 2/s);
  assert.doesNotMatch(html,/Когда переезжаем|Уехать 6 января/);
+ const dependency=s.decision_prerequisites.find(e=>e.task_id===task&&e.required_option_id===ids.early.option);
+ const actions=[{collection:'decision_prerequisites',id:dependency.id,action:'keep_open_once'}];
+ const preview=preparationPreview([{type:'complete_preparation_task',id:task,actions}],s);
+ assert.match(preview.html,/6 янв.*Вариант 2/);
 });
 
 test('preparation distinguishes choices that start at different times on one day',async t=>{

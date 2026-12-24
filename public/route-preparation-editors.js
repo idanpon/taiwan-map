@@ -1,6 +1,6 @@
-import {routeIcon as icon} from './route-ui.js';
+import {actionButton,routeIcon as icon} from './route-ui.js';
 import {escapeHtml as esc} from './client-runtime.js';
-import {preparationEdges,taskConditions} from './planning-preparation-graph.js';
+import {preparationEdges,taskConditions,requiredTaskOutcome} from './planning-preparation-graph.js';
 import {relationDiagram,preparationItemRow,preparationTitle} from './route-preparation-view.js';
 import {form,select,values} from './route-planning-forms.js';
 export function createPreparationEditors({showForm,stage,getModel}){
@@ -10,23 +10,49 @@ export function createPreparationEditors({showForm,stage,getModel}){
   const model=getModel(),s=model.sources;if(!model.capabilities?.preparation_recovery)throw Error('Сначала обновите сервер подготовки.');
   if(action==='preparation-link'){
    const [collection,edgeId]=id.split(':'),e=preparationEdges(s).find(e=>e.collection===collection&&e.id===edgeId);if(!e)throw Error('Связь изменилась. Обновите план.');
-   showForm('Связь между шагами',form(relationDiagram(s,e)+`<fieldset class="route-choice-list"><legend>Роль предыдущего шага</legend>${[{value:'required',title:'Обязательная задача',text:'Предыдущий шаг должен быть выполнен, чтобы завершить зависимую задачу. Разовое исключение подтверждается отдельно.'},{value:'order',title:'Связь по порядку',text:'Предыдущий шаг показан для контекста. Зависимую задачу можно завершить без его выполнения.'}].map(o=>`<label class="route-choice"><input type="radio" name="relation" value="${o.value}" ${e.kind===o.value?'checked':''}><span><strong>${o.title}</strong><small>${o.text}</small></span></label>`).join('')}</fieldset>`),async f=>stage([{key:'relation',type:'change_preparation_link',collection,id:edgeId,expected_version:e.version,relation:values(f).relation}],'Изменение связи','item:'+e.to),{appearance:{icon:icon('link'),label:'Одна связь',tone:'accent'}});
+   showForm('Связь между шагами',form(relationDiagram(s,e)+`<fieldset class="route-choice-list"><legend>Роль предыдущего шага</legend>${[{value:'required',title:'Обязательная задача',text:'Предыдущий шаг должен быть выполнен, чтобы завершить зависимую задачу. Разовое исключение подтверждается отдельно.'},{value:'order',title:'Связь по порядку',text:'Предыдущий шаг показан для контекста. Зависимую задачу можно завершить без его выполнения.'}].map(o=>`<label class="route-choice"><input type="radio" name="relation" value="${o.value}" ${e.kind===o.value?'checked':''}><span><strong>${o.title}</strong><small>${o.text}</small></span></label>`).join('')}</fieldset>`),async f=>stage([{key:'relation',type:'change_preparation_link',collection,id:edgeId,expected_version:e.version,relation:values(f).relation}],'Изменение связи','item:'+e.to),{hasChanges:f=>f.elements.relation.value!==e.kind,appearance:{icon:icon('link'),label:'Одна связь',tone:'accent'}});
   }else if(action==='complete-preparation'){
    const task=s.items.find(i=>i.id===id),conditions=taskConditions(s,id).filter(e=>!e.satisfied);
    const saved=drafts.get(id),selected=(e,options)=>Object.hasOwn(options,saved?.choices[e.collection+':'+e.id])?saved.choices[e.collection+':'+e.id]:'keep_open_once';
+   const blockedText='Сначала выполните обязательные шаги или выберите другое действие.';
+   const prerequisites=conditions.map(e=>taskConditions(s,e.from).filter(p=>!p.satisfied&&!p.exception));
+   const closingIds=v=>new Set(conditions.filter((e,n)=>v['condition_'+n]==='complete_source').map(e=>e.from));
    const body=conditions.map((e,n)=>{
-    const source=s.items.find(i=>i.id===e.from),own=taskConditions(s,e.from).filter(e=>!e.satisfied&&!e.exception),next=preparationEdges(s).filter(l=>l.from===e.from&&l.to!==id),options={keep_open_once:'Разовое исключение',...(source?.kind==='task'&&source.archived_at==null&&['open','in_progress'].includes(source.state)?{complete_source:'Выполнить задачу'}:{}),soften_link:'Убрать обязательность'};
-    return `<fieldset class="preparation-condition"><legend>${esc(preparationTitle(s,e.from,e.option))}</legend>${select('condition_'+n,'Действие с условием',options,selected(e,options))}<p class="route-caption" data-condition-effect="${n}"></p><div data-source-conditions="${n}" hidden><p class="ui-error">Сначала разберите собственные обязательные условия этой задачи:</p><div class="ui-list ui-soft-list">${own.map(e=>`<div data-own-source="${esc(e.from)}">${preparationItemRow(s,e.from)}</div>`).join('')}</div></div>${next.length?`<details class="preparation-next"><summary>Другие связанные шаги · ${next.length}</summary><p class="route-caption">Выполнение задачи — общий факт. Исключение и ослабление относятся только к текущей связи.</p><div class="ui-list ui-soft-list">${next.map(e=>preparationItemRow(s,e.to,{meta:e.kind==='required'?'Зависит от выполнения':'Связь по порядку'})).join('')}</div></details>`:''}</fieldset>`;
+    const source=s.items.find(i=>i.id===e.from),own=prerequisites[n],next=preparationEdges(s).filter(l=>l.from===e.from&&l.to!==id);
+    const open=source?.kind==='task'&&source.archived_at==null&&['open','in_progress'].includes(source.state);
+    const outcome=open&&requiredTaskOutcome(s,source.id);
+    const options={keep_open_once:'Разовое исключение',...(open&&!outcome?{complete_source:'Выполнить задачу'}:{}),soften_link:'Убрать обязательность'};
+    const label={stay:'Указать результат отмены',ticket:'Выбрать действие с билетом',exchange:'Указать результат обмена'}[outcome];
+    const review=label?actionButton('open','item:'+e.from,label,'soft','ticket'):'';
+    const unavailable=source?.archived_at!=null?'Шаг в архиве.':source?.state==='cancelled'?'Шаг отменён.':'';
+    return `<fieldset class="preparation-condition"><legend>${esc(preparationTitle(s,e.from,e.option))}</legend>${unavailable?`<p class="route-caption">${unavailable}</p>`:review}${select('condition_'+n,'Действие',options,selected(e,options))}<p class="route-caption" data-condition-effect="${n}"></p><div data-source-conditions="${n}" hidden><p class="ui-error">Сначала нужно выполнить</p><div class="ui-list ui-soft-list">${own.map(e=>`<div data-own-source="${esc(e.from)}">${preparationItemRow(s,e.from,{option:e.option})}</div>`).join('')}</div></div>${next.length?`<details class="preparation-next"><summary>Другие связанные шаги · ${next.length}</summary><p class="route-caption">Выполнение учитывается во всех связанных шагах. Исключение и снятие обязательности действуют только для этой связи.</p><div class="ui-list ui-soft-list">${next.map(e=>preparationItemRow(s,e.to,{meta:e.kind==='required'?'Зависит от выполнения':'Связь по порядку'})).join('')}</div></details>`:''}</fieldset>`;
    }).join('');
-   const f=showForm(conditions.length?'Завершение с открытыми условиями':'Завершение задачи',form((resume?'<p class="route-issue">Связанные данные обновлены. Ваш выбор сохранён; выполненные условия больше не требуют действия. Проверьте оставшиеся условия.</p>':'')+(conditions.length?'<p class="route-caption">По умолчанию состояния связанных записей сохранятся. Разовое исключение действует только для этого завершения; после возврата задачи в работу оно перестанет действовать.</p>': '')+body+`<button type="button" class="ui-button ui-button--quiet route-button" data-route-action="refresh-completion" data-id="${esc(id)}">${icon('history')}<span>Обновить условия</span></button>`),async f=>{
+   const notice=resume?(conditions.length?
+    '<p role="status" class="route-caption">Условия обновлены. Проверьте оставшиеся действия.</p>':
+    '<p role="status" class="ui-feedback">Все условия выполнены.</p>'):'';
+   const f=showForm('Завершение задачи',form(notice+body+`<button type="button" class="ui-button ui-button--quiet route-button" data-route-action="refresh-completion" data-id="${esc(id)}">${icon('history')}<span>Обновить условия</span></button>`),async f=>{
     const v=values(f),actions=conditions.map((e,n)=>({collection:e.collection,id:e.id,expected_version:e.version,source_version:s.items.find(i=>i.id===e.from).version,action:v['condition_'+n]}));
-    const closing=new Set(conditions.filter((e,n)=>actions[n].action==='complete_source').map(e=>e.from));
-    const blocked=conditions.find((e,n)=>actions[n].action==='complete_source'&&taskConditions(s,e.from).some(p=>!p.satisfied&&!p.exception&&!closing.has(p.from)));
-    if(blocked)throw Error('У выбранной задачи есть собственные обязательные условия. Откройте их выше и разберите отдельно либо выберите другое действие. Ничего не сохранено.');
+    const closing=closingIds(v);
+    const blocked=conditions.find((e,n)=>closing.has(e.from)&&prerequisites[n].some(p=>!closing.has(p.from)));
+    if(blocked)throw Error(blockedText);
     await stage([{key:'complete',type:'complete_preparation_task',id,expected_version:task.version,actions}],'Завершение подготовки','item:'+id);
    },{push:!resume,key:{type:'completion',id},appearance:{icon:icon('check'),label:task.title,tone:'accent'}});
    const remember=()=>{const v=values(f);drafts.set(id,{choices:Object.fromEntries(conditions.map((e,n)=>[e.collection+':'+e.id,v['condition_'+n]]))});};
-   const sync=()=>{const v=values(f);conditions.forEach((e,n)=>{const closing=new Set(conditions.filter((q,k)=>v['condition_'+k]==='complete_source').map(q=>q.from)),own=taskConditions(s,e.from).some(p=>!p.satisfied&&!p.exception&&!closing.has(p.from));f.querySelector(`[data-condition-effect="${n}"]`).textContent=({keep_open_once:'Состояние этой записи сохранится. Исключение относится только к текущему завершению.',complete_source:'Задача будет выполнена для всей поездки, в том числе для других связанных пунктов.',soften_link:'Состояние записи сохранится. Только эта связь станет необязательной, в том числе после возврата в работу.'})[v['condition_'+n]];const box=f.querySelector(`[data-source-conditions="${n}"]`);box.hidden=!(own&&v['condition_'+n]==='complete_source');for(const row of box.querySelectorAll('[data-own-source]'))row.hidden=closing.has(row.dataset.ownSource);});};
+   const sync=()=>{
+    const v=values(f),closing=closingIds(v);
+    const error=f.querySelector('[data-route-form-error]');
+    if(error.textContent===blockedText)error.textContent='';
+    conditions.forEach((e,n)=>{
+     f.querySelector(`[data-condition-effect="${n}"]`).textContent=({
+      keep_open_once:'Шаг можно пропустить один раз. После возврата в работу он снова обязателен.',
+      complete_source:'Задача будет выполнена для всей поездки.',
+      soften_link:'Только эта связь станет необязательной. Возврат в работу её не изменит.'
+     })[v['condition_'+n]];
+     const box=f.querySelector(`[data-source-conditions="${n}"]`);
+     box.hidden=!closing.has(e.from)||prerequisites[n].every(p=>closing.has(p.from));
+     for(const row of box.querySelectorAll('[data-own-source]'))row.hidden=closing.has(row.dataset.ownSource);
+    });
+   };
    if(f){f.addEventListener('input',remember);f.addEventListener('change',()=>{remember();sync();});remember();sync();}
   }else{
    const item=s.items.find(i=>i.id===id),reopen=item.state==='done',options=s.options.filter(o=>o.item_id===id&&o.archived_at==null),places=[...new Set(s.legacy_places.filter(l=>l.item_id===id&&l.place_id).map(l=>l.place_id))];

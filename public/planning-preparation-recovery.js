@@ -1,5 +1,5 @@
 import {closed,validId,checkVersion,invalid,PlanningDomainError,textField} from './planning-domain-common.js';
-import {preparationEdges,taskConditions,conditionContext} from './planning-preparation-graph.js';
+import {preparationEdges,taskConditions,conditionContext,requiredTaskOutcome} from './planning-preparation-graph.js';
 const live=r=>r&&r.archived_at==null;
 const collections=['preparation_links','task_prerequisites','decision_prerequisites'];
 export const recoveryFields={
@@ -44,12 +44,15 @@ export function recoveryContext({sources:s,before,ids,audit,mark,now,actorId,tri
    version(c.collection,c.id,c.expected_version);const e=preparationEdges(s).find(e=>e.collection===c.collection&&e.id===c.id);if(!e)invalid('RELATION_CHANGED','Связь изменилась. Обновите карточку.',409);convert(e,c.relation,ids[c.key].link);
   }else if(c.type==='complete_preparation_task'){
    const task=version('items',c.id,c.expected_version),conditions=taskConditions(s,c.id).filter(e=>!e.satisfied),keys=new Set();
-   if(c.actions.length!==conditions.length)invalid('CONDITIONS_CHANGED','Состав условий изменился. Откройте завершение заново.',409);
+   if(c.actions.length!==conditions.length)invalid('CONDITIONS_CHANGED','Состав условий изменился. Нажмите «Обновить условия».',409);
    for(const [n,a] of c.actions.entries()){
     const key=a.collection+':'+a.id,e=conditions.find(e=>e.collection===a.collection&&e.id===a.id);
     if(!e||keys.has(key))invalid('CONDITIONS_CHANGED','Нужно одно действие для каждого открытого условия.',409);keys.add(key);
     version(a.collection,a.id,a.expected_version);const original=before.items.find(i=>i.id===e.from),source=s.items.find(i=>i.id===e.from);if(!original||original.version!==a.source_version)invalid('VERSION_CONFLICT','Задача-условие изменилась.',409);
-    if(a.action==='complete_source'){if(!sourcesClosed.has(source.id)){done(source,null);sourcesClosed.add(source.id);}}
+    if(a.action==='complete_source'){
+     if(requiredTaskOutcome(s,source.id))invalid('TASK_OUTCOME_REQUIRED','Откройте связанную задачу и укажите результат.');
+     if(!sourcesClosed.has(source.id)){done(source,null);sourcesClosed.add(source.id);}
+    }
     else if(a.action==='soften_link')convert(e,'order',ids[c.key]['link_'+n]);
     else pending.push({id:ids[c.key]['exception_'+n],task_id:c.id,completion_key:ids[c.key].completion,edge_collection:e.collection,edge_id:e.id,source_item_id:e.from,reason:c.reason||'',e});
    }
