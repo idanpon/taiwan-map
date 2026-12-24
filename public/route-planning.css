@@ -406,7 +406,7 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
  .route-filter-panel>label { flex:1 1 156px; }
  .route-prep-filters .route-filter { flex:1 1 128px; }
  .route-prep-filters .route-filter:first-child { flex:1.3 1 178px; }
- .route-prep-scroll { min-height:min(96px,24dvh); }
+ .route-prep-scroll { min-height:min(64px,24dvh); }
  .planning-model-3 .planner { --sidebar-extra-width:76px; --sidebar-width:min(50%,calc((var(--sidebar-base-width) + var(--sidebar-extra-width)) * var(--sidebar-width-factor,1))); position:relative; max-width:none; padding:0 0 max(var(--ui-space-1),env(safe-area-inset-bottom)); }
  .planning-model-3 .planner > .sidebar-divider--width { left:calc(var(--sidebar-width) - 1px); z-index:calc(var(--ui-layer-sidebar) + 2); background:linear-gradient(to right,var(--ui-border) 1px,transparent 1px); }
  .planning-model-3 .planner:has(> .sidebar-divider[data-dragging]) { user-select:none; }
@@ -457,8 +457,13 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
  .route-mobile-tools>[aria-expanded=true] svg:last-child { transform:rotate(180deg); }
  .route-calendar-frame { display:flow-root; padding:0 var(--route-controls-inset-right) 0 var(--route-controls-inset-left); background:var(--ui-surface-page); }
  .route-sidebar[data-drag-calendar]>.route-calendar-frame { position:absolute; inset:100% 0 auto; }
- .route-calendar-frame>.route-month { --route-calendar-min-row:36px; --route-calendar-default-row:36px; max-width:440px; width:100%; height:calc(var(--route-calendar-fitted-height) - var(--route-calendar-pull,0px)); max-height:calc(100dvh - var(--topbar-height) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--ui-control) - 5 * var(--ui-space-2)); margin:0 auto var(--ui-space-2); overscroll-behavior:contain; }
+ .route-calendar-frame>.route-month { --route-calendar-min-row:36px; --route-calendar-default-row:36px; max-width:440px; width:100%; height:calc(var(--route-calendar-fitted-height) - var(--route-calendar-pull,0px)); max-height:calc(100dvh - var(--topbar-height) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--ui-control) - 4 * var(--ui-space-2) - var(--ui-space-1)); margin:0 auto var(--ui-space-2); overscroll-behavior:contain; }
  .route-calendar-frame>.route-month[data-rebounding] { transition:height var(--ui-duration-selection) var(--ui-ease-selection); }
+ @media(max-height:640px) {
+  /* Reserve the sixth week and the divider before reducing the visible grid. */
+  .planning-model-3 .planner { padding-top:var(--ui-space-2); }
+  .route-month-heading,.route-month-actions { padding-block:0; }
+ }
  .route-month-day { justify-content:flex-start; padding:3px 0 0; }
  .route-month-day .planning-day-dots { position:absolute; bottom:5px; }
  .route-sidebar[data-calendar-open=false]>.route-calendar-frame,.route-prep-heading,.route-prep-scroll { display:none; }

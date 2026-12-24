@@ -28,10 +28,12 @@ export function installRouteCalendarResize({panel,calendar,divider,compact,rowAd
   const min=Math.round(naturalHeight-weeks*rowExpansion);
   const defaultHeight=min+(defaultRow-rowMin)*weeks+(compact.matches?0:5);
   const margin=pixels(style.marginBottom);
-  const midpointLimit=panel.clientHeight/2-calendar.offsetTop-margin;
+  // Allow a full month past the midpoint in short windows. Keep the
+  // preparation controls and at least one task row accessible below it.
+  const monthLimit=Math.max(defaultHeight,panel.clientHeight/2-calendar.offsetTop-margin);
   const preparationLimit=panel.clientHeight-heading.offsetHeight-boundary.offsetHeight-pixels(getComputedStyle(list).minHeight)-margin;
   const limit=compact.matches?Math.min(mobileLimit(style),Math.round(defaultHeight*1.3)):
-   Math.max(0,Math.floor(Math.min(midpointLimit,preparationLimit)));
+   Math.max(0,Math.floor(Math.min(monthLimit,preparationLimit)));
   const size=calendar.offsetHeight;
   return {size:Math.max(size,Math.min(min,limit)),unit:1,min,limit,naturalMin:min,rowMin,dotsMin,defaultHeight};
  };

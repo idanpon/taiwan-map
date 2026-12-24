@@ -62,3 +62,23 @@ test('the compact calendar resists an upward pull, then closes as soon as it cro
  pointer('pointerup',224);
  assert.equal(closed,1);
 });
+
+test('a short desktop gives six weeks more than half the sidebar without losing the task list',t=>{
+ const props=new Map(),row=()=>parseFloat(props.get('--route-calendar-row-size'))||36;
+ const calendar={dataset:{weeks:'6'},offsetWidth:320,offsetTop:0,offsetHeight:336,clientHeight:334,
+  get scrollHeight(){return 110+6*row();},style:{setProperty:(name,value)=>props.set(name,value)},
+  querySelector:()=>({querySelector:()=>({getBoundingClientRect:()=>({height:row()})})}),toggleAttribute(){}};
+ const panel={clientHeight:438,querySelector:()=>({offsetHeight:82})};
+ const divider=Object.assign(new EventTarget(),{parentElement:{offsetHeight:1},offsetWidth:320,
+  getAttribute:()=>null,setAttribute(){}});
+ Object.assign(globalThis,{
+  window:{addEventListener(){},removeEventListener(){},cancelAnimationFrame(){}},
+  getComputedStyle:()=>({marginBottom:'8px',minHeight:'64px',getPropertyValue:key=>key.endsWith('min-row')?'28px':'36px'}),
+  ResizeObserver:class {observe(){} disconnect(){}}
+ });
+ t.after(()=>{delete globalThis.window;delete globalThis.getComputedStyle;delete globalThis.ResizeObserver;});
+ const dispose=installRouteCalendarResize({panel,calendar,divider,compact:{matches:false},rowAdjustment:0});
+ assert.equal(props.get('--route-calendar-height-limit'),'283px');
+ assert.ok(row()>=28&&calendar.scrollHeight+2<=283);
+ dispose();
+});

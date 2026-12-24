@@ -47,7 +47,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  let stopSidebarResize;
  let stopCalendar;
  let calendarRowAdjustment=0;
- let visibleDayFrame=0;
+ let visibleDayFrame=0,pickedTop;
  let preparationDay;
  function mobilePreparation(){
   return preparationHtml(model,{modal:true,mode:display.prepMode,day:preparationDay,search:display.search,state:display.prepState,allowed});
@@ -339,6 +339,12 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   if(!sidebar||!controls)return;
   const sidebarBottom=sidebar.getBoundingClientRect().bottom;
   sidebar.toggleAttribute('data-search-scrolled',controls.getBoundingClientRect().bottom<=sidebarBottom+1);
+  // At the end of the trip the picked day cannot always reach the top.
+  // Ignore the jump itself and scrolling inside the calendar or a sheet.
+  if(pickedTop!==undefined){
+   if(dialog.open||preview.open||Math.abs(window.scrollY-pickedTop)<1)return;
+   pickedTop=undefined;
+  }
   const cutoff=sidebarBottom+16;
   let day;
   for(const heading of canvas.querySelectorAll('.route-agenda .route-date')){
@@ -355,13 +361,19 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   visibleDayFrame=window.requestAnimationFrame(()=>{visibleDayFrame=0;syncMobileTools();});
  }
  window.addEventListener('scroll',queueVisibleDay,{passive:true});
- window.addEventListener('resize',queueVisibleDay);
+ window.addEventListener('resize',()=>{
+  if(pickedTop!==undefined)pickedTop=window.scrollY;
+  queueVisibleDay();
+ });
  function syncScrollerFocus(scroller){
   if(!scroller)return;
   if(compact.matches)scroller.removeAttribute('tabindex');
   else scroller.tabIndex=0;
  }
- compact.addEventListener('change',()=>syncScrollerFocus(canvas.querySelector('[data-planning-scroller]')));
+ compact.addEventListener('change',()=>{
+  pickedTop=undefined;
+  syncScrollerFocus(canvas.querySelector('[data-planning-scroller]'));
+ });
  function refreshDay(today){
   if(today===display.today||dialog.open||preview.open||manualMove.moving)return;
   if(canvas.querySelector('.route-more[open],[data-visit-swiping],[data-visit-open]'))return;
@@ -441,6 +453,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    if(selection)control.setSelectionRange(...selection);
   }
   layout?.refresh({pageTop});
+  if(pickedTop!==undefined)pickedTop=window.scrollY;
   queueVisibleDay();
  }
  function bindCalendar(panel){
@@ -553,9 +566,11 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  }
  function pickDay(focusDay,{gesture=manualMove.moving}={}){
   if(!focusDay)return;
+  pickedTop=undefined;
   if(gesture)return moveCalendarDay(focusDay);
   render({focusDay,calendarOpen:compact.matches?false:display.calendarOpen});
   scrollToDay({focus:compact.matches});
+  if(compact.matches)pickedTop=window.scrollY;
  }
  function moveMonth(direction,{gesture=manualMove.moving}={}){
   const next=new Date(display.calendarMonth+'-01T12:00:00Z');
@@ -1032,5 +1047,5 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    open(type,id,{routeContext});
    break;
   }
- },reset(){epoch++;optionStrips.disconnect();closeMoreMenu();stopSidebarResize?.();stopSidebarResize=null;stopCalendar?.();stopCalendar=null;calendarRowAdjustment=0;divider?.remove();divider=null;widthOwner.style.removeProperty('--sidebar-width-factor');visitSwipe.close();optionSwipe.cancel();dateSwipe.cancel();manualMove.reset();clearTimeout(refreshTimer);model=null;display={};choices={};draft=null;preparationEditors.reset();fileNames.clear();stack=[];setDirty(false);setBusy(false);discard.close();filePreview.close();preview.close();inspector.close();dialog.close();canvas.classList.remove('route-canvas');}};
+ },reset(){epoch++;pickedTop=undefined;optionStrips.disconnect();closeMoreMenu();stopSidebarResize?.();stopSidebarResize=null;stopCalendar?.();stopCalendar=null;calendarRowAdjustment=0;divider?.remove();divider=null;widthOwner.style.removeProperty('--sidebar-width-factor');visitSwipe.close();optionSwipe.cancel();dateSwipe.cancel();manualMove.reset();clearTimeout(refreshTimer);model=null;display={};choices={};draft=null;preparationEditors.reset();fileNames.clear();stack=[];setDirty(false);setBusy(false);discard.close();filePreview.close();preview.close();inspector.close();dialog.close();canvas.classList.remove('route-canvas');}};
 }
