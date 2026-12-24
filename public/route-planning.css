@@ -364,7 +364,7 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-ack { display:flex; align-items:flex-start; gap:10px; padding:12px 0; line-height:1.5; font-size:13px; }
 .route-ack input { margin-top:4px; flex:none; }
 .route-change { margin:16px 0; border:1px solid var(--ui-border-panel); border-radius:10px; padding:14px; }
-.route-change h3 { margin:0 0 10px; font-size:14px; line-height:1.5; }
+.route-change h3 { overflow-wrap:anywhere; margin:0 0 10px; font-size:14px; line-height:1.5; }
 .route-change h3 small { display:block; font-size:12px; color:var(--ui-text-muted); font-weight:400; }
 .route-change dl { display:grid; grid-template-columns:minmax(90px,35%) minmax(0,1fr); gap:6px 12px; margin:0; font-size:12px; line-height:1.6; }
 .route-change .route-attachment-uses:not(:last-child) { margin-block-end:var(--ui-space-3); }

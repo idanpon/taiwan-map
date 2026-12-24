@@ -37,6 +37,27 @@ import {moveRouteCommands} from './route-choice-actions.js';
 import {ticketTimeReviewFields,ticketTimeCommands,initTicketTimeReview} from './route-ticket-timing.js';
 import {compactWhen as dropWhen} from './route-time.js';
 
+const networkFailure=message=>/^(Failed to fetch|Load failed|NetworkError)/i.test(message);
+
+// A lost response is not a failed write. Check the original draft, never resend it.
+export async function submitRouteChange(api,draft,acknowledgements){
+ const path='/api/planning/changesets/'+draft.id;
+ const body={version:draft.version,fingerprint:draft.preview.fingerprint,idempotency_key:draft.idempotency_key,acknowledgements};
+ try{
+  const result=await api(path+'/apply',{method:'POST',body:JSON.stringify(body)});
+  if(result?.operation_id)return result;
+ }catch(error){
+  if(error.status&&error.status<500)throw error;
+ }
+ try{
+  const status=await api(path);
+  if(status.result?.operation_id)return status.result;
+ }catch(error){
+  if(error.status===401||error.status===403)throw error;
+ }
+ return null;
+}
+
 // One snapshot and one command path for every structural writer in this screen.
 export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifications,openSettings,onRefresh,toast,onState}){
  let model=null,allowed=false,display={},choices={},busy=false,dirty=false,current=null,stack=[],draft=null,epoch=0,reminder=null,refreshTimer=null;
@@ -59,7 +80,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   d.querySelector('h2').textContent=title;d.querySelector('.route-kicker').textContent=appearance.label||'';
   d.querySelector('.route-dialog-identity .route-type-icon').outerHTML=iconBadge(appearance);headingState.set(d,appearance);
  };
- const setBusy=v=>{busy=v;onState?.({busy,dirty:dirty||stack.some(s=>s.dirty)});},setDirty=v=>{dirty=v;onState?.({busy,dirty:dirty||stack.some(s=>s.dirty)});};
+ const setBusy=v=>{busy=v;content.inert=v;onState?.({busy,dirty:dirty||stack.some(s=>s.dirty)});},setDirty=v=>{dirty=v;onState?.({busy,dirty:dirty||stack.some(s=>s.dirty)});};
  let discardAction=null;
  const discard=document.createElement('dialog');
  discard.className='ui-panel ui-overlay ui-dialog route-discard';
@@ -181,7 +202,11 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    button.disabled=true;
    f.querySelector('[data-route-form-error]').textContent='';
    try{await submit(f);}
-   catch(e){f.querySelector('[data-route-form-error]').textContent=e.message;}
+   catch(e){
+    const alert=f.querySelector('[data-route-form-error]');
+    alert.textContent=networkFailure(e.message)?'Не удалось связаться с сервером. Введённые данные остались в форме.':e.message;
+    alert.scrollIntoView({block:'nearest'});
+   }
    finally{button.disabled=!canSubmit();}
   };
   const showFields=(names,visible,disableHidden=false)=>{for(const name of names){
@@ -743,7 +768,8 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   b.onclick=()=>{if(draft?.preview===p)apply({acknowledgements:checks.filter(x=>x.checked).flatMap(x=>groups[x.dataset.routeAck].keys)});};
  }
  function previewFailed(message){
-  previewError.textContent=message;
+  previewError.textContent=networkFailure(message)
+   ?'Не удалось проверить сохранение. Проверьте соединение и обновите предпросмотр.':message;
   for(const control of previewContent.querySelectorAll('[data-route-apply],[data-route-ack]'))control.disabled=true;
   previewError.scrollIntoView({block:'nearest'});
  }
@@ -753,21 +779,90 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   choices[added.decision_id]=draft.preview.resolved_ids[added.key].option;
   return true;
  }
+ // A confirmed change must never return to an editable copy on a failed read.
+ async function refreshSaved(message,afterRefresh){
+  const captured=epoch;
+  try{await onRefresh();}
+  catch{
+   if(epoch!==captured)return;
+   if(dialog.open)dialog.close();
+   setHeading(preview,message,{icon:icon('check'),label:'План поездки',tone:'accent'});
+   preview.querySelector('[data-route-back]').hidden=true;
+   previewContent.classList.remove('route-decision-preview');
+   previewContent.innerHTML='<p>Не удалось загрузить обновлённый план. Повторять действие не нужно.</p>'+
+    '<button type="button" class="ui-button ui-button--primary route-button">Обновить план</button>';
+   previewError.textContent='';
+   if(!preview.open)preview.showModal();
+   preview.querySelector('.ui-overlay-body').scrollTop=0;
+   preview.querySelector('h2').focus({preventScroll:true});
+   const retry=previewContent.querySelector('button');
+   retry.onclick=async()=>{
+    if(busy||epoch!==captured)return;
+    setBusy(true);retry.disabled=true;
+    try{
+     await onRefresh();
+     if(epoch!==captured)return;
+     preview.close();
+     toast('План обновлён.');
+    }catch{
+     previewError.textContent='План по-прежнему недоступен. Проверьте соединение и попробуйте ещё раз.';
+     retry.disabled=false;
+     retry.focus();
+    }finally{setBusy(false);}
+   };
+   return;
+  }
+  if(epoch!==captured)return;
+  preview.close();setBusy(false);
+  afterRefresh();
+ }
+ function protectPendingForm(){
+  const form=content.querySelector('form.route-form');
+  if(!dialog.open||!form)return;
+  const guard=document.createElement('div');
+  guard.innerHTML='<p class="route-issue">Ответ сервера не получен. Проверьте, сохранились ли изменения.</p>'+
+   btn('refresh-preview','','Проверить сохранение','primary');
+  form.replaceWith(guard);
+  body.scrollTop=0;
+  preview.addEventListener('close',()=>{
+   if(guard.isConnected&&dialog.open)guard.querySelector('button').focus({preventScroll:true});
+  },{once:true});
+  draft.unlockForm=()=>guard.replaceWith(form);
+ }
  async function apply({direct=false,acknowledgements=[]}={}){
   if(busy||!draft?.preview.can_apply||acknowledgements.length!==draft.preview.allowed_acknowledgements.length)return;
   setBusy(true);
   for(const control of previewContent.querySelectorAll('[data-route-apply],[data-route-ack]'))control.disabled=true;
+  const pending=draft;
   try{
-   let receipt;try{receipt=await post('/api/planning/changesets/'+draft.id+'/apply',{version:draft.version,fingerprint:draft.preview.fingerprint,idempotency_key:draft.idempotency_key,acknowledgements});}catch(e){if(!e.status||e.status>=500){const status=await api('/api/planning/changesets/'+draft.id);if(status.result)receipt=status.result;else throw e;}else throw e;}
-   if(!receipt?.operation_id)throw Error('Результат пока не подтверждён. Обновите предпросмотр, чтобы проверить сохранение.');
-   const after=draft.after,resumeIndex=stack.findLastIndex(s=>s.current?.type==='completion'),resume=resumeIndex>=0?stack[resumeIndex].current:null,parents=resume?stack.slice(0,resumeIndex):[];
-   const notice=draft.notice;
-   const source=stack.findLast(entry=>entry.current?.type+':'+entry.current?.id===after)?.current;
-   preparationEditors.applied(draft.commands);preview.close();setDirty(false);stack=[];setBusy(false);
-   const added=selectAddedOption();
-   if(notice?.day)display={...display,focusDay:notice.day,calendarMonth:notice.day.slice(0,7)};
-   await onRefresh();
-   if(notice?.undo&&receipt.undo_move_until)showMoveNotice(draft.id,notice);
+   let receipt;
+   try{receipt=await submitRouteChange(api,pending,acknowledgements);}
+   catch(e){
+    if(draft!==pending)return;
+    if(direct&&!preview.open)drawPreview();
+    previewFailed(e.status===409?e.message+' Обновите предпросмотр.':e.message);
+    return;
+   }
+   if(draft!==pending)return;
+   if(!receipt){
+    if(!preview.open)drawPreview();
+    protectPendingForm();
+    previewFailed('Не удалось проверить сохранение. Проверьте соединение и обновите предпросмотр.');
+    return;
+   }
+   await finishSaved(receipt);
+  }finally{setBusy(false);}
+ }
+ async function finishSaved(receipt){
+  const after=draft.after,resumeIndex=stack.findLastIndex(s=>s.current?.type==='completion'),resume=resumeIndex>=0?stack[resumeIndex].current:null,parents=resume?stack.slice(0,resumeIndex):[];
+  const {id:changeId,notice}=draft;
+  const source=stack.findLast(entry=>entry.current?.type+':'+entry.current?.id===after)?.current;
+  preparationEditors.applied(draft.commands);stack=[];setDirty(false);
+  const added=selectAddedOption();
+  if(notice?.day)display={...display,focusDay:notice.day,calendarMonth:notice.day.slice(0,7)};
+  draft=null;
+  await refreshSaved('Изменения сохранены',()=>{
+   if(notice?.undo&&receipt.undo_move_until)showMoveNotice(changeId,notice);
    else if(notice)saveNotice=toast(notice.message,'neutral',notice.action);
    else if(!resume)saveNotice=toast('Изменения сохранены.');
    if(notice?.day)revealMove(notice.placement);
@@ -782,12 +877,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
      focusTarget?.focus({preventScroll:true});
     }else open(type,id,{push:false,routeContext:source?.routeContext});
    }else if(dialog.open)dialog.close();
-   draft=null;
-  }catch(e){
-   if(direct&&!preview.open)drawPreview();
-   previewFailed(e.status===409?e.message+' Обновите предпросмотр.':e.message);
-  }
-  finally{setBusy(false);}
+  });
  }
  function showMoveNotice(id,notice,tone='neutral'){
   const shown=toast(notice.message,tone,{label:'Отменить',run:async()=>{
@@ -797,9 +887,10 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
     await post('/api/planning/changesets/'+id+'/undo-move',{});
     const day=notice.undo.day;
     if(day)Object.assign(display,{focusDay:day,visibleDay:day,calendarMonth:day.slice(0,7)});
-    await onRefresh();
-    toast('Перенос отменён.');
-    if(day)revealMove(notice.placement);
+    await refreshSaved('Перенос отменён',()=>{
+     toast('Перенос отменён.');
+     if(day)revealMove(notice.placement);
+    });
    }catch(e){
     if(e.status===409)await onRefresh().catch(()=>{});
     if(!e.status||e.status>=500)showMoveNotice(id,{...notice,message:e.message},'warning');
@@ -813,15 +904,10 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  async function refreshPreview(){
   if(busy||!draft)return;setBusy(true);
   try{
-   const status=await api('/api/planning/changesets/'+draft.id);if(status.result){
-    const {id,notice}=draft;
-    selectAddedOption();
-    preview.close();setDirty(false);setBusy(false);await onRefresh();dialog.close();
-    if(notice?.undo&&status.result.undo_move_until)showMoveNotice(id,notice);
-    else toast('Сохранение подтверждено.');
-    if(notice?.placement)revealMove(notice.placement);
-    draft=null;return;
-   }
+   if(!preview.open)drawPreview();
+   const status=await api('/api/planning/changesets/'+draft.id);
+   if(status.result){await finishSaved(status.result);return;}
+   draft.unlockForm?.();delete draft.unlockForm;
    const fresh=await api('/api/planning?model=3'),old=model,changed=[];draft={...draft,...status};const commands=structuredClone(draft.commands);
    for(const c of commands){const target=commandVersionTarget(c,old.sources);if(!target||!c.expected_version)continue;const previous=byId(old.sources,target.collection,target.id),current=byId(fresh.sources,target.collection,target.id);if(current&&current.version!==c.expected_version){if(!changed.some(r=>r.collection===target.collection&&r.id===target.id))changed.push({...target,before:previous||{},after:current});c.expected_version=current.version;}}
    update(fresh,allowed);render();

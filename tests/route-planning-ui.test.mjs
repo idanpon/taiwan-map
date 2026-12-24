@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routeFixture,ref} from './route-ui-fixture.mjs';
 import {extendedStayScenario,manualRouteDemoScenario,routeUIScenario} from './route-ui-scenario.mjs';
+import {submitRouteChange} from '../public/route-planning-ui.js';
 import {routeHtml,placementCard,preparationHtml,excludedList} from '../public/route-planning-view.js';
 import {stayPlan} from '../public/route-stay-editor.js';
 import {detail,registry} from '../public/route-planning-details.js';
@@ -20,6 +21,35 @@ import {createRouteChoiceEditor} from '../public/route-choice-editor.js';
 import {newOptionPreview,routeCompositionSummary,changeSummary,routeChangeFields,routeChangeValue} from '../public/route-change-summary.js';
 import {createRouteEditors,durationSlot} from '../public/route-planning-editors.js';
 import {groupInput,groupPreview,groupRestriction} from '../public/route-group-shift.js';
+
+test('a lost apply response reads one receipt without creating or applying a second draft',async t=>{
+ const f=await routeFixture(t),title='Обед у парка';
+ const draft=f.preview([{type:'create_item',key:'lunch',data:{kind:'visit',title}}]);
+ draft.idempotency_key='lost-response-'+draft.id;
+ const calls=[];
+ const api=async(path,{method='GET',body}={})=>{
+  calls.push(method);
+  const {status,data}=await f.call(path,method,body&&JSON.parse(body));
+  assert.equal(status,200);
+  if(method==='POST')throw new TypeError('Failed to fetch');
+  return data;
+ };
+ const saved=await submitRouteChange(api,draft,draft.preview.allowed_acknowledgements);
+ assert.ok(saved.operation_id);
+ assert.deepEqual(calls,['POST','GET']);
+ assert.equal(f.model().sources.items.filter(i=>i.title===title).length,1);
+});
+
+test('missing confirmation stays unresolved and a version conflict never becomes a network retry',async()=>{
+ const draft={id:'change',version:2,preview:{fingerprint:'test'},idempotency_key:'one'};
+ const calls=[];
+ const unavailable=async(path,{method='GET'}={})=>{calls.push(method);throw new TypeError('Load failed');};
+ assert.equal(await submitRouteChange(unavailable,draft,[]),null);
+ assert.deepEqual(calls,['POST','GET']);
+ const stale=async(path,{method='GET'}={})=>{calls.push(method);throw Object.assign(Error('stale'),{status:409});};
+ await assert.rejects(submitRouteChange(stale,draft,[]),{status:409});
+ assert.deepEqual(calls,['POST','GET','POST']);
+});
 
 test('retrying a note preserves another editor’s description and absent controls',async t=>{
  const f=await routeFixture(t),id=manualRouteDemoScenario(f).museumPurchase.item;
