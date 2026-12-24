@@ -129,12 +129,21 @@ export function createAttachmentEditor({showForm,stage,getModel,upload,getReturn
   }
 
   const replacing=action==='replace-attachment';
-  const scope=replacing&&shared?select('scope','Где заменить',{all:'Во всех местах',local:taskMode?'Только в этой задаче':serviceId?'Только в этом билете':'Только в этой брони'},'all'):'';
+  const scope=replacing&&shared?select('scope','Где заменить',{
+   '':'Выберите область замены',
+   local:taskMode?'Только в этой задаче':serviceId?'Только в этом билете':'Только в этой брони',
+   all:'Во всех местах'
+  }):'';
   const scopeFields=scope?`<div class="route-attachment-scope">${scope}<p class="route-caption">Сейчас вложение используется здесь:</p>${locations}</div>`:'';
   const attached=new Set((taskMode?taskLinks:attachmentBindings(s,bookingId,serviceId)).map(link=>link.document_id));
-  const fields=attachmentFields(s.documents.filter(d=>!attached.has(d.id)))+scopeFields;
+  const fields=scopeFields+attachmentFields(s.documents.filter(d=>!attached.has(d.id)));
+  const options=scope?{
+   hasChanges:f=>Boolean(f.elements.scope.value||f.elements.file.files.length||f.elements.document_url.value||
+    f.querySelector('[name="existing_document_id"]:checked')),
+   canSubmit:f=>Boolean(f.elements.scope.value)&&f.matches(':valid')
+  }:{};
   const f=edit(replacing?'Заменить вложение':taskMode?'Добавить файл':'Добавить вложение',fields,async(v,f)=>{
-   if(replacing&&shared&&!v.scope)throw Error('Выберите, где заменить вложение.');
+   if(replacing&&shared&&!['local','all'].includes(v.scope))throw Error('Выберите, где заменить вложение.');
    const mode=v.document_mode;
    if(!mode)throw Error('Выберите источник вложения.');
    if(v.scope==='all'&&mode==='existing')throw Error('Для замены во всех местах загрузите файл или укажите ссылку.');
@@ -163,15 +172,18 @@ export function createAttachmentEditor({showForm,stage,getModel,upload,getReturn
    if(replacing)return [...commands,...localAttachmentCommands(s,{bookingId,serviceId,documentId,replacement,reason:'Вложение заменено в этой карточке'})];
    if(attached.has(replacement))throw Error('Это вложение уже есть в карточке.');
    return [...commands,attachCommand('attachment',replacement,bookingId,serviceId)];
-  });
+  },options);
   if(!f)return false;
-  const syncSource=bindAttachmentFields(f,{allowExisting:()=>f.elements.scope?.value!=='all'});
-  f.elements.scope?.addEventListener('change',syncSource);
-  const existing=f.querySelector('[name="document_mode"][value="existing"]');
-  const all=f.elements.scope?.querySelector('option[value="all"]');
-  if(existing&&all){
-   const updateScope=()=>{all.disabled=existing.checked;};
-   f.addEventListener('change',updateScope);
+  const source=f.querySelector('[data-attachment-fields]');
+  const syncSource=bindAttachmentFields(f,{root:source,allowExisting:()=>f.elements.scope?.value!=='all'});
+  if(scope){
+   const area=f.elements.scope;
+   area.required=true;
+   const updateScope=()=>{
+    source.hidden=source.disabled=!area.value;
+    if(area.value)syncSource();
+   };
+   area.addEventListener('change',updateScope);
    updateScope();
   }
   return true;

@@ -6,7 +6,7 @@ import {routeHtml,placementCard,preparationHtml,excludedList} from '../public/ro
 import {stayPlan} from '../public/route-stay-editor.js';
 import {detail,registry} from '../public/route-planning-details.js';
 import {attachmentCountLabel} from '../public/route-ticket-summary.js';
-import {attachmentBindings,attachmentUses,attachmentPreview,localAttachmentCommands} from '../public/route-attachments.js';
+import {attachmentBindings,attachmentUses,attachmentPreview,createAttachmentEditor,localAttachmentCommands} from '../public/route-attachments.js';
 import {viewedModel,calendarFacts,preparationRows,routeDayGroups,slotInput,instantInput,commandVersionTarget,excludedRoutePlacements} from '../public/route-planning-model.js';
 import {createItemCommands,editedMetadata,serviceFields,serviceInput,serviceCorrection,constraintValues} from '../public/route-planning-forms.js';
 import {preparationOptions} from '../public/route-preparation-options.js';
@@ -580,6 +580,26 @@ test('a combined order counts only visible shared documents and each ticket coun
  const summary=attachmentPreview({action:'remove-attachment',bookingId,documentId},removal.preview,s,after);
  assert.match(summary,/Где останется прежнее вложение/);
  assert.doesNotMatch(summary.split('Где останется прежнее вложение')[1],/Другой билет/);
+});
+
+test('replacement asks for scope only for a shared document and before choosing a source',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),booking=ids.booking.booking,ticket=ids.ticket.service;
+ const doc=f.write([
+  {key:'link',type:'create_document',data:{kind:'link',title:'Порядок входа',external_url:'https://example.test/entry'}},
+  {key:'direct',type:'attach_document',booking_id:booking,service_id:ticket,document_id:ref('link','document'),expected_version:0}
+ ]).link.document;
+ let html;
+ const open=createAttachmentEditor({getModel:f.model,showForm:(_title,markup)=>{html=markup;}});
+ const id=booking+':'+ticket+':'+doc;
+ open('replace-attachment',id);
+ assert.doesNotMatch(html,/name="scope"/);
+ assert.match(html,/data-attachment-fields/);
+ f.write([{key:'other',type:'attach_document',booking_id:ids.hotelBooking.booking,document_id:doc,expected_version:0}]);
+ open('replace-attachment',id);
+ assert.match(html,/name="scope"[^>]*><option value="" selected>Выберите область замены<[^]*?Только в этом билете[^]*?Во всех местах[^]*?data-attachment-fields/);
+ assert.doesNotMatch(html,/value="(local|all)" selected/);
+ open('new-document',booking+':'+ticket);
+ assert.doesNotMatch(html,/name="scope"/);
 });
 
 test('replacing an inherited attachment in one ticket preserves sibling tickets and other orders',async t=>{
