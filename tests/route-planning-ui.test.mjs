@@ -312,6 +312,21 @@ test('a shared-only working option explains the unused ticket once, without losi
  assert.equal(f.row('services',ids.museumTicket.service).state,'confirmed');
 });
 
+test('removing a copied visit names the source tab and keeps the visit in its destination',async t=>{
+ const f=await routeFixture(t),ids=manualRouteDemoScenario(f);
+ const original=ids.workshop.placement;
+ const commands=moveRouteCommands(f.model(),f.row('placements',original),null,{
+  copy:true,decisionId:ids.morningChoice.decision,optionIds:[ids.localMarket.option]});
+ f.write(commands);
+ const editor=createRouteChoiceEditor({getModel:f.model,stage:(changes,title)=>{
+  assert.equal(title,'Убрать из варианта 2');
+  f.write(changes);
+ }});
+ editor.handle('remove-route-placement',original);
+ const included=f.model().sources.placements.filter(p=>!p.archived_at&&p.item_id===ids.workshop.item&&p.participation==='included');
+ assert.deepEqual(included.map(p=>p.scope_id),[ids.localMarket.scope]);
+});
+
 test('choice composition distinguishes a shared-only branch and sorts the other visits by start',async t=>{
  const f=await routeFixture(t),ids=manualRouteDemoScenario(f),id=ids.morningChoice.decision;
  f.write(addRouteOptionCommands(f.model().sources,id));

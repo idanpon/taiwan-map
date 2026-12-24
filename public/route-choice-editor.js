@@ -249,8 +249,9 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
   }
   if(action==='new-route-choice')return stage(newChoiceCommands(model,p),'Создать выбор');
   if(action==='remove-route-placement'){
+   const {sourceVariant}=routeDateSource(s,p);
    return stage([{key:'exclude',type:'set_participation',id:p.id,expected_version:p.version,participation:'excluded',manual_route:true}],
-    'Убрать из варианта');
+    sourceVariant?'Убрать из варианта '+sourceVariant:'Убрать из варианта');
   }
   if(action==='copy-route-placement'||action==='include-placement'||action==='edit-slot'&&hasTimes(p)){
    const {placement,sourceVariant,sourceWorking}=openPlacement();
