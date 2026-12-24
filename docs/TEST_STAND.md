@@ -23,7 +23,20 @@ SSH-терминале или передаёт реквизиты через м�
 
 ## Приёмка 24 декабря
 
-Установлен [выпуск `3ee07f85a27a`](https://github.com/idanpon/taiwan-map/commit/3ee07f85a27ae9403131bb47db9e0794f02381ff)
+На тесте [выпуск `26385d0b591d`](https://github.com/idanpon/taiwan-map/commit/26385d0b591ddcfd0ce5564ab5f35da3b7eade79)
+с [предпросмотром состава вариантов](../specs/2026-11-20-planning-manual-route-choices.md#сверка-состава-и-предпросмотра-24-декабря).
+До него установлен [выпуск `a137d18bf7c2`](https://github.com/idanpon/taiwan-map/commit/a137d18bf7c2a907b8c3134612dbd1f1eb19f56f)
+с [выбором последней даты и календарём в низких окнах](../specs/2026-11-15-planning-calendar-gestures.md#приоритет-выбранной-даты-и-высота-в-низком-окне).
+Для календаря прошли 520 тестов локально, 194 на VPS. Для вариантов
+прошли 522 и 196 соответственно. Обе сборки Pages проверены.
+Перед переключениями сверены миграции, созданы снимки стенда. После
+переключений сверены SQLite, ревизии и контрольные суммы вложений.
+По HTTPS карта, планировщик и health вернули 200, план без сессии — 401.
+Семь клиентских файлов совпали с окончательной версией. В Chromium и WebKit
+использованы страницы стенда с отдельной демобазой для операций записи.
+Общая демопоездка сохранена. Физический iPhone остаётся для проверки PWA.
+
+Ранее установлен [выпуск `3ee07f85a27a`](https://github.com/idanpon/taiwan-map/commit/3ee07f85a27ae9403131bb47db9e0794f02381ff)
 с [ограничением высоты календаря](../specs/2026-11-15-planning-calendar-gestures.md)
 и адаптацией полей фильтрации к ширине колонок. Перед ним установлен
 [выпуск `916d0cec6d1a`](https://github.com/idanpon/taiwan-map/commit/916d0cec6d1ab795b7819fdccb7220a6b1c7ae44)
@@ -408,7 +421,7 @@ origin. Пакет собирается из проверенного комми
 Для другого выпуска укажите его проверенный коммит.
 
 ```sh
-rev=$(git rev-parse 3ee07f85a27ae9403131bb47db9e0794f02381ff)
+rev=$(git rev-parse 26385d0b591ddcfd0ce5564ab5f35da3b7eade79)
 archive=taiwan-map-test-$rev.tar.gz
 git archive --format=tar --prefix="taiwan-map-test-$rev/" "$rev" | gzip -n > "$archive"
 shasum -a 256 "$archive" > "$archive.sha256"
