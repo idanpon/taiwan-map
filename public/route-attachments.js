@@ -140,7 +140,8 @@ export function createAttachmentEditor({showForm,stage,getModel,upload,getReturn
   const options=scope?{
    hasChanges:f=>Boolean(f.elements.scope.value||f.elements.file.files.length||f.elements.document_url.value||
     f.querySelector('[name="existing_document_id"]:checked')),
-   canSubmit:f=>Boolean(f.elements.scope.value)&&f.matches(':valid')
+   // WebKit can keep :valid after enabling the empty file fieldset.
+   canSubmit:f=>Boolean(f.elements.scope.value)&&f.checkValidity()
   }:{};
   const f=edit(replacing?'Заменить вложение':taskMode?'Добавить файл':'Добавить вложение',fields,async(v,f)=>{
    if(replacing&&shared&&!['local','all'].includes(v.scope))throw Error('Выберите, где заменить вложение.');
