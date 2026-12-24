@@ -174,3 +174,25 @@ for(const kind of ['stay','ticket'])test('a dependent task cannot choose a '+kin
  assert.equal(f.row('items',source).state,'open');
  assert.deepEqual(f.model().sources.services,services);
 });
+
+test('completion requires a deliberate answer to each unsatisfied condition, separately from dirty state',async t=>{
+ const f=await routeFixture(t),ids=f.write([create('a'),create('b'),create('c'),required('ac','a','c'),required('bc','b','c')]);
+ const editor=()=>{
+  let ui;
+  createPreparationEditors({getModel:()=>f.model(),showForm:(title,html,submit,options)=>{ui={html,...options};}})
+   .handle('complete-preparation',ids.c.item);
+  return ui;
+ };
+ const ui=editor(),answers=(...values)=>({elements:Object.fromEntries(values.map((value,n)=>['condition_'+n,{value}]))});
+ assert.equal((ui.html.match(/<option value="" selected>Выберите действие/g)||[]).length,2);
+ assert.doesNotMatch(ui.html,/value="keep_open_once" selected/);
+ assert.equal(ui.hasChanges(answers('','')),false);
+ assert.equal(ui.hasChanges(answers('keep_open_once','')),true);
+ assert.equal(ui.canSubmit(answers('keep_open_once','')),false);
+ assert.equal(ui.canSubmit(answers('complete_source','soften_link')),true);
+ assert.equal(ui.canSubmit(answers('','soften_link')),false);
+ f.write([completion(f,ids.a.item)]);
+ assert.equal(editor().canSubmit(answers('keep_open_once')),true);
+ f.write([completion(f,ids.b.item)]);
+ assert.equal(editor().canSubmit(answers()),true);
+});

@@ -13,7 +13,13 @@ export function createPreparationEditors({showForm,stage,getModel}){
    showForm('Связь между шагами',form(relationDiagram(s,e)+`<fieldset class="route-choice-list"><legend>Роль предыдущего шага</legend>${[{value:'required',title:'Обязательная задача',text:'Предыдущий шаг должен быть выполнен, чтобы завершить зависимую задачу. Разовое исключение подтверждается отдельно.'},{value:'order',title:'Связь по порядку',text:'Предыдущий шаг показан для контекста. Зависимую задачу можно завершить без его выполнения.'}].map(o=>`<label class="route-choice"><input type="radio" name="relation" value="${o.value}" ${e.kind===o.value?'checked':''}><span><strong>${o.title}</strong><small>${o.text}</small></span></label>`).join('')}</fieldset>`),async f=>stage([{key:'relation',type:'change_preparation_link',collection,id:edgeId,expected_version:e.version,relation:values(f).relation}],'Изменение связи','item:'+e.to),{hasChanges:f=>f.elements.relation.value!==e.kind,appearance:{icon:icon('link'),label:'Одна связь',tone:'accent'}});
   }else if(action==='complete-preparation'){
    const task=s.items.find(i=>i.id===id),conditions=taskConditions(s,id).filter(e=>!e.satisfied);
-   const saved=drafts.get(id),selected=(e,options)=>Object.hasOwn(options,saved?.choices[e.collection+':'+e.id])?saved.choices[e.collection+':'+e.id]:'keep_open_once';
+   const saved=resume?drafts.get(id):null;
+   const choiceKey=e=>[e.collection,e.id,e.version,e.from,e.option].join(':');
+   const selected=(e,options)=>{
+    const choice=saved?.get(choiceKey(e));
+    return Object.hasOwn(options,choice)?choice:'';
+   };
+   const answered=(f,n)=>!!f.elements['condition_'+n].value;
    const blockedText='Сначала выполните обязательные шаги или выберите другое действие.';
    const prerequisites=conditions.map(e=>taskConditions(s,e.from).filter(p=>!p.satisfied&&!p.exception));
    const closingIds=v=>new Set(conditions.filter((e,n)=>v['condition_'+n]==='complete_source').map(e=>e.from));
@@ -21,7 +27,7 @@ export function createPreparationEditors({showForm,stage,getModel}){
     const source=s.items.find(i=>i.id===e.from),own=prerequisites[n],next=preparationEdges(s).filter(l=>l.from===e.from&&l.to!==id);
     const open=source?.kind==='task'&&source.archived_at==null&&['open','in_progress'].includes(source.state);
     const outcome=open&&requiredTaskOutcome(s,source.id);
-    const options={keep_open_once:'Разовое исключение',...(open&&!outcome?{complete_source:'Выполнить задачу'}:{}),soften_link:'Убрать обязательность'};
+    const options={'':'Выберите действие',keep_open_once:'Разовое исключение',...(open&&!outcome?{complete_source:'Выполнить задачу'}:{}),soften_link:'Убрать обязательность'};
     const label={stay:'Указать результат отмены',ticket:'Выбрать действие с билетом',exchange:'Указать результат обмена'}[outcome];
     const review=label?actionButton('open','item:'+e.from,label,'soft','ticket'):'';
     const unavailable=source?.archived_at!=null?'Шаг в архиве.':source?.state==='cancelled'?'Шаг отменён.':'';
@@ -36,18 +42,24 @@ export function createPreparationEditors({showForm,stage,getModel}){
     const blocked=conditions.find((e,n)=>closing.has(e.from)&&prerequisites[n].some(p=>!closing.has(p.from)));
     if(blocked)throw Error(blockedText);
     await stage([{key:'complete',type:'complete_preparation_task',id,expected_version:task.version,actions}],'Завершение подготовки','item:'+id);
-   },{push:!resume,key:{type:'completion',id},appearance:{icon:icon('check'),label:task.title,tone:'accent'}});
-   const remember=()=>{const v=values(f);drafts.set(id,{choices:Object.fromEntries(conditions.map((e,n)=>[e.collection+':'+e.id,v['condition_'+n]]))});};
+   },{
+    push:!resume,key:{type:'completion',id},appearance:{icon:icon('check'),label:task.title,tone:'accent'},
+    hasChanges:f=>conditions.some((e,n)=>answered(f,n)),
+    canSubmit:f=>conditions.every((e,n)=>answered(f,n))
+   });
+   const remember=()=>drafts.set(id,new Map(conditions.map((e,n)=>[choiceKey(e),f.elements['condition_'+n].value])));
    const sync=()=>{
     const v=values(f),closing=closingIds(v);
     const error=f.querySelector('[data-route-form-error]');
     if(error.textContent===blockedText)error.textContent='';
     conditions.forEach((e,n)=>{
-     f.querySelector(`[data-condition-effect="${n}"]`).textContent=({
+     const effect=f.querySelector(`[data-condition-effect="${n}"]`);
+     effect.hidden=!answered(f,n);
+     effect.textContent=({
       keep_open_once:'Шаг можно пропустить один раз. После возврата в работу он снова обязателен.',
       complete_source:'Задача будет выполнена для всей поездки.',
       soften_link:'Только эта связь станет необязательной. Возврат в работу её не изменит.'
-     })[v['condition_'+n]];
+     })[v['condition_'+n]]||'';
      const box=f.querySelector(`[data-source-conditions="${n}"]`);
      box.hidden=!closing.has(e.from)||prerequisites[n].every(p=>closing.has(p.from));
      for(const row of box.querySelectorAll('[data-own-source]'))row.hidden=closing.has(row.dataset.ownSource);

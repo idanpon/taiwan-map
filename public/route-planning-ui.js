@@ -169,19 +169,19 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  function showForm(title,html,submit,options={}){
   if(!allowed)return;if(!options.appearance&&dialog.open)options={...options,appearance:headingState.get(dialog)};show(title,html,options);if(options.key?.type==='completion')history.replaceState(null,'','#item='+encodeURIComponent(options.key.id));const f=content.querySelector('form');
   const button=f.querySelector('[type=submit]'),changed=()=>!options.hasChanges||options.hasChanges(f);
+  const canSubmit=()=>options.canSubmit?options.canSubmit(f):changed();
   const markEdit=()=>{
-   const dirty=changed();
-   if(options.hasChanges)button.disabled=!dirty;
-   setDirty(dirty);
+   if(options.hasChanges||options.canSubmit)button.disabled=!canSubmit();
+   setDirty(changed());
   };
   f.onsubmit=async e=>{
    e.preventDefault();
-   if(busy||!changed())return;
+   if(busy||!canSubmit())return;
    button.disabled=true;
    f.querySelector('[data-route-form-error]').textContent='';
    try{await submit(f);}
    catch(e){f.querySelector('[data-route-form-error]').textContent=e.message;}
-   finally{button.disabled=!changed();}
+   finally{button.disabled=!canSubmit();}
   };
   const showFields=(names,visible,disableHidden=false)=>{for(const name of names){
    const field=f.elements[name]?.closest?.('[data-route-date-field], label');
@@ -286,7 +286,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   f.addEventListener('input',markEdit);
   f.addEventListener('change',markEdit);
   sync();
-  if(options.hasChanges)markEdit();
+  if(options.hasChanges||options.canSubmit)markEdit();
   return f;
  }
  function open(type,id,{push=true,routeContext}={}){
@@ -713,7 +713,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    if(notice?.undo&&receipt.undo_move_until)showMoveNotice(draft.id,notice);
    else if(notice)saveNotice=toast(notice.message,'neutral',notice.action);
    else if(!resume)saveNotice=toast('Изменения сохранены.');
-   if(resume){stack=parents;preparationEditors.handle('complete-preparation',resume.id,{resume:true});setDirty(true);}
+   if(resume){stack=parents;preparationEditors.handle('complete-preparation',resume.id,{resume:true});}
    else if(after){
     const [type,id]=after.split(':');
     if(type==='route-decision'){
@@ -783,7 +783,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
     toast(stay?'Задача или ночи изменились. Ваш ответ не применён.':'Задача или билет изменились. Ваш ответ не применён.','warning');
     return;
    }
-   const completion=commands.find(c=>c.type==='complete_preparation_task');if(completion){setBusy(false);preview.close();preparationEditors.handle('complete-preparation',completion.id,{resume:true});setDirty(true);return;}
+   const completion=commands.find(c=>c.type==='complete_preparation_task');if(completion){setBusy(false);preview.close();preparationEditors.handle('complete-preparation',completion.id,{resume:true});return;}
    if(changed.length&&commands.some(c=>c.type==='replace_document'||c.type==='edit_document'||c.expected_document_version!==undefined)){
     previewFailed('Связи вложения изменились. Закройте предпросмотр и снова выберите действие из строки вложения.');
     return;
@@ -926,7 +926,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   if(name==='refresh-preview')return refreshPreview();
   if(name==='group-suggestion'&&allowed){const group=draft?.preview.groups.find(g=>g.placement_id===id);if(!group?.nearest_start)return;const commands=structuredClone(draft.commands),c=commands.find(c=>c.type==='apply_group_shift'&&c.id===id);if(c){c.data.starts_at=group.nearest_start;return stage(commands,'Групповой перенос',draft.after);}}
   if(!allowed)return;
-  if(name==='refresh-completion'){update(await api('/api/planning?model=3'),allowed);render();preparationEditors.handle('complete-preparation',id,{resume:true});setDirty(true);return;}
+  if(name==='refresh-completion'){update(await api('/api/planning?model=3'),allowed);render();preparationEditors.handle('complete-preparation',id,{resume:true});return;}
   if(name==='stay-result'){
    const [itemId,result]=id.split(':'),item=model.sources.items.find(i=>i.id===itemId);
    if(!item||!['cancelled','impossible'].includes(result))return;
