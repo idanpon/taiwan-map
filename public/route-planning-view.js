@@ -2,7 +2,7 @@ import {attachmentCountLabel,serviceReview,followUpHints} from './route-ticket-s
 import {choiceHasOwnPlacements} from './planning-choice-windows.js';
 import {sidebarHeightDivider,sidebarWidthDivider} from './sidebar-resize.js';
 import {calendarDots} from './planning-calendar-indicators.js';
-import {purchaseKind,purchaseTask,purchaseTitle,variantPurchaseLink} from './route-purchase.js';
+import {purchaseKind,purchaseTask,purchaseTitle,variantPurchaseLink,showPurchaseReceipt} from './route-purchase.js';
 import {compactWhen,deadlineWhen} from './route-time.js';
 import {preparationItemRow} from './route-preparation-view.js';
 import {escapeHtml as esc} from './client-runtime.js';
@@ -58,13 +58,14 @@ export function preparationChecks(model,p,{needs,tasks}=placementPreparation(mod
  const checks=[];
  const represented=new Set();
  for(const n of needs.filter(n=>n.lifecycle==='active')){
-  const target=model.derived.needs.find(d=>d.id===n.id)?.targets.find(t=>t.placement_id===p.id);
+  const coverage=model.derived.needs.find(d=>d.id===n.id);
+  const target=coverage?.targets.find(t=>t.placement_id===p.id);
   if(!target||target.status==='waived')continue;
   const purchase=purchaseKind(n.kind);
   const request=purchase&&s.reschedule_requests.find(r=>live(r)&&r.state==='open'&&r.placement_id===p.id&&
    (r.ticket_subjects_json==null||JSON.parse(r.ticket_subjects_json).some(part=>part.need_ids.includes(n.id)))&&
    s.items.some(t=>live(t)&&t.id===r.task_id&&['open','in_progress'].includes(t.state)));
-  const task=request?byId(s,'items',request.task_id):purchase?purchaseTask(s,n):null;
+  const task=request?byId(s,'items',request.task_id):purchase&&!showPurchaseReceipt(n,coverage)?purchaseTask(s,n):null;
   if(purchase){
    for(const link of s.need_tasks.filter(l=>live(l)&&l.need_id===n.id&&l.relation==='produce'))represented.add(link.task_id);
   }

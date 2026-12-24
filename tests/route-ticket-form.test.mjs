@@ -83,6 +83,33 @@ test('the readiness strip counts a purchase and a task result once each, includi
  assert.ok(card().includes('data-id="item:'+ids.ticketTask.item+'"'));
 });
 
+test('a legacy producer stays open and linked below the confirmed booking',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),p=ids.hotel.placement,need=ids.hotelNeed.need,task=ids.hotelTask.item;
+ const m=f.model(),before=JSON.stringify(m.sources);
+ const card=placementCard(m,f.row('placements',p));
+ assert.match(card,/Всё готово[\s\S]*1 из 1/);
+ assert.ok(card.includes('data-id="purchase:'+need+'"'));
+ assert.ok(!card.includes('data-id="item:'+task+'"'));
+ for(const allowed of [true,false]){
+  const summary=detail(m,'placement-preparation',p,allowed).html;
+  assert.ok(summary.includes('data-id="purchase:'+need+'"'));
+  const receipt=detail(m,'purchase',need,allowed).html;
+  assert.match(receipt,/Подтверждено[\s\S]*Связанная задача[\s\S]*Выбрать и забронировать жильё[\s\S]*Открыта/);
+  assert.equal(receipt.split('data-id="item:'+task+'"').length,2);
+  assert.doesNotMatch(receipt,/complete-purchase|new-document/);
+  if(!allowed)assert.doesNotMatch(receipt,/edit-slot/);
+ }
+ assert.equal(JSON.stringify(m.sources),before);
+ assert.equal(f.row('items',task).state,'open');
+ const reserve=viewedModel(m,{[ids.decision.decision]:ids.early.option});
+ assert.match(placementCard(reserve,f.row('placements',ids.alternative.placement)),/Нужна проверка[\s\S]*1 из 2/);
+ assert.match(detail(reserve,'placement-preparation',ids.alternative.placement,true).html,/data-id="variant-purchase:/);
+ f.write([f.change('services',ids.hotelService.service,'set_service_state',{state:'cancelled',reason:'Бронь отменена'})]);
+ const pending=placementCard(f.model(),f.row('placements',p));
+ assert.match(pending,/0 из 1/);
+ assert.ok(!pending.includes('data-id="purchase:'+need+'"'));
+});
+
 test('a confirmed stay without a purchase task opens its existing reservation and shared file once',async t=>{
  const f=await routeFixture(t),ids=extendedStayScenario(f),p=ids.riverHotel.placement,id=ids.riverHotelNeed.need;
  f.write([

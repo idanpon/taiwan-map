@@ -8,7 +8,7 @@ import {routeIcon as icon,routeIssueList,pill,pills,statePill,readinessPill,item
 import {softRow} from './soft-row.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {byId,activeRows,placementPreparation,bookingServices,ticketRequirements,excludedRoutePlacements} from './route-planning-model.js';
-import {purchaseKind,purchaseTask,variantPurchase,purchaseTitle,purchasesForTask,assignedPurchase,returnableTicket} from './route-purchase.js';
+import {purchaseKind,purchaseTask,variantPurchase,showPurchaseReceipt,purchaseTitle,purchasesForTask,assignedPurchase,returnableTicket} from './route-purchase.js';
 import {attachmentBindings} from './route-attachments.js';
 import {activePlacement,live,matchTime} from './planning-readiness.js';
 import {labelFor,when,readinessLabels,serviceStateLabels,parseJson,issueRefs,routeOptions} from './planning-presentation.js';
@@ -176,13 +176,14 @@ function detailBody(model,type,id,allowed){
  }
  if(type==='purchase'){
   const task=purchaseTask(s,row);
-  if(task)return detail(model,'item',task.id,allowed);
+  const coverage=model.derived.needs.find(n=>n.id===id);
+  if(task&&!showPurchaseReceipt(row,coverage))return detail(model,'item',task.id,allowed);
   const targetIds=new Set(activeRows(s,'need_targets').filter(l=>l.need_id===id).map(l=>l.placement_id));
   const placements=s.placements.filter(p=>activePlacement(s,p)&&targetIds.has(p.id));
-  const coverage=model.derived.needs.find(n=>n.id===id);
   if(coverage?.status==='satisfied'){
+   const linkedTask=task?section('Связанная задача',`<div class="ui-soft-list">${entityRow('item',task.id)}</div>`):'';
    return {title:row.label,html:readinessPill('ready')+purchaseFacts([row])+purchaseSchedule(placements)+
-    purchaseRecords(row,matchingServices(coverage.targets))};
+    purchaseRecords(row,matchingServices(coverage.targets))+linkedTask};
   }
   const serviceIds=new Set(activeRows(s,'need_services').filter(l=>l.need_id===id).map(l=>l.service_id));
   const pastServices=activeRows(s,'services').filter(v=>serviceIds.has(v.id));

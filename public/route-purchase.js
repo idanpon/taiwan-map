@@ -6,6 +6,9 @@ export {purchaseKind,purchaseTask,assignedPurchase,purchasesForTask} from './pla
 
 export const purchaseTitle=need=>need.kind==='accommodation'?'Оформить бронь':'Купить билет';
 
+// A legacy producing task can still be open when the supplier already covers the need.
+export const showPurchaseReceipt=(need,coverage)=>!need.purchase_task_id&&coverage?.status==='satisfied';
+
 // Keep comparison navigation separate from the task in the working list.
 export function variantPurchaseLink(model,need,placementId){
  const s=model.workingSources;
