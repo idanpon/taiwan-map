@@ -13,7 +13,7 @@ import {decisionActive} from './planning-scopes.js';
 import {byId,viewedModel,preparationRows,calendarDeadlines,calendarFacts,placementPreparation,placementScheduleIssues,bookingServices,ticketRequirements,routeDayGroups,groupRouteEntries,routeDateSource} from './route-planning-model.js';
 import {softRow} from './soft-row.js';
 import {transportCaption} from './route-transport.js';
-import {serviceStateLabels,labelFor,issueText,issueRefs,routeDecisionTitle,routeOptionName} from './planning-presentation.js';
+import {readinessLabels,serviceStateLabels,labelFor,issueText,issueRefs,routeDecisionTitle,routeOptionName} from './planning-presentation.js';
 export const btn=actionButton;
 export const link=(type,id,label)=>btn('open',type+':'+id,esc(label));
 export function excludedList(s,rows,allowed){
@@ -52,32 +52,50 @@ export function placementStatus(model,p){
  const constraints=model.derived.schedule.constraints.filter(c=>c.placement_id===p.id);
  return {scheduleIssues,status,pinned:constraints.some(c=>['fixed_start','fixed_interval','date_range'].includes(c.kind))};
 }
-function readinessRow(model,p,{status,scheduleIssues}){
- const s=model.sources,{needs,tasks}=placementPreparation(s,p.id);
+// Shared by the counter and the drill-down. One need and its result are one check.
+export function preparationChecks(model,p,{needs,tasks}=placementPreparation(model.sources,p.id)){
+ const s=model.sources;
  const checks=[];
  const represented=new Set();
  for(const n of needs.filter(n=>n.lifecycle==='active')){
   const target=model.derived.needs.find(d=>d.id===n.id)?.targets.find(t=>t.placement_id===p.id);
   if(!target||target.status==='waived')continue;
-  const request=s.reschedule_requests.find(r=>live(r)&&r.state==='open'&&r.placement_id===p.id&&r.ticket_subjects_json&&JSON.parse(r.ticket_subjects_json).some(part=>part.need_ids.includes(n.id)));
-  const task=request?byId(s,'items',request.task_id):purchaseTask(s,n);
-  if(purchaseKind(n.kind)){
+  const purchase=purchaseKind(n.kind);
+  const request=purchase&&s.reschedule_requests.find(r=>live(r)&&r.state==='open'&&r.placement_id===p.id&&
+   (r.ticket_subjects_json==null||JSON.parse(r.ticket_subjects_json).some(part=>part.need_ids.includes(n.id)))&&
+   s.items.some(t=>live(t)&&t.id===r.task_id&&['open','in_progress'].includes(t.state)));
+  const task=request?byId(s,'items',request.task_id):purchase?purchaseTask(s,n):null;
+  if(purchase){
    for(const link of s.need_tasks.filter(l=>live(l)&&l.need_id===n.id&&l.relation==='produce'))represented.add(link.task_id);
   }
   if(task)represented.add(task.id);
   const result=n.kind==='task_result'?s.need_task_results.filter(r=>live(r)&&r.need_id===n.id):[];
   for(const r of result)represented.add(r.task_id);
   const variant=!request&&variantPurchaseLink(model,n,p.id);
-  checks.push({target:variant||(task?'item:'+task.id:result.length===1?'item:'+result[0].task_id:purchaseKind(n.kind)?'purchase:'+n.id:'need:'+n.id),
+  const item=task?.id||(result.length===1?result[0].task_id:null);
+  checks.push({need:n,purchase,task:variant?null:task,variant,
+   target:variant||(item?'item:'+item:(purchase?'purchase:':'need:')+n.id),
    ready:target.status==='satisfied',review:['mismatch','unknown'].includes(target.status)});
  }
- for(const t of tasks.filter(t=>!represented.has(t.id)&&t.state!=='cancelled'))checks.push({target:'item:'+t.id,ready:t.state==='done'});
+ if(!tasks.length)return checks;
+ const active=new Set(checks.map(c=>c.need.id));
+ for(const t of tasks){
+  if(represented.has(t.id)||t.state==='cancelled')continue;
+  if(s.need_tasks.some(l=>live(l)&&l.task_id===t.id&&active.has(l.need_id)&&(!l.purchase_placement_id||l.purchase_placement_id===p.id))){
+   checks.push({target:'item:'+t.id,ready:t.state==='done'});
+  }
+ }
+ return checks;
+}
+function readinessRow(model,p,{status,scheduleIssues}){
+ const checks=preparationChecks(model,p);
  if(scheduleIssues.length)checks.push({target:'placement-preparation:'+p.id,ready:false,review:true});
  if(!checks.length)return '<div class="route-readiness">'+readinessPill('not_required')+'</div>';
  const done=checks.filter(c=>c.ready).length;
  const state=done===checks.length?'ready':checks.some(c=>c.review)||status==='needs_review'?'needs_review':'needs_preparation';
  const target=checks.length===1?checks[0].target:'placement-preparation:'+p.id;
- return `<button type="button" class="route-readiness ui-button-feedback" data-route-action="open" data-id="${esc(target)}">${readinessPill(state)}<span class="route-readiness-link">${done} из ${checks.length}</span></button>`;
+ const label=`${readinessLabels[state]}, ${done} из ${checks.length} · ${labelFor(model.sources,'placement',p.id)}`;
+ return `<button type="button" class="route-readiness ui-button-feedback" data-route-action="open" data-id="${esc(target)}" aria-label="${esc(label)}">${readinessPill(state)}<span class="route-readiness-link">${done} из ${checks.length}</span></button>`;
 }
 const stayTransferPath='M12 5v14M7.333 14.333 12 19l4.667-4.667';
 const stayTransferArrow=`<svg class="route-icon route-stay-transfer-arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="route-stay-transfer-outline" d="${stayTransferPath}"/><path d="${stayTransferPath}"/></svg>`;

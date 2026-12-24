@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routeFixture,ref,NOW} from './route-ui-fixture.mjs';
 import {deriveSchedule} from '../public/planning-schedule.js';
-import {routeUIScenario,manualRouteDemoScenario} from './route-ui-scenario.mjs';
+import {routeUIScenario,manualRouteDemoScenario,extendedStayScenario} from './route-ui-scenario.mjs';
 import {viewedModel} from '../public/route-planning-model.js';
 import {placementCard} from '../public/route-planning-view.js';
 import {variantPurchase,prepareVariantPurchase,preparePurchase,returnableTicket} from '../public/route-purchase.js';
@@ -58,6 +58,60 @@ const attachment=(taskId,title)=>[
  {key:'file',type:'create_document',data:{kind:'link',title,external_url:'https://example.com/'+encodeURIComponent(title)}},
  {key:'attach',type:'attach_task_document',expected_version:0,task_id:taskId,document_id:ref('file','document')}
 ];
+
+test('the readiness strip counts a purchase and a task result once each, including after completion',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),p=ids.tower.placement;
+ const x=f.write([
+  {key:'need',type:'create_need',data:{kind:'task_result',label:'Подтверждение встречи'}},
+  {key:'target',type:'set_need_target',expected_version:0,need_id:ref('need','need'),placement_id:p,data:{}},
+  {key:'task',type:'ensure_preparation',need_id:ref('need','need'),expected_version:1,as_result:true,data:{title:'Уточнить время встречи'}}
+ ]);
+ const card=()=>placementCard(f.model(),f.row('placements',p));
+ assert.match(card(),/Нужна подготовка[\s\S]*1 из 2/);
+ assert.ok(card().includes('data-id="placement-preparation:'+p+'"'));
+ for(const allowed of [true,false]){
+  const summary=detail(f.model(),'placement-preparation',p,allowed).html.split('<details')[0];
+  assert.equal(summary.match(/data-id="item:/g)?.length,2);
+  assert.ok(summary.includes('data-id="item:'+x.task.item+'"'));
+  assert.ok(summary.includes('data-id="item:'+ids.ticketTask.item+'"'));
+  assert.doesNotMatch(summary,/Подтверждение встречи|Не обеспечено/);
+ }
+ f.write([f.change('items',x.task.item,'set_task_state',{state:'done'})]);
+ assert.match(card(),/Всё готово[\s\S]*2 из 2/);
+ f.write([f.change('needs',x.need.need,'set_need_lifecycle',{lifecycle:'waived',reason:'Встреча не нужна'})]);
+ assert.match(card(),/Всё готово[\s\S]*1 из 1/);
+ assert.ok(card().includes('data-id="item:'+ids.ticketTask.item+'"'));
+});
+
+test('a confirmed stay without a purchase task opens its existing reservation and shared file once',async t=>{
+ const f=await routeFixture(t),ids=extendedStayScenario(f),p=ids.riverHotel.placement,id=ids.riverHotelNeed.need;
+ f.write([
+  {key:'file',type:'create_document',data:{kind:'link',title:'Ваучер проживания',external_url:'https://example.test/booking'}},
+  ...[null,ids.riverService.service].map((service,i)=>({key:'bind'+i,type:'attach_document',expected_version:0,
+   document_id:ref('file','document'),booking_id:ids.riverBooking.booking,...(service?{service_id:service}:{})}))
+ ]);
+ const model=f.model(),card=placementCard(model,f.row('placements',p));
+ assert.ok(card.includes('data-id="purchase:'+id+'"'));
+ assert.match(card,/Всё готово[\s\S]*1 из 1/);
+ for(const allowed of [true,false]){
+  const view=detail(model,'purchase',id,allowed);
+  assert.equal(view.title,'Отель у реки');
+  assert.match(view.html,/Всё готово[\s\S]*Проживание у реки[\s\S]*Подтверждено/);
+  assert.equal(view.html.match(/Ваучер проживания/g)?.length,1);
+  assert.doesNotMatch(view.html,/Открыта|complete-purchase|new-document|remove-attachment/);
+  if(!allowed)assert.doesNotMatch(view.html,/edit-slot/);
+ }
+});
+
+test('a time check with two neighbours counts once and does not imply a ticket',async t=>{
+ const f=await routeFixture(t),ids=manualRouteDemoScenario(f),p=ids.coffee.placement;
+ const card=placementCard(f.model(),f.row('placements',p));
+ assert.match(card,/Нужна проверка[\s\S]*0 из 1/);
+ const summary=detail(f.model(),'placement-preparation',p,false).html;
+ assert.match(summary,/Время из маршрута[\s\S]*Проверка времени/);
+ assert.doesNotMatch(summary,/для билета|edit-slot/);
+ assert.equal(summary.match(/недостаточно запаса/g)?.length,2);
+});
 
 test('a purchase task keeps a flat document list and manually controls readiness',async t=>{
  const f=await routeFixture(t),ids=routeUIScenario(f),p=ids.walk.placement;
@@ -358,6 +412,12 @@ test('the reserve train keeps its own date and attachments through working optio
  assert.match(card(f.model(),x.train.placement),/0 из 1/);
  assert.doesNotMatch(card(f.model(),x.train.placement),/Нужна проверка/);
  assert.match(card(reserve(),pid),/1 из 1/);
+ for(const allowed of [true,false]){
+  const receipt=view(allowed);
+  assert.match(receipt,/Вариант 2 · Всё готово/);
+  assert.equal(receipt.match(/Только 6 января/g)?.length,1);
+  assert.doesNotMatch(receipt,/complete-variant-purchase|new-document|remove-attachment|7 янв\./);
+ }
  assert.doesNotMatch(detail(f.model(),'item',x.task.item,true).html,/Только 6 января/);
  assert.equal(f.row('items',x.task.item).state,'open');
  assert.equal(followUps().length,1);
