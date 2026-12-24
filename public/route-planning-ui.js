@@ -367,7 +367,19 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   if(canvas.querySelector('.route-more[open],[data-visit-swiping],[data-visit-open]'))return;
   render({today});
  }
- function render(options={}){
+ // Keep the live input attached while typing. Recreating it loses native
+ // selection, undo, composition and horizontal scrolling on narrow screens.
+ function refreshSearchResults(html){
+  const next=document.createElement('template');
+  next.innerHTML=html;
+  for(const selector of ['.route-sidebar','.route-agenda','#route-filter-panel']){
+   canvas.querySelector(selector).replaceWith(next.content.querySelector(selector));
+  }
+  const clear=canvas.querySelector('.route-search-clear'),replacement=next.content.querySelector('.route-search-clear');
+  if(!replacement)clear?.remove();
+  else if(!clear)canvas.querySelector('#route-search').after(replacement);
+ }
+ function render(options={},{typing=false}={}){
   if(!model)return;
   const scroller=canvas.querySelector('[data-planning-scroller]'),preparation=canvas.querySelector('.route-prep-scroll');
   // On mobile WebKit can scroll back to the focused date during a redraw.
@@ -389,7 +401,12 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   manualMove.beforeRender();
   const stripOffsets=new Map([...canvas.querySelectorAll('.route-option-tabs')].map(strip=>[strip.getAttribute('aria-labelledby'),strip.scrollLeft]));
   optionStrips.disconnect();
-  canvas.innerHTML=routeHtml(model,{...display,choices,prepMode,allowed});
+  const html=routeHtml(model,{...display,choices,prepMode,allowed});
+  if(typing){
+   refreshSearchResults(html);
+   // WebKit can leave the end of the query behind the clear button.
+   if(selection&&selection[0]===active.value.length)active.scrollLeft=active.scrollWidth;
+  }else canvas.innerHTML=html;
   canvas.classList.add('route-canvas');
   divider=canvas.querySelector('#route-sidebar-divider');
   const panel=divider.parentElement;
@@ -419,8 +436,10 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   if(!control&&(active?.matches('.route-month-heading h2')||options.calendarMonth&&focus?.routeAction==='day'))control=canvas.querySelector('.route-month-heading h2');
   if(active?.id===divider.id)control=divider;
   if(active?.id===heightDivider.id)control=heightDivider;
-  control?.focus({preventScroll:true});
-  if(control&&selection)control.setSelectionRange(...selection);
+  if(control&&control!==active){
+   control.focus({preventScroll:true});
+   if(selection)control.setSelectionRange(...selection);
+  }
   layout?.refresh({pageTop});
   queueVisibleDay();
  }
@@ -901,14 +920,20 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   if(name==='month')return moveMonth(Number(id));
   if(name==='calendar')return setMobileCalendar(!display.calendarOpen);
   if(name==='filters')return setFiltersOpen(!display.filtersOpen);
-  if(name==='clear-search'){
+  if(name==='clear-search'||(name==='clear-filters'&&!display.kind&&!display.state&&display.search.trim())){
    render({search:''});
    canvas.querySelector('#route-search').focus({preventScroll:true});
    return;
   }
-  if(name==='clear-kind')return render({kind:''});
-  if(name==='clear-state')return render({state:''});
-  if(name==='clear-filters')return render({kind:'',state:'',search:''});
+  if(name==='clear-kind'||name==='clear-state'||name==='clear-filters'){
+   const fromPanel=trigger.closest('#route-filter-panel');
+   if(name==='clear-filters')render({kind:'',state:'',search:''});
+   else render(name==='clear-kind'?{kind:''}:{state:''});
+   const target=fromPanel?canvas.querySelector('#route-filter-panel [data-route-action="clear-filters"]'):
+    canvas.querySelector('.route-active-filters button')||canvas.querySelector('[data-route-action="filters"]');
+   target?.focus({preventScroll:true});
+   return;
+  }
   if(name==='view-option'){
    const [decision,option]=id.split(':');
    return browseOption(decision,option,trigger);
@@ -971,7 +996,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   }else if(e.target.matches('select[data-route-filter]'))render({[e.target.dataset.routeFilter]:e.target.value});
  };
  canvas.addEventListener('change',change);content.addEventListener('change',change);
- const search=e=>{if(e.target.matches('input[data-route-filter="search"]')&&!e.isComposing&&e.target.value!==display.search)render({search:e.target.value});};
+ const search=e=>{if(e.target.matches('input[data-route-filter="search"]')&&!e.isComposing&&e.target.value!==display.search)render({search:e.target.value},{typing:true});};
  canvas.addEventListener('pointerdown',e=>{
   if(e.button===0&&document.activeElement?.id==='route-search'&&e.target.closest('.route-search-clear'))e.preventDefault();
  });

@@ -276,10 +276,16 @@ function routeEntries(timeline,scopeId){
     branch.push(...entries.splice(index,1));
    }
   }
-  // Keep the switcher available when a filter matches a different option.
-  if(!decisionMatches&&!branch.length&&!(item.state!=='cancelled'&&members.some(p=>matchesPlacement(s,p,filters))))continue;
+  // A match in a spare tab keeps the switcher visible, without selecting that tab.
+  let matchingOptions=[];
+  if(!decisionMatches&&!branch.length){
+   if(item.state==='cancelled')continue;
+   const hits=optionScopes.filter(sc=>(membersByScope.get(sc.id)||[]).some(p=>matchesPlacement(s,p,filters)));
+   if(!hits.length)continue;
+   matchingOptions=options.flatMap((o,i)=>o!==option&&hits.some(sc=>sc.option_id===o.id)?[i+1]:[]);
+  }
   const differing=choice?members.filter(p=>!choice.sharedIds.has(p.item_id)):members;
-  entries.push({type:'decision',row:d,options,option,branch,...decisionPosition(s,d,differing.length?differing:members,choice?.range)});
+  entries.push({type:'decision',row:d,options,option,branch,matchingOptions,...decisionPosition(s,d,differing.length?differing:members,choice?.range)});
  }
  for(let index=entries.length-1;index>=0;index--){
   const entry=entries[index];

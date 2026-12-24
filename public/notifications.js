@@ -47,12 +47,15 @@ export function createNotificationUI({api,esc,getUser,toast,root,onChange=()=>{}
   return {connected,others,paused,noDevices,detail,available:Boolean(settings?.available),
    canConnect:Boolean(settings?.available&&supported()&&(!isAppleMobile(navigator)||installed())&&permission()!=='denied'&&!connected)};
  }
+ // A subscription is usable only with permission. Some WebKit hosts stall
+ // on a lookup before the user opts in, including on return to the tab.
+ const readSubscription=r=>permission()==='granted'?r.pushManager.getSubscription():null;
  async function prepare(){
   if(!supported()||(isAppleMobile(navigator)&&!installed()))return null;
   if(!registrationPromise){
    registrationPromise=navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).then(async r=>{
     registration=r;
-    localSubscription=await r.pushManager.getSubscription();
+    localSubscription=await readSubscription(r);
     return r;
    }).catch(error=>{registrationPromise=null;throw error});
   }
@@ -177,7 +180,7 @@ export function createNotificationUI({api,esc,getUser,toast,root,onChange=()=>{}
  document.addEventListener('visibilitychange',()=>{
   if(document.hidden||!owner||!settings)return;
   void (async()=>{
-   if(registration)try{localSubscription=await registration.pushManager.getSubscription()}catch{localSubscription=null}
+   if(registration)try{localSubscription=await readSubscription(registration)}catch{localSubscription=null}
    if(root.open||invite)await refresh({fresh:true});else changed();
   })();
  });

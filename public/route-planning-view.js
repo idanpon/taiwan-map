@@ -182,17 +182,21 @@ export function calendar(model,{focusDay,today,calendarMonth,kind,state,search},
 }
 const routeKinds={'':'Все типы',visit:'Посещения',stay:'Проживание',transport:'Переезды',decision:'Решения'};
 const routeStates={'':'Все',active:'Активные',done:'Выполненные',cancelled:'Отменённые'};
+function clearLabel(kind,state,search){
+ if(!search.trim())return 'Сбросить фильтры';
+ return kind||state?'Сбросить поиск и фильтры':'Очистить поиск';
+}
 function filtersHtml({kind,state,search,filtersOpen,comparing}){
  const count=Number(Boolean(kind))+Number(Boolean(state));
  const fields=(field,label,options,value)=>`<label>${label}<select class="ui-field" data-route-filter="${field}">${Object.entries(options).map(([key,name])=>`<option value="${key}" ${key===value?'selected':''}>${name}</option>`).join('')}</select></label>`;
  const clearSearch=search?`<button type="button" class="ui-button ui-button--quiet ui-button--icon route-search-clear" data-route-action="clear-search" aria-label="Очистить поиск" title="Очистить поиск">${icon('close')}</button>`:'';
  return `<div class="route-search-controls"><div class="planner-search ui-field-group"><label for="route-search">${icon('search')}</label><input id="route-search" type="search" data-route-filter="search" placeholder="Найти в плане" aria-label="Поиск по плану" value="${esc(search)}">${clearSearch}</div>
  <div class="route-search-actions"><button type="button" class="ui-button ui-button--soft route-button" data-route-action="filters" aria-controls="route-filter-panel" aria-expanded="${filtersOpen}">${icon('sliders')}<span>Фильтры${count?' · '+count:''}</span></button><details class="route-more"><summary class="ui-button ui-button--quiet ui-button--icon route-button" aria-label="Ещё" title="Ещё">${icon('ellipsis')}</summary><div>${btn('registry','','Билеты и брони','quiet')}${btn('excluded','','Исключённые пункты','quiet')}${comparing?btn('reset-view','','Вернуться к рабочему маршруту','quiet'):''}</div></details></div></div>
- <div id="route-filter-panel" class="route-filter-panel" ${filtersOpen?'':'hidden'}>${fields('kind','Тип маршрута',routeKinds,kind)}${fields('state','Состояние',routeStates,state)}${btn('clear-filters','','Сбросить','quiet')}</div>
+ <div id="route-filter-panel" class="route-filter-panel" ${filtersOpen?'':'hidden'}>${fields('kind','Тип маршрута',routeKinds,kind)}${fields('state','Состояние',routeStates,state)}${btn('clear-filters','',search.trim()?clearLabel(kind,state,search):'Сбросить','quiet')}</div>
  ${count?`<div class="route-active-filters">${kind?btn('clear-kind','',esc(routeKinds[kind])+icon('close'),'quiet'):''}${state?btn('clear-state','',esc(routeStates[state])+icon('close'),'quiet'):''}</div>`:''}`;
 }
 
-function routeDecisionCard(s,{row,options,option,branch},{focusDay,filtered,allowed,renderEntries,branchDeadlines}){
+function routeDecisionCard(s,{row,options,option,branch,matchingOptions},{focusDay,filtered,allowed,renderEntries,branchDeadlines}){
  const original=byId(s,'decisions',row.id);
  const headingId='route-decision-title-'+row.id,panelId='route-option-panel-'+row.id;
  const tabId=optionId=>'route-option-tab-'+optionId;
@@ -206,7 +210,9 @@ function routeDecisionCard(s,{row,options,option,branch},{focusDay,filtered,allo
  const emptyCandidate=canAct&&!isWorking&&!accepted&&!filtered&&!branch.length;
  const optionScope=emptyCandidate&&s.scopes.find(sc=>live(sc)&&sc.option_id===option.id);
  const freeTime=optionScope&&!choiceHasOwnPlacements(s,row.id,optionScope.id);
- const emptyText=filtered?'Нет пунктов по этому фильтру.':freeTime?'В этом варианте время останется свободным.':'В этом варианте пока нет пунктов.';
+ const matches=matchingOptions.length===1?'Есть совпадения в варианте '+matchingOptions[0]+'.':
+  matchingOptions.length?'Совпадения в вариантах '+matchingOptions.join(', ')+'.':'Нет пунктов по этому фильтру.';
+ const emptyText=filtered?matches:freeTime?'В этом варианте время останется свободным.':'В этом варианте пока нет пунктов.';
  const action=canAct?(isWorking?(accepted||!decisionActive(s,original)?'':btn('accept',row.id,'Утвердить','primary','')):
   accepted?btn('reopen',row.id,'Пересмотреть','quiet',''):btn('working',row.id+':'+option.id,'Сделать рабочим','soft','')):'';
  const composition=canAct?`<button type="button" class="ui-button ui-button--quiet ui-button--icon route-button" aria-label="Состав вариантов" title="Состав вариантов" data-route-action="route-composition" data-id="${esc(row.id)}">${icon('sliders')}</button>`:'';
@@ -250,6 +256,9 @@ export function routeHtml(model,{focusDay,visibleDay=focusDay,today,calendarMont
  const prep={mode:prepMode,day:focusDay,search,state,allowed};
  const taskCount=preparationCount(model,{...prep,day:visibleDay});
  const groups=root?routeDayGroups(viewed,root.id,{focusDay,...filters}):[];
+ const hasResults=groups.some(([,entries])=>entries.length);
+ const noMatches=hasResults?'На эту дату нет совпадений.':
+  search.trim()&&prepMode==='trip'&&taskCount?'Совпадения есть только в «Подготовке».':'В маршруте нет совпадений.';
  const headings=new Set(groups.map(([date])=>date));
  const branchDeadlines=day=>{
   if(headings.has(day))return '';
@@ -260,7 +269,7 @@ export function routeHtml(model,{focusDay,visibleDay=focusDay,today,calendarMont
   const filtered=!entries.length&&hasFilters;
   const selected=date===focusDay;
   return `<section class="route-list-day" data-route-date="${date}" ${selected?'data-selected="true"':''}><h3 class="route-date" tabindex="-1">${date==='9999'?'Без даты':esc(dateLabel(date))}${date===today?pill('Сегодня','accent'):''}${deadlineButton(date,due.get(date))}</h3>${renderEntries(entries)||
-   `<div class="route-empty"><p>${filtered?'На эту дату нет совпадений.':'На этот день планов нет'}</p>${filtered?btn('clear-filters','','Сбросить фильтры','quiet'):''}</div>`}</section>`;
+   `<div class="route-empty"><p>${filtered?noMatches:'На этот день планов нет'}</p>${filtered?btn('clear-filters','',clearLabel(kind,state,search),'quiet'):''}</div>`}</section>`;
  }).join('');
  const toolbar=`<div class="route-agenda-controls">${filtersHtml({kind,state,search,filtersOpen,comparing:Object.keys(choices).length>0})}</div>`;
  const visibleLabel=esc(routeDayLabel(visibleDay));

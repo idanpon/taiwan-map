@@ -666,7 +666,15 @@ test('date focus keeps surrounding route groups and shares filters with calendar
  const empty=routeHtml(m,{...options,focusDay:'2035-01-05',kind:'transport',search:'несуществующий рейс'});
  assert.match(empty,/data-route-action="clear-search" aria-label="Очистить поиск"/);
  assert.match(empty,/data-route-date="2035-01-05"/);
- assert.match(empty,/На эту дату нет совпадений/);
+ assert.match(empty,/В маршруте нет совпадений/);
+ assert.match(empty,/Сбросить поиск и фильтры/);
+ f.write([{key:'only',type:'create_item',data:{kind:'task',title:'Уточнить завтрак в пути'}}]);
+ const onlyPrep=routeHtml(f.model(),{...options,search:'Завтрак в пути'});
+ assert.match(onlyPrep,/Совпадения есть только в «Подготовке»/);
+ const otherDay=routeHtml(m,{...options,focusDay:'2035-01-05',search:'Обед перед прогулкой'});
+ assert.match(otherDay,/На эту дату нет совпадений/);
+ assert.match(otherDay,/Обед перед прогулкой/);
+ assert.match(otherDay,/data-route-action="clear-filters"[^>]*><span>Очистить поиск/);
  assert.match(empty,/Календарь поездки/);
  assert.doesNotMatch(empty,/data-route-date="2035-01-04"/);
  f.write([f.change('items',ids.lunch.item,'set_route_state',{state:'cancelled'})]);
@@ -782,7 +790,9 @@ test('a timed decision follows earlier appointments and stays available when its
  assert.match(empty,/В этом варианте время останется свободным\./);
  assert.doesNotMatch(empty,/Оставить время свободным/);
  const filtered=routeHtml(m,{focusDay,choices,allowed:true,search:'Музей'});
- assert.match(filtered,/Нет пунктов по этому фильтру/);
+ assert.match(filtered,/Есть совпадения в варианте 1/);
+ assert.doesNotMatch(filtered,/Нет пунктов по этому фильтру/);
+ assert.equal(f.row('decisions',ids.decision.decision).working_option_id,ids.working.option);
  assert.doesNotMatch(filtered,/время останется свободным/);
 });
 

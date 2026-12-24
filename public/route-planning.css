@@ -31,8 +31,11 @@
 .route-filter-panel:not([hidden]) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) auto; gap:8px; align-items:end; background:var(--ui-surface-panel); border:1px solid var(--ui-border-panel); border-radius:var(--ui-radius-control); padding:var(--ui-space-3); }
 .route-filter-panel>label { display:grid; gap:4px; min-width:0; margin:0; color:var(--ui-text-muted); font-size:var(--ui-text-caption); }
 .route-filter-panel select { min-width:0; width:100%; }
+/* Native WebKit selects can ignore min-height and shrink to a single line. */
+.route-filter-panel select,.route-attachment-scope select,.route-filter select { height:var(--ui-control); }
 .route-active-filters { display:flex; flex-wrap:wrap; gap:6px; }
 .route-active-filters .route-button { border-color:var(--ui-border-selected); background:var(--ui-surface-selected); min-height:32px; }
+.route-active-filters .route-button>span { display:inline-flex; align-items:center; gap:var(--ui-space-1); }
 .route-month-actions { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; }
 .route-nav-button { width:40px; min-width:40px; padding-inline:0; }
 .route-agenda { display:grid; gap:20px; padding-block:12px 20px; }
@@ -483,6 +486,7 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
  .route-dialog-toolbar [data-route-close] { width:44px; height:44px; }
 }
 @media(max-width:359px) {
+ .route-search-controls .planner-search input::placeholder { font-size:var(--ui-text-body); }
  .route-search-actions>[data-route-action=filters]>svg { display:none; }
 }
 @media(pointer:coarse) {
