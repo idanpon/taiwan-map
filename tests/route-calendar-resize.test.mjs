@@ -16,7 +16,8 @@ test('the compact calendar resists an upward pull, then closes as soon as it cro
   querySelector:()=>grid,toggleAttribute:(name,value)=>value?attributes.add(name):attributes.delete(name),
   removeAttribute:name=>attributes.delete(name)
  };
- const panel={clientHeight:650,querySelector:()=>({offsetHeight:0})};
+ let top=56;
+ const panel={clientHeight:650,getBoundingClientRect:()=>({top}),querySelector:()=>({offsetHeight:0})};
  const divider=Object.assign(new EventTarget(),{
   parentElement:{offsetHeight:1},dataset:{},offsetWidth:402,matches:()=>false,
   getAttribute:name=>aria.get(name)||'0',setAttribute:(name,value)=>aria.set(name,value),
@@ -24,13 +25,20 @@ test('the compact calendar resists an upward pull, then closes as soon as it cro
  });
  Object.assign(globalThis,{
   window:{addEventListener(){},removeEventListener(){},requestAnimationFrame(fn){frame=fn;return 1;},cancelAnimationFrame(){frame=null;}},
-  getComputedStyle:()=>({marginBottom:'8px',minHeight:'0px',maxHeight:'615px',
+  getComputedStyle:()=>({top:'56px',marginBottom:'8px',minHeight:'0px',maxHeight:'420px',
    getPropertyValue:name=>name==='--route-calendar-dots-min-row'?'34px':'36px'}),
   ResizeObserver:class { observe(){} disconnect(){} }
  });
  const bind=()=>installRouteCalendarResize({panel,calendar,divider,compact:{matches:true},
   rowAdjustment:0,onResize(){},onClose(){closed++;}});
+ // The trip heading can use some of the room above the open month.
+ top=196;
  let dispose=bind();
+ assert.equal(pixels('--route-calendar-fitted-height'),280);
+ dispose();
+ top=56;dispose=bind();
+ assert.equal(pixels('--route-calendar-fitted-height'),300);
+ assert.equal(pixels('--route-calendar-height-limit'),390);
  t.after(()=>{dispose();delete globalThis.window;delete globalThis.getComputedStyle;delete globalThis.ResizeObserver;});
  const pointer=(type,y)=>divider.dispatchEvent(Object.assign(new Event(type),{pointerId:1,isPrimary:true,button:0,clientY:y}));
  const pull=()=>pixels('--route-calendar-pull');

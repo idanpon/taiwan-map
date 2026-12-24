@@ -8,7 +8,14 @@ export function installRouteCalendarResize({panel,calendar,divider,compact,rowAd
  const weeks=Number(calendar.dataset.weeks);
  const boundary=divider.parentElement;
  const closeDistance=72,elasticLimit=32;
- let pullFrame=0,pull=0,closing=false;
+ let pullFrame=0,pull=0,closing=false,scrollFrame=0,lastPanelTop;
+ // CSS reserves the sticky toolbar and the whole divider hit area. Until
+ // the toolbar sticks, part of the trip heading still occupies the screen.
+ const mobileLimit=style=>{
+  lastPanelTop=panel.getBoundingClientRect().top;
+  const headingSpace=Math.max(0,lastPanelTop-pixels(getComputedStyle(panel).top));
+  return Math.max(0,Math.floor(pixels(style.maxHeight)-headingSpace));
+ };
  const height=(element)=>element.getBoundingClientRect().height;
  const pixels=(value)=>Number.parseFloat(value)||0;
  const measure=()=>{
@@ -23,7 +30,7 @@ export function installRouteCalendarResize({panel,calendar,divider,compact,rowAd
   const margin=pixels(style.marginBottom);
   const midpointLimit=panel.clientHeight/2-calendar.offsetTop-margin;
   const preparationLimit=panel.clientHeight-heading.offsetHeight-boundary.offsetHeight-pixels(getComputedStyle(list).minHeight)-margin;
-  const limit=compact.matches?Math.min(pixels(style.maxHeight),Math.round(defaultHeight*1.3)):
+  const limit=compact.matches?Math.min(mobileLimit(style),Math.round(defaultHeight*1.3)):
    Math.max(0,Math.floor(Math.min(midpointLimit,preparationLimit)));
   const size=calendar.offsetHeight;
   return {size:Math.max(size,Math.min(min,limit)),unit:1,min,limit,naturalMin:min,rowMin,dotsMin,defaultHeight};
@@ -73,9 +80,20 @@ export function installRouteCalendarResize({panel,calendar,divider,compact,rowAd
   },
   observe:[calendar,heading,list,boundary],
  });
+ const followHeading=()=>{
+  if(scrollFrame||!compact.matches||panel.dataset.calendarOpen!=='true')return;
+  scrollFrame=window.requestAnimationFrame(()=>{
+   scrollFrame=0;
+   if(panel.getBoundingClientRect().top!==lastPanelTop)fit();
+  });
+ };
  fit();
  window.addEventListener('resize',fit);
- return ()=>{stop();window.cancelAnimationFrame(pullFrame);window.removeEventListener('resize',fit);};
+ window.addEventListener('scroll',followHeading,{passive:true});
+ return ()=>{
+  stop();window.cancelAnimationFrame(pullFrame);window.cancelAnimationFrame(scrollFrame);
+  window.removeEventListener('resize',fit);window.removeEventListener('scroll',followHeading);
+ };
 }
 
 const tooltipDay='.route-month-day:is([data-route-day-count],[data-night],[data-deadline-count])';
