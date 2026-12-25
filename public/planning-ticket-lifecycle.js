@@ -1,6 +1,6 @@
 import {plannedNights,bookedNights,nightLabel,nightRanges} from './planning-stay-nights.js';
 import {invalid,reference} from './planning-domain-common.js';
-import {activeNeedTargets,placementPurchase,purchaseContext,activePlacement,derivePreparation,live,matchTime,matchPlace,serviceState} from './planning-readiness.js';
+import {assignedUnits,activeNeedTargets,placementPurchase,purchaseContext,activePlacement,derivePreparation,live,matchTime,matchPlace,serviceState} from './planning-readiness.js';
 import {recordTicketFit,rememberedTicketFit} from './planning-ticket-reviews.js';
 
 const purchaseKinds={admission:'admission',transport:'transport',accommodation:'stay'};
@@ -51,7 +51,11 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
  }
 
  function adoptTicket(task,need,p){
-  for(const binding of by('need_services','need_id',need.id)){
+  const bindings=by('need_services','need_id',need.id);
+  // A top-up has its own receipt. Keep the existing portion and its files independent, also on reopen.
+  const prior=beforeReadiness.needs.find(n=>n.id===need.id)?.targets.find(t=>t.placement_id===p.id);
+  if(prior?.status==='partial'||bindings.some(b=>row('services',b.service_id)?.purchased_for_task_id===task.id))return;
+  for(const binding of bindings){
    const service=row('services',binding.service_id);
    if(!service||service.state!=='confirmed'||service.purchased_for_task_id||
     service.kind!==purchaseKinds[need.kind]||matchPlace(s,p,service,binding)==='mismatch'||matchTime(p,service,null)==='mismatch'||
@@ -63,13 +67,16 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
   }
  }
 
- function ticketResult(task,need,p,previous,dates=null,existingBooking=null){
+ function ticketResult(task,need,p,{previous,dates,existingBooking,quantity}={}){
+  // A split ticket covers its assigned share, not the entire requirement again.
+  const link=previous&&by('need_services','service_id',previous.id).find(l=>l.need_id===need.id);
+  const units=quantity??(previous?assignedUnits(need,previous,link):need.required_units)??1;
   const event=row('items',p.item_id),kind=purchaseKinds[need.kind];
   const category={admission:'activity',stay:'lodging',transport:'other'}[kind];
   const booking=existingBooking|| (previous?row('bookings',previous.booking_id):null)||add('bookings','ticket-booking-',{category,provider_name:'',reference:null,note:'',source_urls:'[]'});
   const service=add('services','ticket-service-',{
    booking_id:booking.id,kind,state:'confirmed',title:event.title,validity:dates?'date_range':'unknown',starts_at:p.starts_at,ends_at:p.ends_at,
-   start_timezone:p.start_timezone,end_timezone:p.end_timezone,date_start:dates?.start??p.date_start,date_end:dates?.end??p.date_end,capacity_units:need.required_units??1,unit_type:need.unit_type,
+   start_timezone:p.start_timezone,end_timezone:p.end_timezone,date_start:dates?.start??p.date_start,date_end:dates?.end??p.date_end,capacity_units:units,unit_type:need.unit_type,
    hold_expires_at:null,arrival_lead_minutes:null,exit_allowance_minutes:null,terms_json:'{"schema_version":1}',source_url:null,
    replaces_service_id:previous?.id??null,origin:'manual',purchased_for_task_id:task.id,route_disposition:null
   });
@@ -77,7 +84,7 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
    for(const place of by('placement_places','placement_id',p.id).filter(l=>l.role==='lodging'&&l.selection==='chosen'))
     add('service_places','stay-place-',{service_id:service.id,place_id:place.place_id,role:'lodging',label_snapshot:place.label_snapshot});
   }else recordTicketFit({sources:s,audit,mark,trip},p,service,true);
-  add('need_services','ticket-binding-',{need_id:need.id,service_id:service.id,allocated_units:need.required_units??1,
+  add('need_services','ticket-binding-',{need_id:need.id,service_id:service.id,allocated_units:units,
    use_mode:'exclusive',context_note:'',place_match_override:'none',place_match_context_hash:null});
   retainTaskFiles(task,service);
   if(!previous)purchased.add(service.id);
@@ -158,7 +165,7 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
     for(const id of part.need_ids){
      const need=row('needs',id);
      if(!need||need.lifecycle!=='active')continue;
-     ticketResult(task,need,p,previous);
+     ticketResult(task,need,p,{previous});
     }
    }
    close(request);
@@ -191,11 +198,20 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
   if(need.purchase_task_id!==selected){need.purchase_task_id=selected;mark('needs',need);}
  }
  function issuePurchase(task,need,p,target){
-  if(need.kind!=='accommodation'){ticketResult(task,need,p);return;}
-  const missing=target.units.filter(u=>!['satisfied','waived'].includes(u.status)&&!u.candidates.some(c=>c.pending)).map(u=>u.night);
-  let booking=null;
-  for(const range of nightRanges(missing)){
-   const service=ticketResult(task,need,p,null,range,booking);booking=row('bookings',service.booking_id);
+  const remaining=unit=>Math.max(1,(need.required_units??1)-(unit?.covered_units??0));
+  if(need.kind!=='accommodation'){
+   ticketResult(task,need,p,{quantity:remaining(target.units[0])});
+   return;
+  }
+  const missing=target.units.filter(u=>!['satisfied','waived'].includes(u.status)&&!u.candidates.some(c=>c.pending));
+  const parts=[];
+  for(const [quantity,units] of Map.groupBy(missing,remaining)){
+   for(const dates of nightRanges(units.map(u=>u.night)))parts.push({dates,quantity});
+  }
+  let existingBooking;
+  for(const part of parts.sort((a,b)=>a.dates.start.localeCompare(b.dates.start))){
+   const service=ticketResult(task,need,p,{...part,existingBooking});
+   existingBooking=row('bookings',service.booking_id);
   }
  }
  for(const link of scoped.filter(l=>completed.has(l.task_id))){

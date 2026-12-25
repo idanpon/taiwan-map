@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {routeFixture,ref} from './route-ui-fixture.mjs';
 import {routeUIScenario} from './route-ui-scenario.mjs';
 import {splitOptions,splitEditor} from '../public/route-service-split.js';
+import {ticketTimeReviewFields,ticketTimeCommands} from '../public/route-ticket-timing.js';
 import {changeSummary} from '../public/route-change-summary.js';
 
 test('Только выполнимые способы разделения, у каждой части остаётся хотя бы одна действующая ночь',async t=>{
@@ -69,4 +70,67 @@ test('Разделение двух билетов учитывает колич
  assert.deepEqual(s.booking_documents.filter(l=>l.document_id===file.document&&!l.archived_at).map(l=>l.service_id),[parts.service_1]);
  for(const service_id of [parts.service_0,parts.service_1])
   assert.equal(s.need_services.find(l=>l.need_id===need&&l.service_id===service_id&&!l.archived_at).allocated_units,1);
+});
+
+for(const scenario of ['both','one','cancel'])test('split admission counts the two assigned places once after '+scenario,async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),id=ids.ticket.service,need=ids.ticketNeed.need;
+ const {build}=splitEditor(f.model().sources,f.row('services',id));
+ const form={mode:'capacity',first_units:'1'};
+ for(const i of [0,1])Object.assign(form,{['need'+i+'_'+need]:'on',['units'+i+'_'+need]:'1'});
+ const parts=f.write([f.change('services',id,'split_service',build(form))]).change;
+ const coverage=()=>f.model().derived.needs.find(n=>n.id===need).targets[0].units[0];
+ assert.equal(coverage().covered_units,2);
+ if(scenario==='cancel'){
+  f.write([f.change('services',parts.service_1,'set_service_state',{state:'cancelled'})]);
+  assert.equal(coverage().covered_units,1);
+  f.write([f.change('items',f.row('needs',need).purchase_task_id,'set_task_state',{state:'done'})]);
+  assert.equal(f.row('services',parts.service_0).state,'confirmed');
+  assert.equal(f.row('services',parts.service_1).state,'cancelled');
+ }else{
+  const single=scenario==='one';
+  if(single)f.write([f.change('services',parts.service_1,'correct_service',{data:{validity:'date_range',
+   date_start:'2035-01-04',date_end:'2035-01-04'}})]);
+  const p=f.row('placements',ids.tower.placement);
+  const slot={starts_at:'2035-01-04T09:20:00.000Z',ends_at:'2035-01-04T10:20:00.000Z'};
+  const tickets=ticketTimeReviewFields(f.model(),p,slot).tickets;
+  const {change}=f.write(ticketTimeCommands(f.model().sources,p,slot,tickets,
+   {['ticket_'+parts.service_0]:'other',['ticket_'+parts.service_1]:single?'fits':'other'}));
+  assert.equal(coverage().covered_units,Number(single));
+  f.write([f.change('items',change.item,'set_task_state',{state:'done'})]);
+  assert.equal(f.row('services',parts.service_0).state,'superseded');
+  assert.equal(f.row('services',parts.service_1).state,single?'confirmed':'superseded');
+ }
+ assert.equal(coverage().covered_units,2);
+ assert.equal(coverage().status,'satisfied');
+ const s=f.model().sources;
+ const current=s.services.filter(v=>v.kind==='admission'&&v.state==='confirmed');
+ assert.deepEqual(current.map(v=>v.capacity_units),[1,1]);
+ assert.deepEqual(current.map(v=>s.need_services.find(l=>l.need_id===need&&l.service_id===v.id&&!l.archived_at).allocated_units),[1,1]);
+});
+
+for(const singleMiddle of [false,true])test('only missing rooms get booked, grouped by adjacent nights and count '+singleMiddle,async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),need=ids.hotelNeed.need,id=ids.hotelService.service;
+ const original=singleMiddle?'2035-01-05':'2035-01-04';
+ f.write([f.change('needs',need,'edit_need',{data:{required_units:2}}),
+  f.change('services',id,'correct_service',{key:'dates',data:{date_start:original,date_end:'2035-01-06'}})]);
+ const coverage=()=>f.model().derived.needs.find(n=>n.id===need).targets[0].units.map(n=>n.covered_units);
+ assert.deepEqual(coverage(),[singleMiddle?0:1,1,0]);
+ const before=f.row('services',id);
+ f.write([{key:'buy',type:'ensure_preparation',need_id:need,expected_version:f.row('needs',need).version,purchase:true,data:{title:'Забронировать номер'}}]);
+ const task=f.row('needs',need).purchase_task_id;
+ const proof=f.write([{key:'proof',type:'create_document',data:{kind:'link',title:'Новые номера',external_url:'https://example.com/rooms'}},
+  {key:'attach',type:'attach_task_document',expected_version:0,task_id:task,document_id:ref('proof','document')}]).proof.document;
+ const finish=state=>f.write([f.change('items',task,'set_task_state',{state})]);
+ finish('done');
+ assert.deepEqual(coverage(),[2,2,2]);
+ assert.deepEqual(f.row('services',id),before);
+ const added=f.model().sources.services.filter(v=>v.purchased_for_task_id===task).sort((a,b)=>a.date_start.localeCompare(b.date_start));
+ assert.equal(new Set(added.map(v=>v.booking_id)).size,1);
+ finish('open');finish('done');
+ assert.deepEqual(coverage(),[2,2,2]);
+ assert.deepEqual(f.row('services',id),before);
+ const linked=f.model().sources.booking_documents.filter(l=>l.document_id===proof&&!l.archived_at);
+ assert.deepEqual(linked.map(l=>l.service_id).sort(),added.map(v=>v.id).sort());
+ assert.deepEqual(added.map(v=>[v.date_start.slice(-2),v.date_end.slice(-2),v.capacity_units]),singleMiddle?
+  [['04','05',2],['05','06',1],['06','07',2]]:[['04','06',1],['06','07',2]]);
 });

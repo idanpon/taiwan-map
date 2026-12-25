@@ -117,12 +117,17 @@ export function matchTime(p, service, night) {
 }
 const occurrence = (s,p,service,night) => service.kind==='stay'?night||'unknown':JSON.stringify([p.starts_at||p.date_start||p.id,p.ends_at||p.date_end,
   rolesFor(service.kind).map(role=>places(s,'placement_places','placement_id',p.id,role).map(l=>l.place_id||l.id).sort())]);
+export function assignedUnits(need,service,link){
+  if(link?.allocated_units!=null)return link.allocated_units;
+  if(need.required_units==null||service.capacity_units==null)return need.required_units;
+  return Math.min(need.required_units,service.capacity_units);
+}
 function candidate(s,need,p,link,service,night,now) {
   const state=serviceState(service,now), item=s.items.find(i=>i.id===p.item_id);
   const kind={admission:'admission',accommodation:'stay',transport:'transport'}[need.kind],criteria=JSON.parse(need.criteria_json);
   const stateMatch=state==='confirmed'||(state==='used'&&item.state==='done'&&item.completed_at!=null&&item.completed_at<=now);
   const purchase=service.purchased_for_task_id||need.purchase_task_id;
-  const q=link.allocated_units??(need.required_units!=null&&service.capacity_units!=null?Math.min(need.required_units,service.capacity_units):need.required_units);
+  const q=assignedUnits(need,service,link);
   const t=terms(service),sameContext=t.route_context&&t.route_context===ticketPlacementContext(s,p,service.kind);
   const review=service.kind==='stay'?null:rememberedTicketFit(s,p,service);
   const time=matchTime(p,service,night),place=matchPlace(s,p,service,link);
