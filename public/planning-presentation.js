@@ -24,9 +24,12 @@ function routeNaming(s,collection,row){
  }
  return '';
 }
-// Separate purchases for one visit can have the same provider-facing title.
+// Separate purchases for one visit or different departures can share a title.
+export function repeatedServiceTitle(s,row){
+ return s.services.some(v=>v.archived_at==null&&v.id!==row.id&&v.title===row.title);
+}
 function distinctServiceLabel(s,row){
- if(!s.services.some(v=>v.archived_at==null&&v.id!==row.id&&v.title===row.title))return row.title;
+ if(!repeatedServiceTitle(s,row))return row.title;
  const ids=new Set((s.need_services||[]).filter(l=>l.archived_at==null&&l.service_id===row.id).map(l=>l.need_id));
  const labels=(s.needs||[]).filter(n=>n.archived_at==null&&ids.has(n.id)&&n.label&&n.label!==row.title).map(n=>n.label);
  return [row.title,...new Set(labels)].join(' · ');

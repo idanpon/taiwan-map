@@ -2,6 +2,7 @@ import {followUpHints} from './route-ticket-summary.js';
 import {ticketUseSummary} from './route-ticket-review.js';
 import {constraintLabels,constraintText,compactWhen} from './route-time.js';
 import {transportInfo} from './route-transport.js';
+import {civil,zoneName} from './trip-timezones.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {labelFor,serviceStateLabels,routeOptions,routeOptionName} from './planning-presentation.js';
 import {choiceContents,itineraryOrder} from './route-planning-model.js';
@@ -27,12 +28,35 @@ export function compareItemText(changes){
 }
 
 // Filter only the route dialog. Server commands and the conflict comparison retain the full records.
+// The formatted instant already includes its local date and zone. Never lose a day-only edge.
+function repeatedTimeFields(c){
+ const repeated=new Set();
+ if(c.entity!=='placements')return repeated;
+ for(const edge of ['start','end']){
+  const instant=edge+'s_at',zone=edge+'_timezone',date='date_'+edge;
+  if(!c.fields.includes(instant))continue;
+  const rows=[c.before,c.after].filter(Boolean);
+  if(!rows.every(row=>row[instant]&&row[zone]))continue;
+  try{
+   if(rows.every(row=>civil(Date.parse(row[instant]),row[zone]).day===row[date])){
+    repeated.add(date);
+    repeated.add(zone);
+   }
+  }catch{/* Leave the original fields visible for incomplete imported values. */}
+ }
+ return repeated;
+}
+
 export function routeChangeFields(c,s){
+ const repeated=repeatedTimeFields(c);
  const fields=c.fields.filter(k=>{
+  if(repeated.has(k))return false;
   if(['completion_snapshot_json','coordinate_snapshot_json','commitment'].includes(k))return false;
   if(c.action!=='create')return true;
   const v=c.after[k];
   if(v==null||v===''||v==='[]'||k==='sort_order'||k==='order_key')return false;
+  if(k==='title'&&c.name===v)return false;
+  if(k==='item_id'&&c.entity==='placements'&&s&&labelFor(s,'item',v)===c.name)return false;
   if(k==='label_snapshot'&&c.after.place_id&&s?.places?.some(p=>p.id===c.after.place_id&&p.name===v))return false;
   if(k==='fixed_external'&&!v||k==='origin'&&v==='manual')return false;
   if(k==='event_timezone'&&!c.after.starts_at&&!c.after.ends_at)return false;
@@ -53,6 +77,7 @@ const changeTerms={
  part_of_day:{morning:'Утро',afternoon:'День',evening:'Вечер',night:'Ночь'}
 };
 export function routeChangeValue(key,v){
+ if(['start_timezone','end_timezone','event_timezone','timezone'].includes(key))return zoneName(v);
  if(key==='values_json')return constraintText(JSON.parse(v));
  if(key==='transport_json'){
   const t=transportInfo({transport_json:v});
@@ -170,8 +195,13 @@ export function changeSummary(preview,sources,beforeModel){
   const followUp=sources.services.filter(service=>service.state==='confirmed'&&service.route_disposition==='follow_up'&&
    sources.service_tasks.some(l=>l.archived_at==null&&l.task_id===id&&l.service_id===service.id));
   if(choiceChanges.length)for(const service of followUp)if(service.kind!=='stay')explainedTickets.add(service.id);
-  const result=followUp.length?'Прежний билет останется действующим. Появится задача':'Появится задача';
-  return [result,...followUpHints(afterModel,id).map(h=>[h.context,h.when,h.label].filter(Boolean).join(' · '))].join('. ');
+  const ticket=followUp.find(service=>service.kind!=='stay');
+  const added=ticket&&createdServices.some(c=>c.id===ticket.id);
+  const when=ticket&&!added&&(ticket.starts_at||ticket.date_start)?compactWhen(ticket):'';
+  const result=added?'Билет вне рабочего маршрута. Появится задача':
+   ticket?'Прежний билет останется действующим. Появится задача':'Появится задача';
+  const explanation=[result,...followUpHints(afterModel,id).map(h=>[h.context,h.when,h.label].filter(Boolean).join(' · '))].join('. ');
+  return [when,explanation].filter(Boolean).join(' · ');
  };
  const ticketTasks=preview.changes.filter(c=>c.collection==='items'&&!c.before&&['open','in_progress'].includes(c.after?.state))
   .filter(c=>sources.needs.some(n=>n.purchase_task_id===c.id)||sources.services.some(service=>service.route_disposition==='follow_up'&&

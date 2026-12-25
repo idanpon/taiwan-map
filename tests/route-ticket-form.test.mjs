@@ -553,7 +553,9 @@ test('the reserve train keeps its own date and attachments through working optio
  assert.match(card(reserve(),pid),/0 из 1/);
  const proposal=buy(),before=f.model();
  f.apply(proposal);
- assert.match(changeSummary(proposal.preview,f.model().sources,before).html,/Подходит для варианта 2/);
+ const summary=changeSummary(proposal.preview,f.model().sources,before).html;
+ assert.match(summary,/Билет вне рабочего маршрута\. Появится задача\. Подходит для варианта 2/);
+ assert.doesNotMatch(summary,/Прежний билет/);
  assert.match(card(f.model(),x.train.placement),/0 из 1/);
  assert.doesNotMatch(card(f.model(),x.train.placement),/Нужна проверка/);
  assert.match(card(reserve(),pid),/1 из 1/);
@@ -600,8 +602,11 @@ test('a ticket purchased on the working train does not move to a different depar
  f.write(attachment(x.task.item,'Только 7 января'));
  f.write([f.change('items',x.task.item,'set_task_state',{state:'done'})]);
  assert.match(placementCard(reserve(),f.row('placements',pid)),/0 из 1/);
- choose(r.early.option);
+ const before=f.model(),swap=f.preview([f.change('decisions',r.decision.decision,'choose_working',{option_id:r.early.option,manual_route:true})]);
+ f.apply(swap);
  assert.equal(followUps().length,1);
+ const summary=changeSummary(swap.preview,f.model().sources,before).html;
+ assert.match(summary,/7 янв\. · 10:00[^]*Прежний билет останется действующим[^]*Подходит для варианта 1/);
  const next=f.row('needs',x.n.need).purchase_task_id;
  assert.ok(next&&next!==x.task.item);
  assert.doesNotMatch(detail(f.model(),'item',next,true).html,/Только 7 января/);
@@ -610,6 +615,9 @@ test('a ticket purchased on the working train does not move to a different depar
  assert.equal(followUps().length,1);
  assert.equal(returnableTicket(f.model(),followUps()[0].id).date_start,'2035-01-06');
  assert.equal(f.model().sources.services.filter(v=>v.title==='Поезд').length,2);
+ const [active,other]=registry(f.model()).split('Билеты вне маршрута');
+ assert.match(active,/Поезд[^]*7 янв\. · 10:00/);
+ assert.match(other,/Поезд[^]*6 янв\. · 10:00/);
 });
 
 test('a visit that only exists in a spare option reuses its own task without adding it to the working list',async t=>{

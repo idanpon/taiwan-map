@@ -134,11 +134,25 @@ test('editing one booking field does not fill in missing policies or overwrite u
  assert.deepEqual(serviceCorrection({...v,date_end:'2035-01-06'},old,v),{date_end:'2035-01-06'});
 });
 
+test('an overnight trip shows the date and zone once per timed edge without masking date-only changes',()=>{
+ const after={starts_at:'2035-01-11T15:45:00.000Z',ends_at:'2035-01-11T18:55:00.000Z',
+  start_timezone:'Asia/Taipei',end_timezone:'Asia/Tokyo',date_start:'2035-01-11',date_end:'2035-01-12'};
+ const c={entity:'placements',action:'create',fields:Object.keys(after),after};
+ assert.deepEqual(routeChangeFields(c).fields,['starts_at','ends_at']);
+ const before={...after,ends_at:null,date_end:'2035-01-11',end_timezone:'Asia/Taipei'};
+ assert.deepEqual(routeChangeFields({...c,before,action:'update',fields:['ends_at','date_end','end_timezone']}).fields,['ends_at','date_end','end_timezone']);
+ assert.deepEqual(routeChangeFields({...c,after:{...after,date_end:'2035-01-13'}}).fields,['starts_at','ends_at','end_timezone','date_end']);
+ assert.deepEqual(routeChangeFields({...c,fields:['date_start','date_end']}).fields,['date_start','date_end']);
+ assert.equal(routeChangeValue('end_timezone','Asia/Tokyo'),'Токио');
+ assert.equal(routeChangeValue('start_timezone','Asia/Taipei'),'Тайбэй');
+});
+
 test('route details omit empty defaults on creation but keep explicit deletion of a note',()=>{
  const after={kind:'task',title:'Купить билеты',note:'',event_timezone:'Asia/Taipei',fixed_external:0,
   completion_snapshot_json:null,transport_json:null,source_urls:'[]',sort_order:0,archived_at:null};
  const c={entity:'items',action:'create',fields:Object.keys(after),after};
  assert.deepEqual(routeChangeFields(c).fields,['kind','title']);
+ assert.deepEqual(routeChangeFields({...c,name:after.title}).fields,['kind']);
  assert.deepEqual(routeChangeFields({...c,action:'update',before:{note:'Текст'},fields:['note']}).fields,['note']);
  assert.equal(routeChangeValue('state','closed'),'Закрыто');
 });

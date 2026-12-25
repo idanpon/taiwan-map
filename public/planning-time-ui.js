@@ -1,5 +1,5 @@
 import {dateLabel,validDate} from './planning-model.js';
-import {initialZone,localPoint,localInstants,tripLocalInstants,resolveLocalChoice,offsetLabel,validClock,namedZone,minute} from './trip-timezones.js';
+import {initialZone,commonZones,localPoint,localInstants,tripLocalInstants,resolveLocalChoice,offsetLabel,validClock,namedZone,minute} from './trip-timezones.js';
 import {dateInput,dateValue} from './date-picker.js';
 
 const icon=(path,classes='')=>`<svg class="timezone-icon ${classes}" viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
@@ -144,23 +144,12 @@ export function itemDateEditor(item,plan,esc,{showFixed=true}={}){
  return {html,mount,values};
 }
 
-const commonZones=new Map([
- ['Europe/Moscow','Москва'],
- ['Asia/Taipei','Тайбэй (Тайвань)'],
- ['Asia/Shanghai','Китай (Пекин, Шанхай)'],
- ['Asia/Hong_Kong','Гонконг'],
- ['Asia/Tokyo','Токио'],
- ['Asia/Seoul','Сеул'],
- ['Asia/Bangkok','Бангкок'],
- ['Asia/Dubai','Дубай'],
- ['UTC','UTC']
-]);
 const zoneRegions={
  Africa:'Африка',America:'Америка',Antarctica:'Антарктика',Arctic:'Арктика',
  Asia:'Азия',Atlantic:'Атлантика',Australia:'Австралия',Europe:'Европа',
  Indian:'Индийский океан',Pacific:'Тихий океан',other:'Другие пояса'
 };
-export function zoneOptions(changes,esc,selected){
+export function zoneOptions(changes,esc,selected,{placeholder=true}={}){
  const option=(zone,label)=>`<option value="${esc(zone)}"${zone===selected?' selected':''}>${esc(label)}</option>`;
  // Keep saved identifiers selectable even if the browser omits them from its list.
  const zones=new Set([...(Intl.supportedValuesOf?.('timeZone')||[]),...changes.map(change=>change.zone)]);
@@ -174,7 +163,8 @@ export function zoneOptions(changes,esc,selected){
  const common=[...commonZones].map(([zone,label])=>option(zone,label)).join('');
  const regional=[...groups].filter(([,options])=>options.length)
   .map(([region,options])=>`<optgroup label="${zoneRegions[region]}">${options.join('')}</optgroup>`).join('');
- return `<option value="">Выберите пояс</option><optgroup label="Частые пояса">${common}</optgroup>${regional}`;
+ const empty=placeholder?'<option value="">Выберите пояс</option>':'';
+ return `${empty}<optgroup label="Частые пояса">${common}</optgroup>${regional}`;
 }
 export function editTripTime({trip,plan,esc,showDialog,dialog,setBusy,setDirty,error,api,load,review,toast}){
  const optionsHtml=zoneOptions(plan.changes,esc);

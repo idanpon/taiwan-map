@@ -2,7 +2,7 @@ import {routeIcon as icon} from './route-ui.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {localInput,slotInput,instantInput,ref} from './route-planning-model.js';
 import {zoneOptions} from './planning-time-ui.js';
-import {validClock} from './trip-timezones.js';
+import {validClock,zoneName} from './trip-timezones.js';
 import {transportModes} from './planning-travel.js';
 import {parseJson,serviceStateLabels} from './planning-presentation.js';
 import {dateInput,dateValue,setDateValue} from './date-picker.js';
@@ -16,6 +16,19 @@ export function input(name,label,value='',type='text',extra=''){
 }
 export const area=(name,label,value='')=>`<label>${esc(label)}<textarea class="ui-field ui-field--soft" name="${name}">${esc(value??'')}</textarea></label>`;
 export const select=(name,label,options,value='')=>`<label>${esc(label)}<select class="ui-field ui-field--soft" name="${name}">${Object.entries(options).map(([id,text])=>`<option value="${esc(id)}" ${id===String(value)?'selected':''}>${esc(text)}</option>`).join('')}</select></label>`;
+// The new-item form starts with all its zone controls hidden. Build each list only once, when shown.
+export function zoneField(name,label,zone){
+ if(!Intl.supportedValuesOf)return input(name,label,zone,'text','required');
+ return `<label>${esc(label)}<select class="ui-field ui-field--soft" name="${name}" data-route-zone><option value="${esc(zone)}" selected>${esc(zoneName(zone))}</option></select></label>`;
+}
+export function populateRouteZones(form){
+ for(const select of form.querySelectorAll('select[data-route-zone]')){
+  if(select.closest('[hidden]'))continue;
+  const zone=select.value;
+  select.innerHTML=zoneOptions([{zone}],esc,zone,{placeholder:false});
+  select.removeAttribute('data-route-zone');
+ }
+}
 export const check=(name,label,value=false)=>`<label class="inline-check"><input type="checkbox" name="${name}" ${value?'checked':''}>${esc(label)}</label>`;
 export function formPreview({controls='',messages=''}){
  if(!controls&&!messages)return '';
@@ -53,8 +66,8 @@ export function constraintFields(p){
  const zone=p.start_timezone||'Asia/Taipei',endZone=p.end_timezone||zone;
  return select('constraint_kind','Ограничение',{fixed_start:'Начало',fixed_interval:'Весь интервал',window:'Временное окно',date_range:'Даты',min_duration:'Минимальная длительность',max_duration:'Максимальная длительность'},p.starts_at?'fixed_start':'date_range')+
   input('date_start','Дата начала',p.date_start,'date')+input('date_end','Дата окончания',p.date_end||p.date_start,'date')+
-  input('starts_at','Начало',localInput(p.starts_at,zone),'datetime-local')+input('start_timezone','Часовой пояс',zone,'text','required')+
-  input('ends_at','Окончание',localInput(p.ends_at,endZone),'datetime-local')+input('end_timezone','Пояс окончания',endZone,'text','required')+
+  input('starts_at','Начало',localInput(p.starts_at,zone),'datetime-local')+zoneField('start_timezone','Часовой пояс',zone)+
+  input('ends_at','Окончание',localInput(p.ends_at,endZone),'datetime-local')+zoneField('end_timezone','Пояс окончания',endZone)+
   input('minutes','Длительность, мин',60,'number','required min="1" max="1000000"')+input('source_url','Источник','','url');
 }
 export function constraintValues(v){
@@ -71,7 +84,7 @@ export function constraintValues(v){
  if(!end||end<=start)throw Error('Укажите окончание позже начала с учётом часовых поясов.');
  return {start,end,start_timezone:timezone,end_timezone:v.end_timezone};
 }
-export function slotFields(p={}){return select('precision','Точность времени',{unscheduled:'Пока без даты',day:'Даты',part_of_day:'Часть дня',approximate:'Примерное время',exact:'Точное время'},p.precision||'unscheduled')+`<div class="form-columns">${input('starts_at','Дата начала',localInput(p.starts_at,p.start_timezone)||p.date_start,'datetime-local')}${input('ends_at','Дата окончания',localInput(p.ends_at,p.end_timezone)||p.date_end,'datetime-local')}</div><div class="form-columns">${input('start_timezone','Пояс начала',p.start_timezone||'Asia/Taipei')}${input('end_timezone','Пояс окончания',p.end_timezone||p.start_timezone||'Asia/Taipei')}</div>`+select('part_of_day','Часть дня',{morning:'Утро',afternoon:'День',evening:'Вечер',night:'Ночь'},p.part_of_day||'morning')+'<p class="route-caption" data-slot-time-help>Точное время вводится в указанном часовом поясе.</p><p class="route-caption" data-slot-stay-help hidden>Даты проживания задаются до дня выезда, не включая его.</p>';}
+export function slotFields(p={}){return select('precision','Точность времени',{unscheduled:'Пока без даты',day:'Даты',part_of_day:'Часть дня',approximate:'Примерное время',exact:'Точное время'},p.precision||'unscheduled')+`<div class="form-columns">${input('starts_at','Дата начала',localInput(p.starts_at,p.start_timezone)||p.date_start,'datetime-local')}${input('ends_at','Дата окончания',localInput(p.ends_at,p.end_timezone)||p.date_end,'datetime-local')}</div><div class="form-columns">${zoneField('start_timezone','Пояс начала',p.start_timezone||'Asia/Taipei')}${zoneField('end_timezone','Пояс окончания',p.end_timezone||p.start_timezone||'Asia/Taipei')}</div>`+select('part_of_day','Часть дня',{morning:'Утро',afternoon:'День',evening:'Вечер',night:'Ночь'},p.part_of_day||'morning')+'<p class="route-caption" data-slot-time-help>Точное время вводится в указанном часовом поясе.</p><p class="route-caption" data-slot-stay-help hidden>Даты проживания задаются до дня выезда, не включая его.</p>';}
 const titleField=i=>input('title','Название',i.title,'text','required maxlength="300"');
 const notes=i=>area('description','Описание',i.description)+area('note','Заметка участников',i.note);
 const priority=i=>select('priority','Приоритет',{low:'Низкий',normal:'Обычный',high:'Высокий',critical:'Срочный'},i.priority||'normal');
@@ -112,7 +125,7 @@ export function newItemFields(users,places,zone){
   slotFields({start_timezone:zone})+
   '<div class="form-columns">'+input('local_date','Срок','','date')+
   input('deadline_time','Время (необязательно)','','text','inputmode="numeric" placeholder="ЧЧ:ММ"')+'</div>'+
-  `<label>Часовой пояс<select name="timezone" class="ui-field ui-field--soft">${zoneOptions([{zone}],esc,zone)}</select></label>`+
+  zoneField('timezone','Часовой пояс',zone)+
   assignee({},users)+priority({})+
   '<details><summary>Дополнительно</summary>'+transportDetails({})+notes({})+'</details>';
 }
@@ -147,7 +160,7 @@ export function serviceFields(v={}){
  const t=parseJson(v.terms_json,{schema_version:1});
  const types={admission:'Вход / посещение',stay:'Проживание',transport:'Транспорт'};
  const kind=v.id?`<input type="hidden" name="kind" value="${esc(v.kind)}"><p class="route-caption">${esc(types[v.kind])}</p>`:select('kind','Тип услуги',types,v.kind||'admission');
- return kind+input('title','Название услуги',v.title,'text','required maxlength="300"')+(v.id?`<input type="hidden" name="state" value="${esc(v.state)}">`:select('state','Состояние',Object.fromEntries(['confirmed','pending','cancelled'].map(k=>[k,serviceStateLabels[k]])),v.state||'confirmed'))+select('validity','Условия времени',{unknown:'Нужно уточнить',exact_start:'Фиксировано начало',exact_interval:'Фиксирован весь интервал',date_range:'Диапазон дат',open_window:'Можно выбрать время в интервале'},v.validity||'unknown')+`<div class="form-columns">${input('starts_at','Начало, местное время',localInput(v.starts_at,v.start_timezone),'datetime-local')}${input('ends_at','Окончание, местное время',localInput(v.ends_at,v.end_timezone),'datetime-local')}${input('date_start','С даты / заселение',v.date_start,'date')}${input('date_end','До даты / выезд',v.date_end,'date')}${input('start_timezone','Пояс начала',v.start_timezone||'Asia/Taipei')}${input('end_timezone','Пояс окончания',v.end_timezone||v.start_timezone||'Asia/Taipei')}${input('capacity_units','Количество',v.capacity_units??'','number','min="1" step="1"')}${select('unit_type','Единицы',units,v.unit_type||'unspecified')}</div>`+(v.state==='held'?input('hold_expires','Срок брони у поставщика',localInput(v.hold_expires_at,v.start_timezone),'datetime-local'):'')+`<details><summary>Условия посещения и обмена</summary><div class="form-columns">${input('arrival_lead_minutes','Прибыть заранее, мин',v.arrival_lead_minutes??0,'number','min="0" step="1"')}${input('exit_allowance_minutes','После окончания, мин',v.exit_allowance_minutes??0,'number','min="0" step="1"')}${input('min_duration_minutes','Минимальная длительность, мин',t.min_duration_minutes??'','number','min="1"')}${input('max_duration_minutes','Максимальная длительность, мин',t.max_duration_minutes??'','number','min="1"')}</div>${select('cancellation_policy','Отмена',{unknown:'Неизвестно',allowed:'Разрешена',forbidden:'Запрещена'},t.cancellation_policy||'unknown')}${select('change_policy','Изменения',{unknown:'Неизвестно',allowed:'Разрешены',forbidden:'Запрещены'},t.change_policy||'unknown')+area('terms_notes','Подробности условий',t.notes||'')}</details>`+input('source_url','Ссылка на условия',v.source_url||'','url');}
+ return kind+input('title','Название услуги',v.title,'text','required maxlength="300"')+(v.id?`<input type="hidden" name="state" value="${esc(v.state)}">`:select('state','Состояние',Object.fromEntries(['confirmed','pending','cancelled'].map(k=>[k,serviceStateLabels[k]])),v.state||'confirmed'))+select('validity','Условия времени',{unknown:'Нужно уточнить',exact_start:'Фиксировано начало',exact_interval:'Фиксирован весь интервал',date_range:'Диапазон дат',open_window:'Можно выбрать время в интервале'},v.validity||'unknown')+`<div class="form-columns">${input('starts_at','Начало, местное время',localInput(v.starts_at,v.start_timezone),'datetime-local')}${input('ends_at','Окончание, местное время',localInput(v.ends_at,v.end_timezone),'datetime-local')}${input('date_start','С даты / заселение',v.date_start,'date')}${input('date_end','До даты / выезд',v.date_end,'date')}${zoneField('start_timezone','Пояс начала',v.start_timezone||'Asia/Taipei')}${zoneField('end_timezone','Пояс окончания',v.end_timezone||v.start_timezone||'Asia/Taipei')}${input('capacity_units','Количество',v.capacity_units??'','number','min="1" step="1"')}${select('unit_type','Единицы',units,v.unit_type||'unspecified')}</div>`+(v.state==='held'?input('hold_expires','Срок брони у поставщика',localInput(v.hold_expires_at,v.start_timezone),'datetime-local'):'')+`<details><summary>Условия посещения и обмена</summary><div class="form-columns">${input('arrival_lead_minutes','Прибыть заранее, мин',v.arrival_lead_minutes??0,'number','min="0" step="1"')}${input('exit_allowance_minutes','После окончания, мин',v.exit_allowance_minutes??0,'number','min="0" step="1"')}${input('min_duration_minutes','Минимальная длительность, мин',t.min_duration_minutes??'','number','min="1"')}${input('max_duration_minutes','Максимальная длительность, мин',t.max_duration_minutes??'','number','min="1"')}</div>${select('cancellation_policy','Отмена',{unknown:'Неизвестно',allowed:'Разрешена',forbidden:'Запрещена'},t.cancellation_policy||'unknown')}${select('change_policy','Изменения',{unknown:'Неизвестно',allowed:'Разрешены',forbidden:'Запрещены'},t.change_policy||'unknown')+area('terms_notes','Подробности условий',t.notes||'')}</details>`+input('source_url','Ссылка на условия',v.source_url||'','url');}
 // The full form has visual defaults (0 minutes, unknown policies). Keep the original data for untouched fields.
 export function serviceCorrection(v,old,initial){
  const before=serviceInput(initial,old),after=serviceInput(v,old);

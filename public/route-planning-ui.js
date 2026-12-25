@@ -27,16 +27,16 @@ import {taskConditions} from './planning-preparation-graph.js';
 import {createRouteEditors} from './route-planning-editors.js';
 import {fieldNames,valueNames,bookingChangeText} from './planning-change-fields.js';
 import {returnableTicket} from './route-purchase.js';
-import {routeOptions,routeOptionName,presentChanges,serviceStateLabels,sourceLabels,labelFor,when,previewBackground,collectionLabels} from './planning-presentation.js';
+import {routeOptions,routeOptionName,presentChanges,serviceStateLabels,sourceLabels,labelFor,previewBackground,collectionLabels} from './planning-presentation.js';
 import {reminderCard} from './planning-reminders-ui.js';
 import {createTimeReview} from './planning-time-ui.js';
 import {derivePlanning} from './planning-projection.js';
-import {form,values} from './route-planning-forms.js';
+import {form,values,populateRouteZones} from './route-planning-forms.js';
 import {createRoutePlanningDrag} from './route-planning-drag.js';
 import {routeMoveInterval} from './route-drop-plan.js';
 import {moveRouteCommands} from './route-choice-actions.js';
 import {ticketTimeReviewFields,ticketTimeCommands,initTicketTimeReview} from './route-ticket-timing.js';
-import {compactWhen as dropWhen} from './route-time.js';
+import {compactWhen} from './route-time.js';
 import {networkFailure} from './api-client.js';
 
 // A lost response is not a failed write. Check the original draft, never resend it.
@@ -198,9 +198,10 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   if(!allowed)return;if(!options.appearance&&dialog.open)options={...options,appearance:headingState.get(dialog)};show(title,html,options);if(options.key?.type==='completion')history.replaceState(null,'','#item='+encodeURIComponent(options.key.id));const f=content.querySelector('form');
   const button=f.querySelector('[type=submit]'),changed=()=>!options.hasChanges||options.hasChanges(f);
   const canSubmit=()=>options.canSubmit?options.canSubmit(f):changed();
+  let initialFields;
   const markEdit=()=>{
    if(options.hasChanges||options.canSubmit)button.disabled=!canSubmit();
-   setDirty(changed());
+   setDirty(initialFields?initialFields.some(([field,value])=>field.value!==value):changed());
   };
   f.onsubmit=async e=>{
    e.preventDefault();
@@ -313,11 +314,14 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
     showFields(['date_start','date_end'],mode==='date_range');
     showFields(['hold_expires'],v.state==='held');
    }
+   populateRouteZones(f);
   };
   f.addEventListener('change',sync);
   f.addEventListener('input',markEdit);
   f.addEventListener('change',markEdit);
   sync();
+  // FormData would miss text and times temporarily hidden by a change of type or precision.
+  if(creation)initialFields=Array.from(f.elements).filter(field=>field.name).map(field=>[field,field.value]);
   if(options.hasChanges||options.canSubmit)markEdit();
   return f;
  }
@@ -702,7 +706,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    if(key==='state'&&row.kind==='visit'&&Object.hasOwn(visitResults,v))return visitResults[v].label;
    if(['completed_at','archived_at'].includes(key)&&typeof v==='number')return new Date(v).toLocaleString('ru');
    if(key==='asset_id')return fileNames.get(v)||'Загруженный файл';
-   if(['starts_at','ends_at','at'].includes(key)&&typeof v==='string')return when({at:v,timezone:row[key==='ends_at'?'end_timezone':'start_timezone']||row.timezone||row.event_timezone});
+   if(['starts_at','ends_at','at'].includes(key)&&typeof v==='string')return compactWhen({starts_at:v,start_timezone:row[key==='ends_at'?'end_timezone':'start_timezone']||row.timezone||row.event_timezone},{year:true});
    if(typeof v==='boolean')return v?'Да':'Нет';
    if(key.endsWith('_json')){try{return format(JSON.parse(v),'');}catch{return String(v);}}
    if(Array.isArray(v))return v.map(x=>format(x,'')).join(', ')||'—';
@@ -1031,7 +1035,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    <input id="route-move-duration" class="ui-field" name="route_move_duration" type="number" min="${fit.minimum}" max="${fit.available}" step="1" value="${fit.duration}" required>
    <button type="button" class="ui-button ui-button--quiet route-button" data-route-use-duration>Подставить ${fit.available} мин</button>
    ${fit.reason?`<p class="route-caption">${esc(fit.reason)}</p>`:''}</div>`:'';
-  const summary=`<p class="route-caption" data-manual-move-time ${short||review?.tickets.length?'hidden':''}>${esc(dropWhen(fit.preview,{year:true}))}</p>`;
+  const summary=`<p class="route-caption" data-manual-move-time ${short||review?.tickets.length?'hidden':''}>${esc(compactWhen(fit.preview,{year:true}))}</p>`;
   const f=showForm(short?'Сократить длительность':'Билеты при переносе',
    form(duration+summary+`<div data-manual-ticket-review>${review?.html||''}</div>`,fit.options.createWith?.length?'Создать выбор':'Перенести',{cancel:true}),
    async f=>{
@@ -1047,7 +1051,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
     const timing=slot&&ticketTimeReviewFields(snapshot,p,slot);
     const time=f.querySelector('[data-manual-move-time]');
     time.hidden=!slot||Boolean(timing?.tickets.length);
-    time.textContent=slot?dropWhen(slot,{year:true}):'';
+    time.textContent=slot?compactWhen(slot,{year:true}):'';
     reviewBox.innerHTML=timing?.html||'';
     for(const field of reviewBox.querySelectorAll('select[name^="purchase_"]'))field.required=true;
    };

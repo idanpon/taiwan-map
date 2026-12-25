@@ -13,7 +13,7 @@ import {decisionActive} from './planning-scopes.js';
 import {byId,viewedModel,preparationRows,calendarDeadlines,calendarFacts,placementPreparation,placementScheduleIssues,bookingServices,ticketRequirements,routeDayGroups,groupRouteEntries,routeDateSource} from './route-planning-model.js';
 import {softRow} from './soft-row.js';
 import {transportCaption} from './route-transport.js';
-import {readinessLabels,serviceStateLabels,labelFor,issueText,issueRefs,routeDecisionTitle,routeOptionName} from './planning-presentation.js';
+import {readinessLabels,serviceStateLabels,labelFor,repeatedServiceTitle,issueText,issueRefs,routeDecisionTitle,routeOptionName} from './planning-presentation.js';
 export const btn=actionButton;
 export const link=(type,id,label)=>btn('open',type+':'+id,esc(label));
 export function excludedList(s,rows,allowed){
@@ -291,7 +291,8 @@ export function bookingCard(model,b){
  const target=single?'service:'+single.id:'booking:'+b.id;
  const label=single?labelFor(model.sources,'service',single.id):b.provider_name||b.reference||'Бронь',kind=b.category==='lodging'?'stay':['rail','air'].includes(b.category)?'transport':'visit';
  const appearance={icon:icon(kind==='stay'?'bed-double':b.category==='air'?'plane':b.category==='rail'?'train':'ticket'),tone:kind==='stay'?'lodging':'accent'};
- const meta=[single?b.provider_name:'',b.reference,services.length>1?'Позиций в заказе: '+services.length:''].filter(Boolean).join(' · ');
+ const date=single&&(single.starts_at||single.date_start)&&repeatedServiceTitle(model.sources,single)?compactWhen(single):'';
+ const meta=[date,single?b.provider_name:'',b.reference,services.length>1?'Позиций в заказе: '+services.length:''].filter(Boolean).join(' · ');
  const review=services.map(v=>serviceReview(model,v)).filter(Boolean);
  const badges=review.length?[readinessPill('needs_review')]:[];
  const caption=[meta,review[0],attachmentCountLabel(model.sources,b.id,single?.id,{shared:services.length>1})].filter(Boolean).join(' · ');

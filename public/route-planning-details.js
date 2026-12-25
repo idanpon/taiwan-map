@@ -11,7 +11,7 @@ import {byId,activeRows,placementPreparation,bookingServices,ticketRequirements,
 import {purchaseKind,purchaseTask,variantPurchase,showPurchaseReceipt,purchaseTitle,purchasesForTask,assignedPurchase,returnableTicket} from './route-purchase.js';
 import {attachmentBindings} from './route-attachments.js';
 import {activePlacement,live,matchTime} from './planning-readiness.js';
-import {labelFor,when,readinessLabels,serviceStateLabels,parseJson,issueRefs,routeOptions} from './planning-presentation.js';
+import {labelFor,repeatedServiceTitle,when,readinessLabels,serviceStateLabels,parseJson,issueRefs,routeOptions} from './planning-presentation.js';
 import {deadlineTarget,deadlineLabels,taskReminderTarget} from './planning-deadline-view.js';
 import {btn,link,section,issuesHtml,placementCard,placementStatus,preparationChecks,bookingCard} from './route-planning-view.js';
 const minutes=value=>value==null?'нужно уточнить':value+' мин';
@@ -377,11 +377,18 @@ export function registry(model){
  const released=new Map(model.derived.services.filter(v=>v.effective_state==='confirmed'&&v.unused_nights.length).map(v=>[v.id,v.unused_nights]));
  const outside=activeRows(s,'services').filter(v=>unused.has(v.id)||released.has(v.id));
  const inRoute=bookings.filter(b=>!outside.some(v=>v.booking_id===b.id)||bookingServices(s,b.id).some(v=>!unused.has(v.id)));
- const other=outside.map(service=>softRow({
-  title:labelFor(s,'service',service.id),meta:[released.has(service.id)?nightRanges(released.get(service.id)).map(nightLabel).join(', '):service.route_disposition==='unused'?'Оставлен без использования':compactWhen(service),...alternativeFitLabels(model,service),attachmentCountLabel(s,service.booking_id,service.id)].join(' · '),
-  icon:icon(service.kind==='stay'?'bed-double':'ticket'),iconTone:service.kind==='stay'?'lodging':'accent',
-  attributes:`data-route-action="open" data-id="service:${esc(service.id)}"`
- })).join('');
+ const other=outside.map(service=>{
+  const kept=service.route_disposition==='unused',nights=released.get(service.id);
+  const showTime=!kept||(service.starts_at||service.date_start)&&repeatedServiceTitle(s,service);
+  const date=nights?nightRanges(nights).map(nightLabel).join(', '):showTime?compactWhen(service):'';
+  const meta=[date,kept?'Оставлен без использования':'',...alternativeFitLabels(model,service),
+   attachmentCountLabel(s,service.booking_id,service.id)].filter(Boolean).join(' · ');
+  return softRow({
+   title:labelFor(s,'service',service.id),meta,
+   icon:icon(service.kind==='stay'?'bed-double':'ticket'),iconTone:service.kind==='stay'?'lodging':'accent',
+   attributes:`data-route-action="open" data-id="service:${esc(service.id)}"`
+  });
+ }).join('');
  return (inRoute.map(b=>bookingCard(model,b)).join('')+(other?section('Билеты вне маршрута',`<div class="ui-soft-list">${other}</div>`):''))||
   '<p class="muted">Билетов и броней пока нет.</p>';
 }
