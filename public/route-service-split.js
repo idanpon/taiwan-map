@@ -31,6 +31,8 @@ export function splitEditor(s,v,placeSelect){
  const links=activeRows(s,'booking_documents').filter(l=>l.service_id===v.id);
  const needs=activeRows(s,'need_services').filter(l=>l.service_id===v.id);
  const parts=[0,1];
+ const targets=[...links.map(l=>['doc',l.document_id,'document']),...needs.map(l=>['need',l.need_id,'need'])];
+ const skip=targets.map(([prefix,id,type])=>check('skip_'+prefix+'_'+id,'Не переносить · '+labelFor(s,type,id))).join('');
  const assignments=links.length||needs.length?parts.map(i=>
   `<fieldset><legend>Часть ${i+1}</legend>${links.map(l=>check('doc'+i+'_'+l.document_id,labelFor(s,'document',l.document_id))).join('')}${
    needs.map(l=>check('need'+i+'_'+l.need_id,labelFor(s,'need',l.need_id))+
@@ -45,7 +47,7 @@ export function splitEditor(s,v,placeSelect){
     input('connection_departure','Отправление после пересадки','','datetime-local')+
     zoneField('connection_timezone','Пояс пересадки',v.start_timezone||'Asia/Taipei')+placeSelect():'')+
   '<p class="route-caption">Исходная позиция останется в истории.</p>'+
-  (assignments?'<p>Отметьте вложения и требования для каждой части. Неотмеченные связи не перенесутся.</p>'+assignments:'');
+  (assignments?'<p>Отметьте вложения и требования для каждой части. Один файл можно оставить в обеих частях.</p>'+assignments+skip:'');
 
  function build(data){
   const mode=data.mode,first=Number(data.first_units);
@@ -61,6 +63,10 @@ export function splitEditor(s,v,placeSelect){
    if(!incoming||!outgoing)throw Error('Укажите даты и время прибытия и отправления на пересадке.');
    if(!(Date.parse(v.starts_at)<Date.parse(incoming)&&Date.parse(incoming)<=Date.parse(outgoing)&&Date.parse(outgoing)<Date.parse(v.ends_at)))
     throw Error('Пересадка должна быть внутри переезда. Отправление не может быть раньше прибытия.');
+  }
+  for(const [prefix,id,type] of targets){
+   if(!parts.some(i=>data[prefix+i+'_'+id])&&!data['skip_'+prefix+'_'+id])
+    throw Error('Выберите часть или отметьте «Не переносить» для «'+labelFor(s,type,id)+'».');
   }
   return {mode,parts:parts.map(i=>{
    const range=mode==='nights'?{date_start:i?data.split_date:v.date_start,date_end:i?v.date_end:data.split_date}:
@@ -99,6 +105,15 @@ export function setupSplitForm(form){
    field.closest('label').hidden=field.disabled;
   };
  });
+ for(const field of form.querySelectorAll('input[name^=skip_]')){
+  const [,prefix,...rest]=field.name.split('_'),id=rest.join('_');
+  const choices=[0,1].map(i=>form.elements[prefix+i+'_'+id]);
+  fields.push(()=>{
+   field.disabled=choices.some(el=>el.checked);
+   if(field.disabled)field.checked=false;
+   field.closest('label').hidden=field.disabled;
+  });
+ }
  const update=()=>fields.forEach(refresh=>refresh());
  first?.addEventListener('input',update);
  form.addEventListener('change',update);

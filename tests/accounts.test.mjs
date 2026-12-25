@@ -343,6 +343,9 @@ test('a saved display name does not roll back a concurrent role or access change
    disabled:{name:'disabled',type:'checkbox',checked:false,defaultChecked:false,closest:()=>null},
    role:{...text('role','editor'),type:'select-one',options:[{value:'admin'},{value:'editor',defaultSelected:true},{value:'viewer'}]}};
   assert.equal((await f.call(path,'PUT',{role:'viewer',disabled:true},f.admin)).status,200);
+  fields.name.value=' Writer ';
+  fields.username.value='WRITER';
+  assert.deepEqual(memberChanges({elements:fields}),{});
   fields.name.value='Новое имя';
   const edit=memberChanges({elements:fields});
   assert.deepEqual(edit,{name:'Новое имя'});

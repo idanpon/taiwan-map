@@ -15,7 +15,12 @@ const hasAccountEdits=form=>[...form.elements].some(edited);
 // The server accepts partial updates. Do not write an old role when only the name changed.
 export function memberChanges(form){
  const fields=form.elements,changes={};
- for(const key of ['name','username','role'])if(edited(fields[key]))changes[key]=fields[key].value;
+ for(const key of ['name','username','role']){
+  const field=fields[key];
+  if(!edited(field))continue;
+  const value=key==='username'?field.value.trim().toLowerCase():field.value.trim();
+  if(value!==field.defaultValue)changes[key]=value;
+ }
  if(edited(fields.disabled))changes.disabled=fields.disabled.checked;
  if(fields.password.value){
   changes.password=fields.password.value;

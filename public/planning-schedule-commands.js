@@ -78,6 +78,7 @@ export function purchasesForTimeReview(s,p){
   const bookedTasks=new Set((s.services||[]).filter(live).map(v=>v.purchased_for_task_id));
   return s.items.filter(t=>live(t)&&taskIds.has(t.id)&&attachments.has(t.id)&&!bookedTasks.has(t.id));
 }
+export const optionalTicket=ticket=>['unused','follow_up'].includes(ticket.route_disposition);
 function validateTimeChoices(expected,choices,idField){
   const selected=choices||[],ids=new Set(selected.map(choice=>choice[idField]));
   if(expected.length!==selected.length||ids.size!==expected.length||expected.some(row=>!selected.some(choice=>choice[idField]===row.id&&choice.version===row.version)))invalid('TICKET_REVIEW_CHANGED','Билеты или вложения изменились. Откройте перенос снова.',409);
@@ -122,7 +123,8 @@ export function scheduleContext(ctx){
         let services=[...new Map([...boundServices(before,original,now),...boundServices(s,p,now)].map(v=>[v.id,v])).values()];
         const explicitReview=c.ticket_choices||c.purchase_choices;
         if(explicitReview){
-          const originalTickets=ticketsForTimeReview(before,original,now);
+          const originalTickets=ticketsForTimeReview(before,original,now).filter(ticket=>
+            !optionalTicket(ticket)||c.ticket_choices?.some(choice=>choice.service_id===ticket.id));
           validateTimeChoices(originalTickets,c.ticket_choices,'service_id');
           validateTimeChoices(purchasesForTimeReview(before,original),c.purchase_choices,'task_id');
           reviewed.add(p.id);
@@ -250,7 +252,7 @@ export function scheduleOutcome(before,s,state,now){
     const next=s.placements.find(x=>x.id===p.id);
     if(!next||!changesTicketTime(p,next))continue;
     if(before.items.some(item=>item.id===p.item_id&&item.kind==='stay'))continue;
-    const attached=ticketsForTimeReview(before,p,now).filter(ticket=>(ticket.purchased_for_task_id||hasTicketAttachment(before,ticket))&&
+    const attached=ticketsForTimeReview(before,p,now).filter(ticket=>!optionalTicket(ticket)&&(ticket.purchased_for_task_id||hasTicketAttachment(before,ticket))&&
       rememberedTicketFit(s,next,s.services.find(v=>v.id===ticket.id)??ticket)===null);
     const purchases=purchasesForTimeReview(before,p);
     if(!attached.length&&!purchases.length)continue;

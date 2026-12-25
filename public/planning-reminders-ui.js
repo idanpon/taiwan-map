@@ -1,7 +1,7 @@
 import { isTravel } from './planning-travel.js';
 import {pushIcon} from './notifications.js';
 import {pointText,zoneBadge} from './planning-time-ui.js';
-import {reminderPlan,localPoint,tripLocalInstants,validClock,minute} from './trip-timezones.js';
+import {reminderPlan,pointInZone,zoneName,localPoint,tripLocalInstants,validClock,minute} from './trip-timezones.js';
 import {dateLabel,validDate} from './planning-model.js';
 import {dateInput,dateValue} from './date-picker.js';
 
@@ -12,6 +12,12 @@ function offsetLabel(minutes){
  if(isPreset(minutes))return presets[minutes];
  const [days,hours,rest]=[Math.floor(minutes/1440),Math.floor(minutes%1440/60),minutes%60];
  return 'За '+[days?days+' дн.':'',hours?hours+' ч':'',rest?rest+' мин':''].filter(Boolean).join(' ');
+}
+export function localReminder(item,point,offset){
+ const zone=item.start_timezone||item.event_timezone;
+ if(!point||point.at==null||!zone||point.zone===zone||item.kind==='task'||item.deadline_id||!item.starts_at)return '';
+ const local=pointInZone(point.at,zone,zoneName(zone));
+ return (local.day===point.day?'':dateLabel(local.day)+' · ')+local.time+' · '+zoneName(zone)+(offset?', '+offsetLabel(offset).toLowerCase()+' до начала':', в начале');
 }
 export function reminderCard({mount,item,plan,notifications,api,esc,review,setDirty,setBusy,toast,openSettings}){
  const path='/api/planning/'+(item.deadline_id?'deadlines':'items')+'/'+encodeURIComponent(item.id)+'/reminder';
@@ -42,7 +48,8 @@ export function reminderCard({mount,item,plan,notifications,api,esc,review,setDi
   const description=!rule?.enabled?'Напоминание выключено':rule.personal_day?dateLabel(rule.personal_day)+' · '+rule.local_time:
    rule.mode==='offset'?offsetLabel(rule.offset_minutes):'В '+(rule.adjusted&&s?s.time+' · время уточнено':rule.local_time);
   const scheduled=rule?.enabled&&s;
-  const summary=scheduled&&(rule.personal_day||inRoute&&rule.mode==='day')?`<strong>${esc(pointText(s))}</strong>`:
+  const local=scheduled&&rule.mode==='offset'?localReminder(item,s,rule.offset_minutes):'';
+  const summary=scheduled&&(rule.personal_day||inRoute&&(rule.mode==='day'||local))?`<strong>${esc(pointText(s))}</strong>`:
    `<strong>${esc(description)}</strong>${scheduled?(inRoute?'<br>'+esc(pointText(s)):`<br>${esc(dateLabel(s.day))} · ${esc(s.time)} ${zoneBadge(s,esc)}`):''}`;
   const unavailable=item.deadline_id&&!active(item)?'Этот срок сейчас не действует. Напоминание не отправляется.':!active(item)?'Эта запись закрыта. Напоминание не отправляется.':
    item._applicable===false?'Запись вне рабочего маршрута. Напоминание не отправляется.':
@@ -57,6 +64,7 @@ export function reminderCard({mount,item,plan,notifications,api,esc,review,setDi
   }
   section.innerHTML=`${heading()}
    ${eligible||rule?.enabled?`<p>${summary}</p>`:''}
+   ${local?`<p class="muted">${esc(local)}</p>`:''}
    ${item._target_id&&eligible?'<p class="muted">У задачи и её срока одно напоминание.</p>':''}
    ${!eligible?`<p class="muted">${unavailable}</p>`:''}
    ${note?`<p class="planning-warning"><strong>Уточните время.</strong> ${esc(note)}</p>`:''}
@@ -121,7 +129,7 @@ export function reminderCard({mount,item,plan,notifications,api,esc,review,setDi
     fields.amount.max=String(43200/Number(fields.unit.value));
     const valid=(!visible||Number.isSafeInteger(Number(fields.amount.value)))&&Number.isSafeInteger(value.offset_minutes)&&value.offset_minutes>=0&&value.offset_minutes<=43200&&(!visible||value.offset_minutes>0);
     const point=valid?localPoint(exact-value.offset_minutes*minute,activePlan):null;
-    output.textContent=point?'Отправка: '+pointText(point)+(point.at<=Date.now()?' · время уже прошло.':''):'Укажите целое число от 1 до '+fields.amount.max+'.';
+    output.textContent=point?['Отправка: '+pointText(point),localReminder(item,point,value.offset_minutes)].filter(Boolean).join('\n')+(point.at<=Date.now()?' · время уже прошло.':''):'Укажите целое число от 1 до '+fields.amount.max+'.';
     button.disabled=!point||point.at<=Date.now();
     return;
    }
@@ -133,7 +141,7 @@ export function reminderCard({mount,item,plan,notifications,api,esc,review,setDi
    }
    const choices=validClock(value.local_time)?tripLocalInstants(date,value.local_time,activePlan):[];
    const point=choices.length===1?localPoint(choices[0],activePlan):null;
-   output.textContent=point?'Отправка: '+pointText(point)+(point.at<=Date.now()?' · время уже прошло.':''):
+   output.textContent=point?['Отправка: '+pointText(point),localReminder(item,point,value.offset_minutes)].filter(Boolean).join('\n')+(point.at<=Date.now()?' · время уже прошло.':''):
     validClock(value.local_time)?'При сохранении уточним, какой момент выбрать в связи с переходом пояса.':'Укажите время.';
    button.disabled=!validClock(value.local_time)||Boolean(point&&point.at<=Date.now());
   }

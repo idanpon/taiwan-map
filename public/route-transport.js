@@ -22,3 +22,9 @@ export function transportCaption(s,item,places){
  const others=chosen.filter(l=>!endpointName(l.role)).map(l=>placeText(s,l));
  return [number,route,...others].filter(part=>part&&!item.title.includes(part)).join(' · ');
 }
+
+export function routeLocations(s,p,item){
+ const places=s.placement_places.filter(l=>l.archived_at==null&&l.placement_id===p.id&&l.selection==='chosen');
+ if(item.kind==='transport')return transportCaption(s,item,places);
+ return [...new Set(places.map(l=>placeText(s,l)).filter(name=>name&&name!==item.title))].join(' · ');
+}

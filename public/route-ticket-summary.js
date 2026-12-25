@@ -1,9 +1,33 @@
 import {live,activePlacement,purchaseContext,derivePreparation} from './planning-readiness.js';
 import {byId} from './route-planning-model.js';
 import {labelFor,routeOptions} from './planning-presentation.js';
-import {nightLabel,nightRanges} from './planning-stay-nights.js';
+import {compactWhen} from './route-time.js';
+import {nightLabel,nightRanges,bookedNights} from './planning-stay-nights.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {routeIcon} from './route-ui.js';
+
+export const historicalService=v=>['superseded','cancelled','expired','used'].includes(v.state);
+export function firstServiceDay(v){
+ if(v?.kind==='stay'&&v.date_end)return bookedNights(v)[0];
+ return v?.date_start||v?.starts_at?.slice(0,10)||v?.date_end;
+}
+export const byServiceDate=(a,b)=>(firstServiceDay(a)||'9999-99-99').localeCompare(firstServiceDay(b)||'9999-99-99');
+export const serviceTimeLabel=v=>v.validity==='unknown'?'По плану · ':'По билету · ';
+export function serviceDates(model,v){
+ if(v.kind!=='stay'||v.state!=='confirmed'||!v.date_end)
+  return firstServiceDay(v)?(v.kind==='stay'?'':serviceTimeLabel(v))+compactWhen(v):'';
+ const booked=bookedNights(v);
+ const needs=new Set(model.sources.need_services.filter(l=>live(l)&&l.service_id===v.id).map(l=>l.need_id));
+ const missing=[];
+ for(const n of model.derived.needs)if(needs.has(n.id)&&n.applicability==='active'){
+  for(const t of n.targets)for(const unit of t.units||[]){
+   if(unit.night&&!booked.includes(unit.night)&&['missing','mismatch'].includes(unit.status))missing.push(unit.night);
+  }
+ }
+ const ranges=days=>nightRanges(days).map(nightLabel).join(', ');
+ return [booked.length?'Забронировано '+ranges(booked):'Забронированных ночей нет',
+  missing.length?'Нужна бронь '+ranges(missing):''].filter(Boolean).join(' · ');
+}
 
 export function serviceTitleOnly(s,service){
  return service.kind!=='stay'&&s.need_services.some(link=>live(link)&&link.service_id===service.id&&

@@ -1,12 +1,13 @@
 import {followUpHints,roomCountLabel} from './route-ticket-summary.js';
 import {ticketUseSummary} from './route-ticket-review.js';
+import {routeLocations} from './route-transport.js';
 import {compactWhen} from './route-time.js';
 export {routeChangeFields,routeChangeValue} from './planning-change-fields.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {labelFor,serviceStateLabels,routeOptions,routeOptionName} from './planning-presentation.js';
 import {choiceContents,itineraryOrder} from './route-planning-model.js';
 import {nightRanges,nightLabel,plannedNights,stayDayLabel} from './planning-stay-nights.js';
-import {routeIcon as icon,iconBadge,pill,pills,itemAppearance,sharedOptionLabel,routeIssueList} from './route-ui.js';
+import {actionButton,routeIcon as icon,iconBadge,pill,pills,itemAppearance,sharedOptionLabel,routeIssueList} from './route-ui.js';
 
 const textLabels={title:'Название',description:'Описание',note:'Заметка участников'};
 export function isTextEdit(commands){
@@ -111,7 +112,45 @@ function splitReview(preview,sources,created){
 }
 
 // Use the same placement IDs to remove dates already shown in the summary.
-export function changeSummary(preview,sources,beforeModel){
+function newRouteItems(changes,s){
+ return changes.filter(c=>c.collection==='items'&&!c.before&&['stay','visit','transport'].includes(c.after?.kind)).map(({after:item})=>{
+  const p=s.placements.find(row=>row.item_id===item.id&&!row.archived_at);
+  if(!p)return '';
+  const appearance=itemAppearance(s,item,p);
+  const where=routeLocations(s,p,item);
+  return `<section class="route-change-summary"><header>${iconBadge(appearance)}<div><span class="route-caption">${esc(appearance.label)}</span><h3>${esc(item.title)}</h3></div></header>
+   <p class="route-detail-time">${icon('clock')}${esc(compactWhen(p,{year:true,transport:item.kind==='transport'}))}</p>
+   ${where?`<p>${esc(where)}</p>`:''}</section>`;
+ }).join('');
+}
+
+// Only fold a one-to-one match. A second room, another night or a blocker needs its own explanation.
+function stayImpact(preview,model,task,groups){
+ const s=model.sources,links=s.service_tasks.filter(l=>!l.archived_at&&l.task_id===task.id&&l.stay_followup_json);
+ if(links.length!==1)return;
+ const [{service_id,stay_followup_json}]=links;
+ const nights=JSON.parse(stay_followup_json).nights;
+ const impact=preview.route_impact?.bookings?.find(b=>b.service_id===service_id);
+ if(!nights?.length||!impact?.lost_nights?.length||impact.lost_nights.length!==nights.length||nights.some(n=>!impact.lost_nights.includes(n)))return;
+ const group=groups.find(g=>g.keys.some(k=>preview.issues.some(i=>i.key===k&&i.code==='ROUTE_BOOKING_IMPACT'&&i.values?.service_id===service_id)));
+ if(!group)return;
+ const issues=group.keys.map(k=>preview.issues.find(i=>i.key===k));
+ if(issues.some(i=>!i||i.blocking||!(i.code==='ROUTE_BOOKING_IMPACT'&&i.values?.service_id===service_id||
+  i.code==='PIN_MISMATCH'&&i.values?.constraint?.source_id===service_id&&i.values.constraint.stay)))return;
+ const placement=issues.find(i=>i.code==='PIN_MISMATCH')?.values.constraint.placement_id;
+ const hotel=placement||s.placements.find(p=>p.item_id===impact.after_item_ids[0]&&!p.archived_at&&preview.derived?.placements?.some(d=>d.id===p.id&&d.applicability==='active'))?.id;
+ if(!hotel)return;
+ const hints=followUpHints(model,task.id).map(h=>[h.context,h.when,h.label,h.message].filter(Boolean).join(' · '));
+ const action=(type,id)=>actionButton('open',type+':'+id,esc(labelFor(s,type,id)),'quiet',type==='service'?'ticket':'bed-double');
+ const plan=placement?rangesText(plannedNights(s.placements.find(p=>p.id===placement))):'';
+ const html=`<section class="route-change-summary"><h3>Задача «${esc(task.title)}»</h3>
+  <p>${plan?'По плану '+esc(plan)+'. ':''}Бронь у поставщика сохранится. В «Подготовке» появится задача.</p>
+  ${hints.map(text=>`<p class="route-caption">${esc(text)}</p>`).join('')}
+  <div class="route-actions">${action('placement',hotel)}${action('service',service_id)}</div></section>`;
+ return {group,service_id,html};
+}
+
+export function changeSummary(preview,sources,beforeModel,groups=[]){
  const createdServices=preview.changes.filter(c=>c.collection==='services'&&!c.before&&c.after);
  const {labels,notice}=splitReview(preview,sources,createdServices);
  const services=createdServices.map(c=>{
@@ -177,15 +216,22 @@ export function changeSummary(preview,sources,beforeModel){
   .filter(c=>sources.needs.some(n=>n.purchase_task_id===c.id)||sources.services.some(service=>service.route_disposition==='follow_up'&&
    sources.service_tasks.some(link=>link.archived_at==null&&link.service_id===service.id&&link.task_id===c.id)))
   .map(c=>({title:c.after.title,description:newTaskDescription(c.id),tone:'warning'}));
+ const combined=new Map();
  const stayTasks=preview.changes.filter(c=>c.collection==='items'&&!c.before&&c.after?.state==='open'&&
   sources.service_tasks.some(l=>l.archived_at==null&&l.task_id===c.id&&l.stay_followup_json))
-  .map(c=>({title:c.after.title,description:newTaskDescription(c.id),tone:'warning',symbol:'bed-double'}));
+  .flatMap(c=>{
+   const impact=choiceChanges.length&&groups.length&&stayImpact(preview,afterModel,c.after,groups);
+   if(!impact)return [{title:c.after.title,description:newTaskDescription(c.id),tone:'warning',symbol:'bed-double'}];
+   combined.set(impact.group,impact.html);
+   explainedTickets.add(impact.service_id);
+   return [];
+  });
  const bookings=(preview.route_impact?.bookings||[]).filter(b=>!explainedTickets.has(b.service_id));
  const unusedTickets=choiceChanges.length?bookings.filter(b=>b.needs_action&&
   !sources.services.some(service=>service.id===b.service_id&&service.kind==='stay')).map(b=>({
   title:labelFor(sources,'service',b.service_id),description:'Билет останется в реестре',symbol:'archive'
  })):[];
- return {html:notice+services+shifts+stays.html+ticketUseSummary([...outcomes,...exchangeTasks,...ticketTasks,...stayTasks,...unusedTickets]),stayDatePlacements:stays.placementIds,explainedTickets,bookings};
+ return {combined,html:newRouteItems(preview.changes,sources)+notice+services+shifts+stays.html+ticketUseSummary([...outcomes,...exchangeTasks,...ticketTasks,...stayTasks,...unusedTickets]),stayDatePlacements:stays.placementIds,explainedTickets,bookings};
 }
 
 function itinerarySection(title,rows,items,{empty='Время останется свободным.',contents,finished=false}={}){

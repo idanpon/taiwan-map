@@ -19,7 +19,8 @@ test('Только выполнимые способы разделения, у 
  assert.throws(()=>build({mode:'capacity',first_units:'1'}),/изменились/);
  for(const split_date of ['','2035-01-04','2035-01-07'])
   assert.throws(()=>build({mode:'nights',split_date}),/между заселением и выездом/);
- assert.equal(build({mode:'nights',split_date:'2035-01-05'}).parts[1].date_end,'2035-01-07');
+ assert.throws(()=>build({mode:'nights',split_date:'2035-01-05'}),/Не переносить/);
+ assert.equal(build({mode:'nights',split_date:'2035-01-05',['need0_'+ids.hotelNeed.need]:'on'}).parts[1].date_end,'2035-01-07');
  const partial={...hotel,cancelled_nights_json:'["2035-01-04","2035-01-06"]'};
  assert.equal(splitOptions(s,partial).mode,undefined);
 });
@@ -52,6 +53,10 @@ test('Разделение двух билетов учитывает колич
  const before=f.model(),{build}=splitEditor(before.sources,f.row('services',id));
  const data={mode:'capacity',first_units:'1'};
  for(const first_units of ['0','2','1.5'])assert.throws(()=>build({...data,first_units}),/в каждой части/i);
+ assert.throws(()=>build(data),/Не переносить.*Пропуск/);
+ data['skip_doc_'+file.document]='on';
+ assert.throws(()=>build(data),/Не переносить.*смотровую/);
+ data['skip_need_'+need]='on';
  assert.throws(()=>build({...data,['need0_'+need]:'on',['units0_'+need]:'2'}),/Часть 1/);
  const preview=values=>f.preview([f.change('services',id,'split_service',build(values))]);
  const omitted=preview(data);

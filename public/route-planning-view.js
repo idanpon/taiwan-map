@@ -1,4 +1,4 @@
-import {attachmentCountLabel,serviceReview,followUpHints} from './route-ticket-summary.js';
+import {byServiceDate,firstServiceDay,serviceDates,historicalService,attachmentCountLabel,serviceReview,followUpHints} from './route-ticket-summary.js';
 import {choiceHasOwnPlacements} from './planning-choice-windows.js';
 import {sidebarHeightDivider,sidebarWidthDivider} from './sidebar-resize.js';
 import {calendarDots} from './planning-calendar-indicators.js';
@@ -13,7 +13,7 @@ import {decisionActive} from './planning-scopes.js';
 import {byId,viewedModel,preparationRows,calendarDeadlines,calendarFacts,placementPreparation,placementScheduleIssues,bookingServices,ticketRequirements,routeDayGroups,groupRouteEntries,routeDateSource} from './route-planning-model.js';
 import {softRow} from './soft-row.js';
 import {transportCaption} from './route-transport.js';
-import {readinessLabels,serviceStateLabels,labelFor,repeatedServiceTitle,issueText,issueRefs,blockingFirst,routeDecisionTitle,routeOptionName} from './planning-presentation.js';
+import {readinessLabels,serviceStateLabels,labelFor,issueText,issueRefs,blockingFirst,routeDecisionTitle,routeOptionName} from './planning-presentation.js';
 export const btn=actionButton;
 export const link=(type,id,label)=>btn('open',type+':'+id,esc(label));
 export function excludedList(s,rows,allowed){
@@ -194,7 +194,7 @@ function filtersHtml({kind,state,search,filtersOpen,comparing}){
  const fields=(field,label,options,value)=>`<label>${label}<select class="ui-field" data-route-filter="${field}">${Object.entries(options).map(([key,name])=>`<option value="${key}" ${key===value?'selected':''}>${name}</option>`).join('')}</select></label>`;
  const clearSearch=search?`<button type="button" class="ui-button ui-button--quiet ui-button--icon route-search-clear" data-route-action="clear-search" aria-label="Очистить поиск" title="Очистить поиск">${icon('close')}</button>`:'';
  return `<div class="route-search-controls"><div class="planner-search ui-field-group"><label for="route-search">${icon('search')}</label><input id="route-search" type="search" data-route-filter="search" placeholder="Найти в плане" aria-label="Поиск по плану" value="${esc(search)}">${clearSearch}</div>
- <div class="route-search-actions"><button type="button" class="ui-button ui-button--soft route-button" data-route-action="filters" aria-controls="route-filter-panel" aria-expanded="${filtersOpen}">${icon('sliders')}<span>Фильтры${count?' · '+count:''}</span></button><details class="route-more"><summary class="ui-button ui-button--quiet ui-button--icon route-button" aria-label="Ещё" title="Ещё">${icon('ellipsis')}</summary><div popover="manual">${btn('registry','','Билеты и брони','quiet')}${btn('excluded','','Исключённые пункты','quiet')}${comparing?btn('reset-view','','Вернуться к рабочему маршруту','quiet'):''}</div></details></div></div>
+ <div class="route-search-actions"><button type="button" class="ui-button ui-button--soft route-button" data-route-action="filters" aria-controls="route-filter-panel" aria-expanded="${filtersOpen}">${icon('sliders')}<span>Фильтры${count?' · '+count:''}</span></button><details class="route-more"><summary class="ui-button ui-button--quiet ui-button--icon route-button" aria-label="Ещё" title="Ещё">${icon('ellipsis')}</summary><div popover="manual">${btn('registry','','Билеты и брони','quiet')}${btn('excluded','','Исключённые пункты','quiet')}${btn('print-route','','Печать рабочего маршрута','quiet')}${comparing?btn('reset-view','','Вернуться к рабочему маршруту','quiet'):''}</div></details></div></div>
  <div id="route-filter-panel" class="route-filter-panel" ${filtersOpen?'':'hidden'}>${fields('kind','Тип маршрута',routeKinds,kind)}${fields('state','Состояние',routeStates,state)}${count?btn('clear-filters','','Сбросить фильтры','quiet'):''}</div>
  ${count?`<div class="route-active-filters">${kind?btn('clear-kind','',esc(routeKinds[kind])+icon('close'),'quiet'):''}${state?btn('clear-state','',esc(routeStates[state])+icon('close'),'quiet'):''}</div>`:''}`;
 }
@@ -285,12 +285,13 @@ export function routeHtml(model,{focusDay,visibleDay=focusDay,today,calendarMont
 
 }
 export function bookingCard(model,b){
- const d=model.derived.bookings.find(d=>d.id===b.id),services=bookingServices(model.sources,b.id);
+ const services=bookingServices(model.sources,b.id).filter(v=>!historicalService(v));
  const single=services.length===1?services[0]:null;
  const target=single?'service:'+single.id:'booking:'+b.id;
  const label=single?labelFor(model.sources,'service',single.id):b.provider_name||b.reference||'Бронь',kind=b.category==='lodging'?'stay':['rail','air'].includes(b.category)?'transport':'visit';
  const appearance={icon:icon(kind==='stay'?'bed-double':b.category==='air'?'plane':b.category==='rail'?'train':'ticket'),tone:kind==='stay'?'lodging':'accent'};
- const date=single&&(single.starts_at||single.date_start)&&repeatedServiceTitle(model.sources,single)?compactWhen(single):'';
+ const first=services.filter(firstServiceDay).sort(byServiceDate)[0];
+ const date=single?serviceDates(model,single):first?(first.validity==='unknown'?'Первая дата по плану · ':'Первая дата · ')+compactWhen(first):'';
  const meta=[date,single?b.provider_name:'',b.reference,services.length>1?'Позиций в заказе: '+services.length:''].filter(Boolean).join(' · ');
  const review=services.map(v=>serviceReview(model,v)).filter(Boolean);
  const badges=review.length?[readinessPill('needs_review')]:[];

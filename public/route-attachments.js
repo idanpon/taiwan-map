@@ -2,10 +2,11 @@ import {activeRows,bookingServices,byId,ref} from './route-planning-model.js';
 import {live} from './planning-readiness.js';
 import {labelFor} from './planning-presentation.js';
 import {escapeHtml as esc} from './client-runtime.js';
-import {input,select,form,values} from './route-planning-forms.js';
+import {input,select,check,form,values} from './route-planning-forms.js';
 import {preparePurchase,prepareVariantPurchase,variantPurchase} from './route-purchase.js';
 import {routeIcon as icon,routeIssueList} from './route-ui.js';
 import {attachmentFields,bindAttachmentFields,normalizeAttachmentUrl} from './route-attachment-fields.js';
+import {compactWhen} from './route-time.js';
 import {attachmentBindings} from './route-ticket-summary.js';
 
 export {attachmentBindings};
@@ -47,7 +48,14 @@ export function attachmentPreview(context,preview,before,after){
  const locations=all?uses.labels:
   target?[labelFor(after,'item',target)]:bookingId?[attachmentLocation(after,bookingId,serviceId)]:[];
  if(!locations.length)return '';
- const scope=all?(uses.shared?'Во всех местах':'Где используется'):
+ if(target&&!all&&!remove){
+  for(const change of preview.changes){
+   const link=change.after;
+   if(change.collection==='booking_documents'&&!change.before&&link?.document_id===next.id)
+    locations.push(attachmentLocation(after,link.booking_id,link.service_id));
+  }
+ }
+ const scope=locations.length>1&&!all?'В задаче и выбранных позициях':all?(uses.shared?'Во всех местах':'Где используется'):
   target?'В этой задаче':serviceId?'В этом билете':'В этой брони';
  const describe=d=>esc(d.title)+(rename?'':d.kind==='file'?' · файл':' · ссылка');
  const from=old?`<dt>${remove?'Убрать':'Сейчас'}</dt><dd>${describe(old)}</dd>`:'';
@@ -87,6 +95,11 @@ export function localAttachmentCommands(s,{bookingId,serviceId,documentId,replac
   commands.push(attachCommand('attachment',replacement,bookingId,serviceId));
  }
  return commands;
+}
+
+export function purchaseDestinations(s,taskId){
+ if(!taskId||byId(s,'items',taskId)?.state!=='done')return [];
+ return activeRows(s,'services').filter(v=>v.purchased_for_task_id===taskId&&v.state==='confirmed'&&!v.route_disposition);
 }
 
 export function createAttachmentEditor({showForm,stage,getModel,upload,getReturn}){
@@ -136,8 +149,10 @@ export function createAttachmentEditor({showForm,stage,getModel,upload,getReturn
   }):'';
   const scopeFields=scope?`<div class="route-attachment-scope">${scope}<p class="route-caption">Сейчас вложение используется здесь:</p>${locations}</div>`:'';
   const attached=new Set((taskMode?taskLinks:attachmentBindings(s,bookingId,serviceId)).map(link=>link.document_id));
-  const taskNote=!replacing&&taskId&&byId(s,'items',taskId)?.state==='done'
-   ?'<p class="route-caption">Файл сохранится в задаче. Чтобы добавить его к билету или брони, откройте нужную позицию в «Билетах и бронях».</p>':'';
+  const destinations=replacing?[]:purchaseDestinations(s,taskId);
+  const taskNote=destinations.length?'<fieldset><legend>Сохранить в задаче и добавить к покупке</legend>'+
+   destinations.map((v,i)=>check('destination_'+i,[labelFor(s,'service',v.id),compactWhen(v)].filter(Boolean).join(' · '),destinations.length===1)).join('')+
+   '<p class="route-caption">Оставьте все флажки пустыми, чтобы сохранить только в задаче.</p></fieldset>':'';
   const fields=taskNote+scopeFields+attachmentFields(s.documents.filter(d=>!attached.has(d.id)));
   const options=scope?{
    hasChanges:f=>Boolean(f.elements.scope.value||f.elements.file.files.length||f.elements.document_url.value||
@@ -169,6 +184,10 @@ export function createAttachmentEditor({showForm,stage,getModel,upload,getReturn
     if(taskLinks.some(l=>l.document_id===replacement))throw Error('Это вложение уже в задаче.');
     if(replacing)commands.push(taskDetach('Вложение заменено в задаче'));
     const owner=variant?prepareVariantPurchase(getModel(),ownerId):purchaseId?preparePurchase(getModel().sources,purchaseId,taskId):{commands:[],task_id:taskId};
+    for(const [i,service] of destinations.entries()){
+     if(!v['destination_'+i]||attachmentBindings(s,service.booking_id,service.id).some(l=>l.document_id===replacement))continue;
+     commands.push(attachCommand('destination'+i,replacement,service.booking_id,service.id));
+    }
     return [...owner.commands,...commands,{key:'attachment',type:'attach_task_document',expected_version:0,
      document_id:replacement,task_id:owner.task_id}];
    }

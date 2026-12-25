@@ -36,6 +36,7 @@ import {form,values,populateRouteZones} from './route-planning-forms.js';
 import {createRoutePlanningDrag} from './route-planning-drag.js';
 import {routeMoveInterval} from './route-drop-plan.js';
 import {moveRouteCommands} from './route-choice-actions.js';
+import {printRoute} from './route-print.js';
 import {ticketTimeReviewFields,ticketTimeCommands,initTicketTimeReview} from './route-ticket-timing.js';
 import {compactWhen} from './route-time.js';
 import {networkFailure} from './api-client.js';
@@ -747,8 +748,10 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    !p.route_impact?.bookings?.length&&!purchased.length;
   const reserves=activeRows(s,'need_tasks').filter(l=>l.purchase_placement_id&&purchased.some(v=>v.purchased_for_task_id===l.task_id)&&
    !activePlacement(s,byId(s,'placements',l.purchase_placement_id)));
-  const {html:summaryHtml,stayDatePlacements,explainedTickets,bookings}=changeSummary(p,s,model);
-  const issues=group.issues.filter(i=>i.code!=='SERVICE_NOT_USED_BY_PLAN'||!explainedTickets.has(i.refs.service_id)||
+  const groups=acknowledgementGroups(p,s);
+  const {html:summaryHtml,stayDatePlacements,explainedTickets,bookings,combined}=changeSummary(p,s,model,decisionPreview?groups:[]);
+  const folded=new Set([...combined.keys()].flatMap(g=>g.keys));
+  const issues=group.issues.filter(i=>!folded.has(i.key)).filter(i=>i.code!=='SERVICE_NOT_USED_BY_PLAN'||!explainedTickets.has(i.refs.service_id)||
    i.blocking||p.allowed_acknowledgements.includes(i.key));
   const visibleIssues=issues.filter(i=>{
    if(i.blocking||p.allowed_acknowledgements.includes(i.key))return true;
@@ -789,9 +792,9 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   const simpleEdit=(taskStateOnly||draft.commands.length===1&&draft.commands[0].type==='edit_item'&&
    changes.length===1&&changes[0].entity==='items')&&!summary&&!visibleIssues.length&&!p.allowed_acknowledgements.length&&
    !p.route_impact?.bookings?.length;
-  const groups=acknowledgementGroups(p,s);
-  const acknowledgements=groups.map(({details,label},i)=>{
-   const list=details.length?`<ul>${details.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>`:'';
+  const acknowledgements=groups.map((group,i)=>{
+   const {details,label}=group;
+   const list=combined.get(group)||(details.length?`<ul>${details.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>`:'');
    return `${list}<label class="route-ack"><input type="checkbox" data-route-ack="${i}"><span>${esc(label)}</span></label>`;
   }).join('');
   const acknowledgementGroup=acknowledgements&&(decisionPreview||p.allowed_acknowledgements.length>1)?`<fieldset class="route-preview-acknowledgements"><legend>${groups.length===1?'Подтверждение':'Подтверждения'}</legend>${acknowledgements}</fieldset>`:acknowledgements;
@@ -1142,6 +1145,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    const rows=excludedRoutePlacements(model.sources,model.working);
    return show('Исключённые пункты',excludedList(model.sources,rows,allowed));
   }
+  if(name==='print-route'){closeMoreMenu();return printRoute(model);}
   if(name==='registry')return show('Билеты и брони',(allowed?btn('new-booking','','＋ Бронь'):'')+registry(model));
   if(name==='download')return download(id);
   if(name==='view-file')return viewFile(id);

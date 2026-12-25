@@ -45,7 +45,8 @@ for(const answer of ['fits','other'])test('ticket time review: '+answer,async t=
   assert.match(review,/По условиям билет не подходит/);
   assert.match(review,/Новое время · [^<]*17:20–18:20/);
   assert.match(review,/По билету · [^<]*17:00/);
-  assert.match(review,/value="fits" disabled/);
+  assert.doesNotMatch(review,/value="fits"/);
+  assert.match(review,/type="checkbox"[^>]+value="other".*Учитываю/);
   const mismatch=ticketTimeCommands(f.model().sources,p,slot,[ticket],{['ticket_'+ticketId]:'fits'});
   assert.throws(()=>f.preview(mismatch),e=>e.details?.code==='TICKET_TERMS_CONFLICT');
  }
@@ -148,6 +149,15 @@ test('one open exchange lists the affected services and identifies both requirem
   assert.match(html,/Taipei 101 · Экскурсия/);
  }
  assert.equal(review.html.match(/Оставлен без использования/g)?.length,2);
+ assert.match(review.html,/Ещё 2 билета вне маршрута/);
+ const active=review.tickets.filter(t=>purchases.includes(t.purchased_for_task_id));
+ const answers=Object.fromEntries(active.map(t=>['ticket_'+t.id,'fits']));
+ const nextMove=ticketTimeCommands(bought.sources,current,shifted(current,20),review.tickets,answers);
+ assert.equal(nextMove[0].ticket_choices.length,2);
+ const incomplete=structuredClone(nextMove);
+ incomplete[0].ticket_choices.pop();
+ assert.throws(()=>f.preview(incomplete),e=>e.details?.code==='TICKET_REVIEW_CHANGED');
+ f.write(nextMove);
  for(const ticket of review.tickets.filter(t=>purchases.includes(t.purchased_for_task_id))){
   assert.equal(ticket.title,'Taipei 101');
   assert.match(detail(bought,'service',ticket.id,true).title,/Taipei 101 · (Билеты на смотровую|Экскурсия)/);
@@ -262,7 +272,7 @@ for(const followUp of [false,true])test('repeating a move with a replacement doe
  f.write([f.change('items',purchase,'set_task_state',{state:'done'})]);
  const newTicket=f.model().sources.services.find(v=>v.purchased_for_task_id===purchase);
  assert.equal(readiness(),'ready');
- const answers={['ticket_'+service]:'other',['ticket_'+newTicket.id]:'fits'};
+ const answers={['ticket_'+newTicket.id]:'fits'};
  move(answers);
  const after=f.model().sources;
  assert.equal(after.reschedule_requests.filter(r=>r.state==='open').length,0);
@@ -513,6 +523,9 @@ test('a fileless ticket remembers multiple full intervals and restoring one clos
   assert.equal(needed(),'satisfied');
   assert.equal(f.row('reschedule_requests',result.change.request).state,'closed');
   assert.equal(f.row('items',result.change.item).state,'done');
+  assert.doesNotMatch(detail(f.model(),'item',result.change.item,true).html,/Вернуть в работу/);
+  assert.throws(()=>f.preview([f.change('items',result.change.item,'set_task_state',{state:'open'})]),
+   e=>e.details?.code==='EXCHANGE_ALREADY_RESOLVED');
  }
  assert.equal(f.row('services',serviceId).starts_at,first.starts_at);
  assert.equal(f.model().sources.ticket_reviews.filter(v=>v.service_id===serviceId).length,4);

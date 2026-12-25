@@ -1,6 +1,7 @@
+import {restoredExchange} from './planning-ticket-lifecycle.js';
 import {splitOptions} from './route-service-split.js';
-import {serviceTitleOnly,exchangeSubjects,exchangeSummary,attachmentBindings,purchaseFiles,attachmentCountLabel,serviceReview,alternativeFitLabels,followUpHints} from './route-ticket-summary.js';
-import {nightRanges,nightLabel,plannedNights,bookedNights} from './planning-stay-nights.js';
+import {serviceTimeLabel,historicalService,byServiceDate,serviceDates,serviceTitleOnly,exchangeSubjects,exchangeSummary,attachmentBindings,purchaseFiles,attachmentCountLabel,serviceReview,alternativeFitLabels,followUpHints} from './route-ticket-summary.js';
+import {nightRanges,nightLabel,plannedNights} from './planning-stay-nights.js';
 import {compactWhen,deadlineWhen,constraintLabels,constraintText} from './route-time.js';
 import {byEndpoint,endpointName,placeText,transportInfo} from './route-transport.js';
 import {taskEditorFeatures} from './route-preparation-options.js';
@@ -11,7 +12,7 @@ import {escapeHtml as esc} from './client-runtime.js';
 import {byId,activeRows,placementPreparation,bookingServices,ticketRequirements,isExcludedPlacement} from './route-planning-model.js';
 import {purchaseKind,purchaseTask,variantPurchase,showPurchaseReceipt,purchaseTitle,purchasesForTask,assignedPurchase,returnableTicket} from './route-purchase.js';
 import {activePlacement,live,matchTime} from './planning-readiness.js';
-import {labelFor,repeatedServiceTitle,when,readinessLabels,serviceStateLabels,parseJson,issueRefs,routeOptions} from './planning-presentation.js';
+import {labelFor,when,readinessLabels,serviceStateLabels,parseJson,issueRefs,routeOptions} from './planning-presentation.js';
 import {deadlineTarget,deadlineLabels,taskReminderTarget} from './planning-deadline-view.js';
 import {btn,link,section,issuesHtml,placementCard,placementStatus,preparationChecks,bookingCard} from './route-planning-view.js';
 const minutes=value=>value==null?'нужно уточнить':value+' мин';
@@ -104,10 +105,8 @@ function detailBody(model,type,id,allowed){
  const supplierDates=services=>{
   const records=services.filter(v=>v.kind==='stay'&&['confirmed','pending','held'].includes(v.state)&&v.date_start&&v.date_end);
   if(!records.length)return '';
-  return section('Бронь у поставщика',`<div class="ui-soft-list">${records.map(v=>{
-   const dates=nightRanges(bookedNights(v)).map(nightLabel).join(', ')||'Все ночи отменены';
-   return entityRow('service',v.id,dates);
-  }).join('')}</div>`);
+  return section('Бронь у поставщика',`<div class="ui-soft-list">${records.map(v=>
+   entityRow('service',v.id,serviceDates(model,v))).join('')}</div>`);
  };
  const lodgingCoverage=(placementId,needs)=>{
   const groups=new Map();
@@ -153,7 +152,7 @@ function detailBody(model,type,id,allowed){
   return activeRows(s,'services').filter(v=>matching.has(v.id));
  };
  const purchaseRecords=(need,services,{taskId,showFiles=true}={})=>{
-  const records=services.map(v=>entityRow('service',v.id,compactWhen(v))).join('');
+  const records=services.map(v=>entityRow('service',v.id,serviceDates(model,v))).join('');
   const files=showFiles?purchaseFiles(s,taskId,services):[];
   return (records?section(need.kind==='accommodation'?'Бронь':'Билеты',`<div class="ui-soft-list">${records}</div>`):'')+
    (files.length?section('Вложения',attachmentList(files,false)):'');
@@ -197,7 +196,7 @@ function detailBody(model,type,id,allowed){
  }
  if(type==='placement'){
   const item=byId(s,'items',row.item_id),prep=placementPreparation(s,id),{needs,services}=prep,constraints=model.derived.schedule.constraints.filter(c=>c.placement_id===id),limits=model.derived.schedule.duration_limits.find(l=>l.placement_id===id),transitions=model.derived.schedule.transitions.filter(t=>t.from_placement_id===id||t.to_placement_id===id),timeLinks=activeRows(s,'time_links').filter(l=>l.from_placement_id===id||l.to_placement_id===id);
-  const reminder=model.working?.placement_ids?.includes(id)?item:null,status=placementStatus(model,row).status;
+  const reminder=model.working?.placement_ids?.includes(id)?{...item,start_timezone:row.start_timezone}:null,status=placementStatus(model,row).status;
   const ticketNeeds=new Set(ticketRequirements(model,{placementId:id,state:''}).map(r=>r.need.id));
   const informational=relatedIssues.filter(i=>!i.blocking&&['TRANSITION_ESTIMATE','DISTANCE_UNKNOWN_DEFAULT','DISTANCE_INCOMPLETE'].includes(i.code)),visibleRelated=issuesHtml(relatedIssues.filter(i=>!informational.includes(i)&&!(i.code.startsWith('NEED_')&&issueRefs(i).some(ref=>ref.type==='need'&&ticketNeeds.has(ref.id)))),s);
   const timeDetails=issuesHtml(informational,s)+(timeLinks.length?section('Связи времени',timeLinks.map(l=>`<div class="route-constraint"><p>${link('placement',l.from_placement_id,labelFor(s,'placement',l.from_placement_id))} ${icon('transport')} ${link('placement',l.to_placement_id,labelFor(s,'placement',l.to_placement_id))}</p><p class="route-caption">Минимум ${l.minimum_minutes} мин${allowed?btn('remove-time-link',l.id,'Убрать связь'):''}</p></div>`).join('')):'')+(limits?section('Возможная длительность',`<dl class="route-facts"><dt>Без сдвига соседей</dt><dd>${minutes(limits.without_shift.max_minutes)}</dd><dt>Со сдвигом</dt><dd>${minutes(limits.with_shift.max_minutes)}</dd></dl>${limits.without_shift.approximate||limits.with_shift.approximate?'<p class="route-caption">Учтён примерный запас по прямой дистанции. Проверьте маршрут.</p>':''}`):'')+(transitions.length?section('Между пунктами',transitions.map(t=>`<div class="route-constraint"><div class="ui-soft-list">${entityRow('placement',t.from_placement_id,'Откуда')}${entityRow('placement',t.to_placement_id,'Куда')}</div><p class="route-caption">${t.required_minutes===null?'Больше 100 км — уточните время переезда':`Запас ${t.required_minutes} мин${t.approximate?' · примерный':''}`}${t.distance_m===null?' · расстояние неизвестно':''}</p><div class="route-actions">${allowed?btn('transition',t.from_placement_id+':'+t.to_placement_id,'Уточнить запас')+(t.override_id?btn('reset-transition',t.override_id,'Вернуть расчёт'):''):''}</div></div>`).join('')):'');
@@ -251,7 +250,7 @@ function detailBody(model,type,id,allowed){
   const ticketReview=id.startsWith('ticket-follow-up-')&&taskServices.length>0;
   const followUp=ticketReview&&taskServices.some(v=>v.route_disposition==='follow_up');
   const cancellation=activeRows(s,'service_tasks').filter(l=>l.task_id===id&&l.stay_followup_json);
-  const canChangeState=allowed&&!ticketReview&&!cancellation.length;
+  const canChangeState=allowed&&!ticketReview&&!cancellation.length&&!(row.state==='done'&&restoredExchange(s,id));
   const stateInMain=canChangeState&&['done','cancelled'].includes(row.state);
   const taskOpen=allowed&&['open','in_progress'].includes(row.state);
   const cancelDetails=cancellation.length?section('Бронь и ночи',cancellation.map(l=>{
@@ -279,7 +278,7 @@ function detailBody(model,type,id,allowed){
   const scheduleRows=purchaseSchedule(scheduled);
   const deadline=activeRows(s,'deadlines').find(d=>d.task_id===id);
   return {title,reminder:taskReminder(row,deadline,purchases,scheduled),html:pills(badges)+description(row)+
-   purchaseFacts(purchases)+scheduleRows+exchangeSummary(exchangeSubjects(s,exchangeRequests))+cancelDetails+(ticketReview?section('Билет',`<div class="ui-soft-list">${taskServices.map(service=>entityRow('service',service.id,compactWhen(service))).join('')}</div>`):'')+(purchases.length||isExchange||taskServices.length?purchaseAttachments(id,purchases,taskServices):'')+warnings+cancelOutcomes+ticketOutcomes+
+   purchaseFacts(purchases)+scheduleRows+exchangeSummary(exchangeSubjects(s,exchangeRequests))+cancelDetails+(ticketReview?section('Билет',`<div class="ui-soft-list">${taskServices.map(service=>entityRow('service',service.id,serviceDates(model,service))).join('')}</div>`):'')+(purchases.length||isExchange||taskServices.length?purchaseAttachments(id,purchases,taskServices):'')+warnings+cancelOutcomes+ticketOutcomes+
    `<div class="route-actions route-task-actions">${completion}${allowed&&!d?.blocked_by?.length?exchangeRequests.filter(r=>r.ticket_subjects_json).map(r=>btn('exchange-unavailable',r.id,'Обмен невозможен','quiet')).join(''):''}${edit('edit-item','Изменить задачу')}</div>`+preparationRelations(model,id,allowed)+(!purchases.length&&s.need_tasks.some(l=>live(l)&&l.task_id===id)?section('Для чего нужна',linked('need_tasks',l=>l.task_id===id,'need_id','need')):'')+(s.need_task_results.some(l=>live(l)&&l.task_id===id)?section('Результат для потребностей',linked('need_task_results',l=>l.task_id===id,'need_id','need')):'')+(activeRows(s,'deadline_rules').some(r=>r.task_id===id)?section('Относительные сроки',lines(activeRows(s,'deadline_rules').filter(r=>r.task_id===id).map(r=>`<p>${link('placement',r.anchor_placement_id,labelFor(s,'placement',r.anchor_placement_id))} · ${r.offset_days??r.offset_minutes} ${r.offset_days==null?'мин':'дн'} от ${r.anchor==='start'?'начала':'окончания'}${allowed?btn('remove-deadline-rule',r.id,'Убрать привязку'):''}</p>`))):'')+(deadline?deadlines('task_id',id):'')+(allowed?`<details class="preparation-section preparation-next"><summary>Настройки задачи</summary><div class="route-actions">${purchases.map(need=>btn('edit-need',need.id,purchases.length===1?'Изменить требования':'Требования · '+need.label,'quiet','pencil')).join('')}${canChangeState&&!stateInMain?btn('task-state',id,'Отменить задачу','quiet','skipped'):''}${edit('task-links','Настроить связи')}${taskEditorFeatures.manualScope?edit('task-scope','Область подготовки'):''}${deadline?'':btn('new-deadline','task_id:'+id,'Добавить срок')}</div></details>`:'')+'<section data-route-reminder></section>'+related};
  }
  if(type==='need'){
@@ -291,13 +290,16 @@ function detailBody(model,type,id,allowed){
  }
  if(type==='booking'){
   const services=bookingServices(s,id);
-  const items=services.map(v=>{
-   const date=(v.starts_at||v.date_start)&&repeatedServiceTitle(s,v)?compactWhen(v):'';
+  const rows=list=>list.map(v=>{
+   const date=serviceDates(model,v);
    return entityRow('service',v.id,[date,attachmentCountLabel(s,id,v.id)].filter(Boolean).join(' · '));
   }).join('');
+  const items=rows(services.filter(v=>!historicalService(v)).sort(byServiceDate));
+  const history=services.filter(historicalService);
   return {title,html:`<p>${esc(row.reference||'Номер не указан')}</p>`+description(row)+
    `<div class="route-actions">${edit('edit-booking')}${edit('new-service','Добавить в бронь')}</div>`+
-   section('Состав брони',items?`<div class="ui-soft-list">${items}</div>`:'<p class="route-caption">В брони пока нет позиций.</p>')+
+   section('Состав брони',items?`<div class="ui-soft-list">${items}</div>`:history.length?'<p class="route-caption">Действующих позиций нет.</p>':'<p class="route-caption">В брони пока нет позиций.</p>')+
+   (history.length?disclosure('История','<div class="ui-soft-list">'+rows(history)+'</div>',{count:history.length}):'')+
    documents(id)+related};
  }
  if(type==='service'){
@@ -308,23 +310,23 @@ function detailBody(model,type,id,allowed){
   const placementIds=[...new Set(activeRows(s,'need_targets').filter(l=>needIds.has(l.need_id)&&live(byId(s,'placements',l.placement_id))).map(l=>l.placement_id))];
   const parts=bookingServices(s,row.booking_id);
   const differentTime=row.kind!=='stay'&&placementIds.some(id=>matchTime(byId(s,'placements',id),row,null)==='mismatch');
-  const timeHelp=differentTime?'Время сохранённого билета. Время посещения меняется в пункте маршрута':'Дата и время из пункта маршрута';
+  const timeHelp=row.kind==='stay'?'Ночи по брони':row.validity==='unknown'?'Время пункта при покупке':differentTime?'Время сохранённого билета. Время посещения меняется в пункте маршрута':'Время билета';
+  const date=row.kind==='stay'&&row.state==='confirmed'?serviceDates(model,row):
+   (row.kind!=='stay'&&(row.starts_at||row.date_start)?serviceTimeLabel(row):'')+compactWhen(row,{year:true});
   const state=d?.effective_state||row.state;
   const summary=[t.ticket_incomplete?'Билет неполный':'',booking?.provider_name,booking?.reference&&'№ '+booking.reference,rooms&&rooms+' ном.'].filter(Boolean).join(' · ');
   const bookingActions=allowed&&booking?`<div class="route-actions">${btn('edit-booking',booking.id,'Изменить поставщика и номер')}${btn('new-service',booking.id,'Добавить билет в эту бронь')}</div>`:'';
   const serviceActions=allowed?`<div class="route-actions">${edit('edit-service',serviceTitleOnly(s,row)?'Изменить название':'Изменить условия')}${edit('service-state','Изменить статус')}</div>`:'';
   const servicePlaces=places.length||allowed?section('Места',`<div class="ui-soft-list">${places.map(l=>l.place_id?entityRow('place',l.place_id,({visit:'Посещение',lodging:'Жильё',departure:'Отправление',arrival:'Прибытие',reference:'Справочно'})[l.role]):`<p>${esc(l.label_snapshot)}</p>`).join('')}</div>`+edit('service-place','Добавить место')):'';
   const split=allowed&&splitOptions(s,row);
-  const reason=allowed&&!split.mode?'split-hint':'';
   const linkActions=allowed?`<div class="route-actions">${edit('service-links','Настроить связи')}${
-   btn('split-service',id,'Разделить услугу','quiet',null,reason)
-  }${!['cancelled','superseded'].includes(row.state)?edit('replace-service','Билет обменён'):''}</div>`+
-   (reason?`<p class="route-caption" id="${reason}">${esc(split.hint)}</p>`:''):'';
+   split.mode?btn('split-service',id,'Разделить услугу','quiet'):''
+  }${!['cancelled','superseded'].includes(row.state)?edit('replace-service','Билет обменён'):''}</div>`:'';
   const review=serviceReview(model,row);
   const overview=(review?readinessPill('needs_review'):'')+
    (['cancelled','expired','superseded'].includes(state)?pill('Не действует','neutral'):'')+
    (outsideRoute?pill(row.route_disposition==='unused'?'Оставлен без использования':'Вне маршрута','neutral','archive'):'')+
-   `<p class="route-detail-time" title="${esc(timeHelp)}">${icon('clock')}${esc(compactWhen(row,{year:true}))}</p>`+
+   `<p class="route-detail-time" title="${esc(timeHelp)}">${icon('clock')}${esc(date)}</p>`+
    (review?`<p class="route-caption">${esc(review)}</p>`:'')+
    (summary?`<p class="route-caption">${esc(summary)}</p>`:'')+
    `<p class="route-caption">${esc(attachmentCountLabel(s,row.booking_id,id))}</p>`;
@@ -379,12 +381,16 @@ export function registry(model){
  const s=model.sources,bookings=activeRows(s,'bookings');
  const unused=new Set(model.derived.issues.filter(issue=>issue.code==='SERVICE_NOT_USED_BY_PLAN').map(issue=>issue.refs.service_id));
  const released=new Map(model.derived.services.filter(v=>v.effective_state==='confirmed'&&v.unused_nights.length).map(v=>[v.id,v.unused_nights]));
- const outside=activeRows(s,'services').filter(v=>unused.has(v.id)||released.has(v.id));
- const inRoute=bookings.filter(b=>!outside.some(v=>v.booking_id===b.id)||bookingServices(s,b.id).some(v=>!unused.has(v.id)));
+ const outside=activeRows(s,'services').filter(v=>!historicalService(v)&&(unused.has(v.id)||released.has(v.id))).sort(byServiceDate);
+ const first=new Map();
+ const inRoute=bookings.filter(b=>{
+  const services=bookingServices(s,b.id).filter(v=>!historicalService(v)&&!unused.has(v.id));
+  first.set(b,services.sort(byServiceDate)[0]);
+  return services.length||!outside.some(v=>v.booking_id===b.id);
+ }).sort((a,b)=>byServiceDate(first.get(a),first.get(b)));
  const other=outside.map(service=>{
   const kept=service.route_disposition==='unused',nights=released.get(service.id);
-  const showTime=!kept||(service.starts_at||service.date_start)&&repeatedServiceTitle(s,service);
-  const date=nights?nightRanges(nights).map(nightLabel).join(', '):showTime?compactWhen(service):'';
+  const date=nights?nightRanges(nights).map(nightLabel).join(', '):serviceDates(model,service);
   const meta=[date,kept?'Оставлен без использования':'',...alternativeFitLabels(model,service),
    attachmentCountLabel(s,service.booking_id,service.id)].filter(Boolean).join(' · ');
   return softRow({

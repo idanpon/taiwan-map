@@ -78,11 +78,12 @@ export function createAccountUI({api,$,esc,testStand=false,load,toast,getData,ca
   const activeAdmins=result.users.filter(u=>u.role==='admin'&&!u.disabled).length;
   const html=result.users.map(u=>{
    const self=u.id===actor.id,lastAdmin=u.role==='admin'&&!u.disabled&&activeAdmins===1;
-   return `<details class="account-user"><summary>${esc(u.name)} · ${roleNames[u.role]}${self?' · это вы':''}${u.disabled?' · доступ отключён':''}</summary><form data-user="${esc(u.id)}" data-name="${esc(u.name)}" data-linked="${Boolean(u.telegram_linked)}"><label>Имя<input class="ui-field ui-field--soft" name="name" value="${esc(u.name)}" maxlength="80" required></label><label>Логин<input class="ui-field ui-field--soft" name="username" value="${esc(u.username||'')}" minlength="3" maxlength="40" autocomplete="off" placeholder="${u.telegram_linked?'Необязательно для Telegram':'Логин'}"></label><p class="muted">Telegram: ${u.telegram_linked?'привязан':'не привязан'}</p><label>Права<select class="ui-field ui-field--soft" name="role">${options(u.role)}</select></label>${lastAdmin?'<p class="muted">Последний активный admin: понижение прав и отключение недоступны.</p>':''}<label>Новый пароль<input name="password" type="password" minlength="6" maxlength="256" autocomplete="new-password" placeholder="Без изменений"></label><label>Повторите новый пароль<input name="password_confirmation" type="password" minlength="6" maxlength="256" autocomplete="new-password" placeholder="Если меняете пароль"></label><label class="checkbox-label"><input name="disabled" type="checkbox" ${u.disabled?'checked':''} ${self||lastAdmin?'disabled':''}> Доступ отключён${self?' (свой аккаунт отключить нельзя)':''}</label><p class="muted">${self?'После сохранения вы выйдете из аккаунта на всех устройствах.':'После сохранения участник выйдет из аккаунта на всех устройствах.'}</p><div class="account-actions"><button class="ui-button ui-button--primary" type="submit">Сохранить</button><button class="ui-button ui-button--danger" type="button" data-delete-user ${self||lastAdmin?'disabled':''}>Удалить аккаунт</button></div></form></details>`;
+   return `<details class="account-user"><summary>${esc(u.name)} · ${roleNames[u.role]}${self?' · это вы':''}${u.disabled?' · доступ отключён':''}</summary><form data-user="${esc(u.id)}" data-name="${esc(u.name)}" data-linked="${Boolean(u.telegram_linked)}"><label>Имя<input class="ui-field ui-field--soft" name="name" value="${esc(u.name)}" maxlength="80" required></label><label>Логин<input class="ui-field ui-field--soft" name="username" value="${esc(u.username||'')}" minlength="3" maxlength="40" autocomplete="off" placeholder="${u.telegram_linked?'Необязательно для Telegram':'Логин'}"></label><p class="muted">Telegram: ${u.telegram_linked?'привязан':'не привязан'}</p><label>Права<select class="ui-field ui-field--soft" name="role">${options(u.role)}</select></label>${lastAdmin?'<p class="muted">Последний активный admin: понижение прав и отключение недоступны.</p>':''}<label>Новый пароль<input name="password" type="password" minlength="6" maxlength="256" autocomplete="new-password" placeholder="Без изменений"></label><label>Повторите новый пароль<input name="password_confirmation" type="password" minlength="6" maxlength="256" autocomplete="new-password" placeholder="Если меняете пароль"></label><label class="checkbox-label"><input name="disabled" type="checkbox" ${u.disabled?'checked':''} ${self||lastAdmin?'disabled':''}> Доступ отключён${self?' (свой аккаунт отключить нельзя)':''}</label><p class="muted">${self?'После сохранения вы выйдете из аккаунта на всех устройствах.':'После сохранения участник выйдет из аккаунта на всех устройствах.'}</p><div class="account-actions"><button class="ui-button ui-button--primary" type="submit" disabled>Сохранить</button><button class="ui-button ui-button--danger" type="button" data-delete-user ${self||lastAdmin?'disabled':''}>Удалить аккаунт</button></div></form></details>`;
   }).join('');
   updateMemberRows($('account-users'),html,{saved,discard});
   for(const form of $('account-users').querySelectorAll('form')){
    const user=result.users.find(u=>u.id===form.dataset.user);
+   syncMemberSave(form);
    if(user.role==='admin'&&!user.disabled&&activeAdmins===1)for(const option of form.elements.role.options)option.disabled=option.value!=='admin';
   }
   enhancePasswordFields($('account-users'));
@@ -151,7 +152,11 @@ export function createAccountUI({api,$,esc,testStand=false,load,toast,getData,ca
    await api('/api/auth/password',{method:'POST',body:JSON.stringify({current_password:form.elements.current_password.value,username:form.elements.username.value,password:form.elements.password.value,password_confirmation:form.elements.password_confirmation.value})});
    resetPasswordFields(form);$('accounts-dialog').close();await load().catch(e=>{if(e.status!==401)throw e});toast('Пароль изменён. Войдите с новым паролем.');
  });
- $('account-users').oninput=event=>{
+ function syncMemberSave(form){
+  form.querySelector('button[type="submit"]').disabled=!Object.keys(memberChanges(form)).length;
+ }
+ $('account-users').oninput=$('account-users').onchange=event=>{
+  if(event.target.form)syncMemberSave(event.target.form);
   const form=event.target.closest('form');if(form&&event.target.name==='password')form.elements.password_confirmation.required=Boolean(event.target.value);
  };
  $('account-users').onclick=async event=>{
@@ -162,12 +167,16 @@ export function createAccountUI({api,$,esc,testStand=false,load,toast,getData,ca
   try{await api('/api/admin/users/'+form.dataset.user,{method:'DELETE'});await refreshUsers();toast('Аккаунт удалён.');}
   catch(e){error(e.message,form);button.disabled=false}
  };
- $('account-users').onsubmit=event=>submitAccount(event,async form=>{
-  const payload=memberChanges(form);
-  const result=await api('/api/admin/users/'+form.dataset.user,{method:'PUT',body:JSON.stringify(payload)});
-  resetPasswordFields(form);
-  if(result.reauthenticate){$('accounts-dialog').close();await load().catch(e=>{if(e.status!==401)throw e});toast('Аккаунт обновлён. Войдите снова.');}
-  else{await refreshUsers({saved:form});toast('Данные сохранены. Участник вышел из аккаунта на всех устройствах.');}
- });
+ $('account-users').onsubmit=event=>{
+  if(!Object.keys(memberChanges(event.target)).length){event.preventDefault();return;}
+  submitAccount(event,async form=>{
+   const payload=memberChanges(form);
+   if(!Object.keys(payload).length)return;
+   const result=await api('/api/admin/users/'+form.dataset.user,{method:'PUT',body:JSON.stringify(payload)});
+   resetPasswordFields(form);
+   if(result.reauthenticate){$('accounts-dialog').close();await load().catch(e=>{if(e.status!==401)throw e});toast('Аккаунт обновлён. Войдите снова.');}
+   else{await refreshUsers({saved:form});toast('Данные сохранены. Участник вышел из аккаунта на всех устройствах.');}
+  });
+ };
  return {init,update,notifications,openNotifications:()=>openProfile({focusNotifications:true}),resetLoginPassword:()=>resetPasswordFields($('login-form')),hideLogin:()=>autofill.hide(),showLogin:()=>{resetPasswordFields($('login-form'));autofill.show();if(authConfig.telegram_client_id)prepareTelegram($('telegram-login'),'login',$('login-error'))}};
 }

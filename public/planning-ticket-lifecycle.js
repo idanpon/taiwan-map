@@ -9,6 +9,22 @@ const subjects=request=>JSON.parse(request.ticket_subjects_json||'[]');
 const hasResult=projection=>projection?.status==='satisfied';
 const inUse=projection=>Boolean(projection?.placement_ids.length);
 
+function ticketUsableAt(s,service,p){
+ if(!live(service)||service.state!=='confirmed')return false;
+ const answer=rememberedTicketFit(s,p,service),time=matchTime(p,service,null);
+ return answer===1?time!=='mismatch':answer!==0&&time==='match';
+}
+
+export function restoredExchange(s,id){
+ const requests=s.reschedule_requests.filter(r=>live(r)&&r.task_id===id);
+ if(!requests.length||s.services.some(v=>live(v)&&v.purchased_for_task_id===id))return false;
+ return requests.every(r=>{
+  const p=s.placements.find(v=>v.id===r.placement_id),parts=subjects(r);
+  return r.state==='closed'&&live(p)&&parts.length>0&&parts.every(part=>part.service_id&&
+   ticketUsableAt(s,s.services.find(v=>v.id===part.service_id),p));
+ });
+}
+
 export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,createItem},commands){
  const row=(collection,id)=>s[collection].find(r=>r.id===id&&live(r));
  const by=(collection,field,value)=>s[collection].filter(r=>live(r)&&r[field]===value);
@@ -33,14 +49,15 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
  const completed=new Set(s.items.filter(task=>task.kind==='task'&&task.state==='done'&&
   before.items.find(i=>i.id===task.id)?.state!=='done').map(task=>task.id));
  const reopened=new Set(commands.filter(c=>c.type==='set_task_state'&&c.state==='open').map(c=>reference(c.id,ids,'item')));
+ for(const id of reopened)if(before.items.some(t=>t.id===id&&t.state==='done')&&restoredExchange(before,id))
+  invalid('EXCHANGE_ALREADY_RESOLVED','Билет снова подходит. Если время изменится, проверьте его при переносе.');
  const purchased=new Set();
  const beforeReadiness=derivePreparation(before,now,{usePurchaseState:false});
  const manualRoute=commands.some(c=>c.manual_route===true);
  const changedChoice=commands.some(c=>['choose_working','accept_decision','clear_working'].includes(c.type));
  const needCovered=(projection,needId)=>hasResult(projection.needs.find(n=>n.id===needId));
  const exchangeable=service=>live(service)&&['confirmed','held'].includes(serviceState(service,now));
- const usableAt=(service,p)=>live(service)&&service.state==='confirmed'&&
-  (rememberedTicketFit(s,p,service)===1&&matchTime(p,service,null)!=='mismatch'||rememberedTicketFit(s,p,service)!==0&&matchTime(p,service,null)==='match');
+ const usableAt=(service,p)=>ticketUsableAt(s,service,p);
 
  function retainTaskFiles(task,service){
   const files=by('booking_documents','service_id',service.id);

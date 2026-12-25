@@ -816,3 +816,19 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-visit-actions>[data-visit-result="cancelled"] { --ui-action-fill:color-mix(in srgb,var(--route-visit-skipped-ink) 13%,var(--ui-surface-panel)); color:var(--route-visit-skipped-ink); }
 .route-card:is([data-kind="stay"],[data-kind="transport"])>.route-card-open,
 .route-stay-transfer-body>.route-card-open { padding-block:8px; }
+
+.reminder-calculated { white-space:pre-line; }
+#route-print { display:none; }
+@media print {
+ html:has(#route-print), body:has(>#route-print) {
+  display:block!important; height:auto!important; overflow:visible!important;
+  background:white!important; color:black!important; position:static!important;
+ }
+ body:has(>#route-print)>:not(#route-print) { display:none!important; }
+ #route-print { display:block; margin:4mm; font:11pt/1.35 system-ui,sans-serif; overflow-wrap:anywhere; }
+ #route-print h1 { font-size:19pt; margin:0 0 6mm; }
+ #route-print h2 { font-size:14pt; margin:5mm 0 0; break-after:avoid; }
+ #route-print article { padding:2mm 0; border-top:1px solid #999; break-inside:avoid; }
+ #route-print span { display:block; }
+ #route-print article div { color:#444; }
+}

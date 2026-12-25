@@ -248,7 +248,10 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round
 
 #help-dialog { --ui-dialog-width: 760px; }
 #help-content { font-size: 14px; line-height: 1.6; }
-#help-content h3 { font-size: 17px; line-height: 1.4; margin: 28px 0 14px; }
+.help-index summary { cursor:pointer; padding-block:8px; font-weight:600; }
+.help-index nav { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr)); gap:4px; }
+.help-index .ui-button { justify-content:flex-start; text-align:left; white-space:normal; }
+#help-content h3 { scroll-margin-block-start:12px; font-size: 17px; line-height: 1.4; margin: 28px 0 14px; }
 #help-content p { margin: 6px 0 12px; }
 #help-content ol { padding-left: 22px; }
 #help-content ol li { margin-bottom: 10px; }
