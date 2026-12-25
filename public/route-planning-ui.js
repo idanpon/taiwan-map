@@ -37,8 +37,7 @@ import {routeMoveInterval} from './route-drop-plan.js';
 import {moveRouteCommands} from './route-choice-actions.js';
 import {ticketTimeReviewFields,ticketTimeCommands,initTicketTimeReview} from './route-ticket-timing.js';
 import {compactWhen as dropWhen} from './route-time.js';
-
-const networkFailure=message=>/^(Failed to fetch|Load failed|NetworkError)/i.test(message);
+import {networkFailure} from './api-client.js';
 
 // A lost response is not a failed write. Check the original draft, never resend it.
 export async function submitRouteChange(api,draft,acknowledgements){

@@ -52,7 +52,16 @@ export function createPlaceTagControls({root,place,esc,onDirty}){
   },
   commit(tags){baseline=mergeTags(undefined,tags||{});write(baseline);update()},
   setBusy(value){saving=value;root.querySelectorAll('input,textarea,button').forEach(el=>el.disabled=value);update()},
-  snapshot(){return {baseline:structuredClone(baseline),draft:read(),scheduleOpen:schedule.open}},
-  restore(snapshot){baseline=snapshot.baseline;write(snapshot.draft);schedule.open=Boolean(snapshot.scheduleOpen);update()}
+  snapshot(){return {patch:tagsPatch(baseline,tagValues()),scheduleOpen:schedule.open}},
+  restore({patch,scheduleOpen}){
+   // The new form already has the latest baseline. Let the user resolve a
+   // combined date range that becomes invalid only after the two edits meet.
+   write({
+    photoSpot:patch.photoSpot??baseline.photoSpot,
+    limitedDates:{...baseline.limitedDates,...patch.limitedDates},
+    reservation:{...baseline.reservation,...patch.reservation}
+   });
+   schedule.open=Boolean(scheduleOpen);update();
+  }
  };
 }

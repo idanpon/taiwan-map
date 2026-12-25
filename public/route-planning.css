@@ -33,8 +33,6 @@
 .route-filter-panel:not([hidden]) { display:flex; flex-wrap:wrap; gap:8px; align-items:end; background:var(--ui-surface-panel); border:1px solid var(--ui-border-panel); border-radius:var(--ui-radius-control); padding:var(--ui-space-3); }
 .route-filter-panel>label { display:grid; gap:4px; min-width:0; margin:0; color:var(--ui-text-muted); font-size:var(--ui-text-caption); }
 .route-filter-panel select { min-width:0; width:100%; }
-/* Native WebKit selects can ignore min-height and shrink to a single line. */
-.route-filter-panel select,.route-attachment-scope select,.route-filter select { height:var(--ui-control); }
 .route-active-filters { display:flex; flex-wrap:wrap; gap:6px; }
 .route-active-filters .route-button { border-color:var(--ui-border-selected); background:var(--ui-surface-selected); min-height:32px; }
 .route-active-filters .route-button>span { display:inline-flex; align-items:center; gap:var(--ui-space-1); }
@@ -298,7 +296,6 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-form .inline-check input { flex:none; margin:3px 0 0; }
 .route-form .form-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .route-form .ui-field { font-size:14px; }
-.route-form:has(>[data-group-help]) select { height:var(--ui-control); }
 .route-form:has(>[data-group-help]:not([hidden])) [data-route-date-field]:not([hidden]) {
  grid-column:1/-1; grid-template-columns:minmax(150px,1fr) minmax(0,1fr); align-items:end;
 }

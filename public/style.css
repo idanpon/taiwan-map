@@ -599,4 +599,19 @@ input[type=checkbox] { accent-color: var(--ui-accent); }
 
 /* Map layout adapters for the shared pilot components. */
 #save-state { margin-top: var(--ui-space-3); }
-#place-save-error { margin: var(--ui-space-2) 0 0; }
+#place-save-error {
+  margin: var(--ui-space-2) 0 0;
+  scroll-margin-block-end: calc(var(--ui-control) + var(--ui-space-4));
+}
+#place-state-review {
+  display: grid;
+  gap: var(--ui-space-2);
+  margin-block-end: var(--ui-space-3);
+  padding: var(--ui-space-3);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-warning-surface);
+  color: var(--ui-warning);
+  font-size: var(--ui-text-caption);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

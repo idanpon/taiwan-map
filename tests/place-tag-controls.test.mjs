@@ -33,6 +33,28 @@ test('a combined-save conflict can restore every tag draft and the schedule disc
  assert.deepEqual(next.ui.patch(),{limitedDates:{enabled:true,endDate:'2027-01-05',scheduleText:'Keep this text'}});
 });
 
+test('a concurrent date edit reapplies the draft on top of current tags and validates the result',()=>{
+ const f=fixture(),other=fixture();
+ f.fields.get('limitedDates').checked=true;f.fields.get('endDate').value='05.01.2035';f.schedule.open=true;f.input();
+ other.ui.commit(mergeTags(undefined,{photoSpot:true,limitedDates:{enabled:true,startDate:'2035-01-08',scheduleText:'Morning only'}}));
+ other.ui.restore(f.ui.snapshot());
+ assert.equal(other.fields.get('photoSpot').checked,true);
+ assert.equal(other.fields.get('scheduleText').value,'Morning only');
+ assert.equal(other.schedule.open,true);
+ assert.equal(other.fields.get('endDate').value,'05.01.2035');
+ assert.throws(()=>other.ui.patch(),/раньше даты начала/);
+ other.fields.get('endDate').value='10.01.2035';other.input();
+ assert.deepEqual(other.ui.patch(),{limitedDates:{endDate:'2035-01-10'}});
+});
+
+test('retrying a toggle after the reply was lost has no changes left',()=>{
+ const f=fixture(),other=fixture();
+ f.fields.get('photoSpot').checked=true;f.input();
+ other.ui.commit(mergeTags(undefined,f.ui.patch()));
+ other.ui.restore(f.ui.snapshot());
+ assert.equal(other.dirty.at(-1),false);assert.deepEqual(other.ui.patch(),{});
+});
+
 test('only an isolated photo spot toggle is eligible for immediate save',()=>{
  const f=fixture();
  assert.equal(f.ui.onlyPhotoSpotChanged(),false);

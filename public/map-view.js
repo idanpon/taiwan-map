@@ -1,4 +1,4 @@
-import {createInitialMapFraming} from './map-framing.js';
+import {createInitialMapFraming,overviewPadding} from './map-framing.js';
 import {mapConfiguration} from './map-config.js';
 import {createBasemapController} from './basemap.js';
 import {categoryIcon} from './categories.js';
@@ -16,7 +16,7 @@ export function accuracyPolygon(lng,lat,meters){
  return {type:'Feature',properties:{},geometry:{type:'Polygon',coordinates:[ring]}};
 }
 
-export function createMapView({container,statusElement,retryButton,statusText,listButton,zoomIn,zoomOut,northButton,onSelect,onSelectGroup,onZoomGroupChange,onUnavailable,theme='light',config=mapConfiguration}){
+export function createMapView({container,statusElement,retryButton,statusText,listButton,zoomIn,zoomOut,listToggle,northButton,onSelect,onSelectGroup,onZoomGroupChange,onUnavailable,theme='light',config=mapConfiguration}){
  let map,lib,basemap,compass,attribution,disposed=false,usable=false,places=[],selected=null,markers=[],lastGrouped=false,position,positionMarker,focusRequest,fitRequested=false;
  let groups = new Map();
  const initialFraming=createInitialMapFraming({fit:fitPlaces});
@@ -29,8 +29,8 @@ export function createMapView({container,statusElement,retryButton,statusText,li
   'retry-failed':'Основная карта пока недоступна. Включена резервная карта.',
   connection:'Проверьте подключение к интернету. Места и ссылки доступны в списке.',
   slow:'Карта загружается дольше обычного. Места и ссылки доступны в списке.',
-  error:'Подложки карты недоступны. Места и ссылки доступны в списке.',
-  unsupported:'Не удалось запустить MapLibre/WebGL. Места и ссылки доступны в списке.'
+  error:'Не удалось загрузить карту. Места и ссылки доступны в списке.',
+  unsupported:'Браузер не смог показать карту. Места и ссылки доступны в списке.'
  };
  function state(value){
   if(disposed)return;
@@ -98,7 +98,9 @@ export function createMapView({container,statusElement,retryButton,statusText,li
   initialFraming.cancel();
   if(!map){fitRequested=true;return}if(!values.length)return;
   const bounds=new lib.LngLatBounds();for(const p of values)bounds.extend([p.lon,p.lat]);
-  map.fitBounds(bounds,{padding:{top:70,bottom:70,left:60,right:60},maxZoom:14,duration:0});
+  const padding=overviewPadding(container.getBoundingClientRect(),zoomIn.getBoundingClientRect(),
+   northButton.parentElement.getBoundingClientRect(),listToggle.getBoundingClientRect(),statusElement.getBoundingClientRect());
+  map.fitBounds(bounds,{padding,maxZoom:14,duration:0});
  }
  function focusPlace(p,offset=[0,0],zoomToPlace=true){
   initialFraming.cancel();

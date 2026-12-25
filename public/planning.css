@@ -228,7 +228,6 @@ button.planning-date-action>span { text-decoration: underline; text-decoration-s
 .planning-form-actions>.ui-button--primary { width: auto; min-width: 120px; }
 .planning-form .ui-field-group:not(.ui-date-field) { margin-top: var(--ui-space-2); }
 .planning-form .ui-date-control { margin-block: var(--ui-space-2); }
-.reminder-form select.ui-field { height: var(--ui-control); }
 /* The calendar button sits inside the two borders of the date field. */
 .planning-form .form-columns:has(.ui-date-control) > label > input:is([type=time],[inputmode=numeric]) {
  min-height: calc(var(--ui-control) + 2px);

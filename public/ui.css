@@ -90,6 +90,8 @@
   font-weight: 400;
 }
 .ui-field { display: block; padding: var(--ui-space-2) var(--ui-space-3); }
+/* WebKit can ignore min-height on a single native select. Leave list boxes alone. */
+select.ui-field:where(:not([multiple], [size])) { height: var(--ui-control); }
 .ui-field--soft, .ui-field-group--soft { --field-background: var(--ui-surface-soft); border-color: var(--ui-border-control); }
 @media (hover: hover) and (pointer: fine) {
   :where(:root:not([data-ui-touch])) :is(.ui-field:not(:disabled,[aria-invalid=true]),.ui-field-group):hover { border-color: var(--ui-border); }

@@ -199,11 +199,14 @@ Fields, links, text selection and scrolling keep their native behaviour.
 
 ## Initial framing and compact card details
 
-The initial map view uses the same fit-to-places operation as “Все на карте”,
+The initial map view uses the same fit-to-places operation as “Показать выбранные места”,
 once both the map engine and places are ready. Later data refreshes, theme
 changes and filtering do not reset a manually positioned camera. Explicit
 focus, geolocation or fit requests take priority over initial framing.
-Mobile opens the map; the places/filter panel is opened explicitly.
+Both overview entry points reserve space for the visible zoom controls,
+toolbar, map status and mobile list toggle, including clearance for city markers.
+These insets are sampled only on a fit. A change of provider alone never moves the camera.
+Opening the map on mobile leaves the places and filters panel closed.
 
 English and local names and the address are individually copyable. Temporary
 copy feedback clears automatically; keyboard focus remains accessible. Additional
@@ -246,6 +249,7 @@ place sheet by touch leaves the map controls without a focus outline.
 Keyboard dismissal restores focus.
 
 The detail form labels its existing save request as busy, keeps an inline error
-next to the save action and clears it on the next attempt. The existing version
-conflict refresh retains the note and tag draft and now shows an inline prompt
-to review and save again. Theme changes keep the same form DOM and draft.
+next to the save action and clears it on the next attempt. A version conflict refresh reapplies just the edited
+fields. A concurrent change to the same field shows its current value above
+the draft. Identical writes converge without another prompt. Theme changes
+keep the same form DOM and draft.
