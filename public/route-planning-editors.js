@@ -126,7 +126,7 @@ export function createRouteEditors(ctx){
      if(next.version!==base.version)requiresReview=true;
      base=next;
     };
-    await stage(one('edit_item','items',id,{data,expected_version:base.version}),title,after,{refreshForm,direct:data.transport||requiresReview?false:'simple'});
+    await stage(one('edit_item','items',id,{data,expected_version:base.version}),title,after,{refreshForm,requiresReview,direct:data.transport||requiresReview?false:'simple'});
    },{hasChanges:f=>Object.keys(editedMetadata(base,values(f))).length>0});
    f?.addEventListener('change',event=>{
     if(!['priority','assignee_id'].includes(event.target.name))return;

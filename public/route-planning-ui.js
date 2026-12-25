@@ -5,7 +5,7 @@ import {activePlacement} from './planning-readiness.js';
 import {newRequestId,fileHash} from './browser-crypto.js';
 import {installRouteVisitSwipe} from './route-visit-swipe.js';
 import {installRouteMoreMenu} from './route-more-menu.js';
-import {routeChangeFields,routeChangeValue,changeSummary,newOptionPreview,routeCompositionSummary,acknowledgementGroups,bookingImpactText} from './route-change-summary.js';
+import {isTextEdit,compareItemText,routeChangeFields,routeChangeValue,changeSummary,newOptionPreview,routeCompositionSummary,acknowledgementGroups,bookingImpactText} from './route-change-summary.js';
 import {groupPreview} from './route-group-shift.js';
 import {mountPdfPreview} from './route-pdf-preview.js';
 import {routeIcon as icon,entityHeading,iconBadge,disclosure,pill,visitResults,visitResultActions} from './route-ui.js';
@@ -626,12 +626,13 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   clearTimeout(refreshTimer);if(next.next_evaluation_at){const captured=epoch;refreshTimer=setTimeout(async()=>{if(captured!==epoch||!model)return;try{const fresh=await api('/api/planning?model=3');if(captured!==epoch)return;update(fresh,allowed);render();if(current&&current.type!=='completion'&&!dirty&&!busy&&!preview.open)open(current.type,current.id,{push:false});}catch(e){toast(e.message);}},Math.min(2147483647,Math.max(500,next.next_evaluation_at-Date.now()+50)));}
  }
  const post=(path,value)=>api(path,{method:'POST',body:JSON.stringify(value)});
- async function stage(commands,title,after=null,{direct=false,notice=null,ticketReview=null,refreshForm=null,attachment=null}={}){
+ async function stage(commands,title,after=null,{direct=false,notice=null,ticketReview=null,refreshForm=null,requiresReview=false,attachment=null}={}){
   if(!allowed||busy)return;const captured=epoch;setBusy(true);
   try{
    const d=await post('/api/planning/changesets',{version:3,commands});
    if(captured!==epoch)return;
-   draft={...d,title,after,notice,ticketReview,refreshForm,attachment,idempotency_key:newRequestId()};
+   draft={...d,title,after,notice,ticketReview,refreshForm,attachment,idempotency_key:newRequestId(),
+    textReview:requiresReview&&isTextEdit(commands)};
    try{await prepare({direct});}
    catch(e){
     // A concurrent edit can predate the first preview. There is no refresh button yet.
@@ -750,7 +751,8 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    changes.length===1&&changes[0].entity==='items'&&changes[0].after?.kind==='task';
   // The actual completion time is recorded on apply, not when this preview was opened.
   if(taskStateOnly)changes[0].fields=changes[0].fields.filter(key=>key!=='completed_at');
-  const summary=(decisionPreview?routeCompositionSummary(draft.commands[0],model.sources,s):addedOptions)+summaryHtml,fieldDiff=changeRows(changes,s);
+  const comparison=draft.textReview&&compareItemText(changes);
+  const summary=(decisionPreview?routeCompositionSummary(draft.commands[0],model.sources,s):addedOptions)+summaryHtml,fieldDiff=comparison||changeRows(changes,s);
   const changeList=structured?`<div class="route-preview-changes">${fieldDiff}</div>`:fieldDiff;
   let detailedChanges=changeList;
   if(stayDatePlacements.size||addedOptions||grouped||preparationLinks)detailedChanges=changes.length?disclosure('Другие изменения',changeList,{count:changes.length}):'';
@@ -768,7 +770,9 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    return `${list}<label class="route-ack"><input type="checkbox" data-route-ack="${i}"><span>${esc(label)}</span></label>`;
   }).join('');
   const acknowledgementGroup=acknowledgements&&(decisionPreview||p.allowed_acknowledgements.length>1)?`<fieldset class="route-preview-acknowledgements"><legend>${groups.length===1?'Подтверждение':'Подтверждения'}</legend>${acknowledgements}</fieldset>`:acknowledgements;
-  setHeading(preview,draft.title,{icon:icon(p.can_apply?'check':'alert'),label:'Предпросмотр изменений',tone:p.can_apply?'accent':'warning'});preview.querySelector('[data-route-back]').hidden=true;
+  setHeading(preview,draft.title,comparison?
+   {icon:icon('alert'),label:'Запись изменилась',tone:'warning'}:
+   {icon:icon(p.can_apply?'check':'alert'),label:'Предпросмотр изменений',tone:p.can_apply?'accent':'warning'});preview.querySelector('[data-route-back]').hidden=true;
   previewContent.innerHTML=`${extra}${!p.can_apply&&!group.html?pill('Сначала устраните конфликт','danger','lock'):''}${group.html}${grouped?transferHint:simpleEdit||preparationLinks||fileSummary?'':'<p>Проверьте результат перед сохранением. Брони у поставщиков не меняются автоматически.</p>'}${fileSummary}${preparationSummary}${preparationOnly?preparationImpact(p,s):''}${(p.decision_effects||[]).map(d=>`<section class="preparation-section"><h3>Связанные места</h3>${d.effects.map(e=>`<p><strong>${esc(e.name)}</strong> · ${e.before.hidden!==e.after.hidden?(e.after.hidden?'Будет скрыто':'Вернётся на карту'):'Видимость сохранена'}${e.before.status_id!==e.after.status_id?' · Статус: '+esc(({want:'Хотим посетить',maybe:'Под вопросом',visited:'Посетили'})[e.after.status_id]||'Без статуса'):''}</p>`).join('')}${d.warnings.map(w=>`<p class="route-issue">${esc(w)}</p>`).join('')}</section>`).join('')}${summary}${detailedChanges}${visibleIssues.length?section('Проверки и ограничения',issuesHtml(visibleIssues,s)):''}${!simpleEdit&&!preparationLinks&&!fileSummary&&otherIssues.length?disclosure('Другие предупреждения маршрута',issuesHtml(otherIssues,s),{count:otherIssues.length}):''}${bookings.length?section('Реальные брони сохраняются',bookings.map(b=>`<p>${esc(bookingImpactText(b,s))}</p>`).join('')):''}${p.reminder_impact?.mine?.length||p.reminder_impact?.others_count?'<p>'+reminderMessage+'</p>':''}${acknowledgementGroup}<div class="route-actions"><button type="button" class="ui-button ui-button--primary route-button" data-route-apply>${icon('check')}<span>${applyLabel}</span></button>${btn('refresh-preview','','Обновить предпросмотр')}</div>`;
   previewError.textContent='';if(!preview.open)preview.showModal();preview.querySelector('.ui-overlay-body').scrollTop=0;preview.querySelector('h2').focus({preventScroll:true});
   const b=previewContent.querySelector('[data-route-apply]'),checks=[...previewContent.querySelectorAll('[data-route-ack]')];
@@ -839,7 +843,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   draft.unlockForm=()=>guard.replaceWith(form);
  }
  async function apply({direct=false,acknowledgements=[]}={}){
-  if(busy||!draft?.preview.can_apply||acknowledgements.length!==draft.preview.allowed_acknowledgements.length)return;
+  if(busy||!draft?.preview?.can_apply||acknowledgements.length!==draft.preview.allowed_acknowledgements.length)return;
   setBusy(true);
   for(const control of previewContent.querySelectorAll('[data-route-apply],[data-route-ack]'))control.disabled=true;
   const pending=draft;
@@ -848,6 +852,11 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    try{receipt=await submitRouteChange(api,pending,acknowledgements);}
    catch(e){
     if(draft!==pending)return;
+    if(['PREVIEW_STALE','VERSION_CONFLICT'].includes(e.details?.code)&&isTextEdit(pending.commands)){
+     setBusy(false);
+     await refreshPreview({staleText:true});
+     return;
+    }
     if(direct&&!preview.open)drawPreview();
     previewFailed(e.status===409?e.message+' Обновите предпросмотр.':e.message);
     return;
@@ -910,10 +919,16 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    }
   }});
  }
- async function refreshPreview({initial=false}={}){
+ async function recheckCommands(commands){
+  const next=await api('/api/planning/changesets/'+draft.id,{method:'PUT',body:JSON.stringify({version:3,expected_version:draft.version,commands})});
+  draft={...draft,...next};
+  // This is a new preview, even if the original edit qualified for quick save.
+  await prepare();
+ }
+ async function refreshPreview({initial=false,staleText=false}={}){
   if(busy||!draft)return;setBusy(true);
   try{
-   if(!initial&&!preview.open)drawPreview();
+   if(!initial&&!staleText&&!preview.open)drawPreview();
    const status=initial?draft:await api('/api/planning/changesets/'+draft.id);
    if(status.result){await finishSaved(status.result);return;}
    draft.unlockForm?.();delete draft.unlockForm;
@@ -921,6 +936,18 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    for(const c of commands){const target=commandVersionTarget(c,old.sources);if(!target||!c.expected_version)continue;const previous=byId(old.sources,target.collection,target.id),current=byId(fresh.sources,target.collection,target.id);if(current&&current.version!==c.expected_version){if(!changed.some(r=>r.collection===target.collection&&r.id===target.id))changed.push({...target,before:previous||{},after:current});c.expected_version=current.version;}}
    update(fresh,allowed);render();
    draft.refreshForm?.(fresh);
+   if(isTextEdit(commands)&&(changed.length||staleText)){
+    const [command]=commands,item=byId(fresh.sources,'items',command.id);
+    if(item&&item.archived_at==null&&Object.entries(command.data).every(([key,v])=>(item[key]??'')===(v??''))){
+     draft=null;preview.close();setDirty(false);setBusy(false);
+     if(stack.some(entry=>entry.dirty))back();else dialog.close();
+     toast('Этот текст уже сохранён в плане.');
+     return;
+    }
+    draft.textReview=true;
+    if(changed.length)await recheckCommands(commands);else await prepare();
+    return;
+   }
    const stay=commands.find(c=>c.stay_outcome);
    const stayNights=s=>activeRows(s,'service_tasks').filter(l=>l.task_id===stay.id&&l.stay_followup_json)
     .map(l=>l.service_id+':'+l.stay_followup_json).sort().join('|');
@@ -947,7 +974,9 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    if(changed.length){setBusy(false);showConflict(changed,commands);return;}
    await prepare();
   }catch(e){
-   if(initial)throw e;
+   if(!draft)return;
+   if(initial||!preview.open&&!draft.preview)throw e;
+   if(!preview.open)drawPreview();
    previewFailed(e.message);
   }finally{setBusy(false);}
  }
@@ -963,7 +992,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   if(!preview.open)preview.showModal();
   preview.querySelector('.ui-overlay-body').scrollTop=0;
   preview.querySelector('h2').focus({preventScroll:true});
-  previewContent.querySelector('[data-route-action=rebase-preview]').onclick=async()=>{if(busy)return;setBusy(true);try{const d=await api('/api/planning/changesets/'+draft.id,{method:'PUT',body:JSON.stringify({version:3,expected_version:draft.version,commands})});draft={...draft,...d};await prepare();}catch(e){previewFailed(e.message);}finally{setBusy(false);}};
+  previewContent.querySelector('[data-route-action=rebase-preview]').onclick=async()=>{if(busy)return;setBusy(true);try{await recheckCommands(commands);}catch(e){previewFailed(e.message);}finally{setBusy(false);}};
  }
  async function upload(file){
   if(file.size>20*1024*1024||!['application/pdf','image/png','image/jpeg'].includes(file.type))throw Error('Нужен PDF, PNG или JPEG размером до 20 МБ.');

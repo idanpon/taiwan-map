@@ -18,9 +18,29 @@ import {calendarDots} from '../public/planning-calendar-indicators.js';
 import {presentChanges,sourceLabels} from '../public/planning-presentation.js';
 import {addRouteOptionCommands,moveRouteCommands,newChoiceCommands,routeChoiceContext} from '../public/route-choice-actions.js';
 import {createRouteChoiceEditor} from '../public/route-choice-editor.js';
-import {newOptionPreview,routeCompositionSummary,changeSummary,routeChangeFields,routeChangeValue} from '../public/route-change-summary.js';
+import {isTextEdit,compareItemText,newOptionPreview,routeCompositionSummary,changeSummary,routeChangeFields,routeChangeValue} from '../public/route-change-summary.js';
 import {createRouteEditors,durationSlot} from '../public/route-planning-editors.js';
 import {groupInput,groupPreview,groupRestriction} from '../public/route-group-shift.js';
+
+test('only plain text edits use a single comparison against the latest item',async t=>{
+ const f=await routeFixture(t),id=routeUIScenario(f).lunch.item;
+ const edit=data=>f.change('items',id,'edit_item',{data});
+ const other=f.users.other;
+ f.apply(f.preview([edit({title:'Обед <у парка>',note:'У входа'})],other),other);
+ const command=edit({title:'Обед & прогулка',note:''});
+ assert.ok(isTextEdit([command]));
+ assert.ok(!isTextEdit([command,command]));
+ assert.ok(!isTextEdit([edit({title:'План',priority:2})]));
+ assert.ok(!isTextEdit([{...command,type:'create_item'}]));
+ const {preview}=f.preview([command]);
+ const changes=presentChanges(preview.changes,f.model().sources);
+ const html=compareItemText(changes);
+ assert.match(html,/Сейчас в плане[\s\S]*Обед &lt;у парка&gt;[\s\S]*Ваш вариант[\s\S]*Обед &amp; прогулка/);
+ assert.match(html,/Заметка участников[\s\S]*У входа[\s\S]*Удалить текст/);
+ assert.equal(compareItemText([...changes,...changes]),'');
+ assert.equal(compareItemText([{...changes[0],fields:['title','state']}]),'');
+ assert.equal(f.row('items',id).title,'Обед <у парка>');
+});
 
 test('a lost apply response reads one receipt without creating or applying a second draft',async t=>{
  const f=await routeFixture(t),title='Обед у парка';

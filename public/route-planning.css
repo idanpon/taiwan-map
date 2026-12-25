@@ -370,6 +370,12 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-change .route-attachment-uses:not(:last-child) { margin-block-end:var(--ui-space-3); }
 .route-change dl + h3 { margin-top:var(--ui-space-3); }
 .route-change dt { color:var(--ui-text-muted); }
+.route-text-review dl { row-gap:var(--ui-space-3); font-size:var(--ui-text-body); }
+.route-text-review dd { min-width:0; }
+@media(max-width:720px) {
+ .route-change.route-text-review dd { margin-bottom:0; }
+ .route-text-review dt:not(:first-child) { margin-top:var(--ui-space-2); }
+}
 .route-change dd { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
 .route-decision-preview,.route-preview-changes,.route-decision-preview>.route-section,
 .route-decision-preview>.preparation-section,.route-decision-preview .route-disclosure-body {

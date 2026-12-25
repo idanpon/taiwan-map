@@ -8,6 +8,24 @@ import {choiceContents,itineraryOrder} from './route-planning-model.js';
 import {nightRanges,nightLabel,plannedNights,stayDayLabel} from './planning-stay-nights.js';
 import {routeIcon as icon,iconBadge,pill,pills,itemAppearance,sharedOptionLabel} from './route-ui.js';
 
+const textLabels={title:'Название',description:'Описание',note:'Заметка участников'};
+export function isTextEdit(commands){
+ const [command]=commands;
+ if(commands.length!==1||command.type!=='edit_item')return false;
+ const keys=Object.keys(command.data||{});
+ return keys.length>0&&keys.every(key=>Object.hasOwn(textLabels,key));
+}
+
+// Only compare values from the new server preview, never from the stale form.
+export function compareItemText(changes){
+ if(changes.length!==1)return '';
+ const [{entity,fields,before,after}]=changes;
+ if(entity!=='items'||!before||!after||!fields.every(key=>Object.hasOwn(textLabels,key)))return '';
+ return fields.map(key=>`<section class="route-change route-text-review"><h3>${textLabels[key]}</h3><dl>`+
+  `<dt>Сейчас в плане</dt><dd>${esc(before[key]||'Не заполнено')}</dd>`+
+  `<dt>Ваш вариант</dt><dd>${esc(after[key]||'Удалить текст')}</dd></dl></section>`).join('');
+}
+
 // Filter only the route dialog. Server commands and the conflict comparison retain the full records.
 export function routeChangeFields(c,s){
  const fields=c.fields.filter(k=>{
