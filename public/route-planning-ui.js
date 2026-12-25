@@ -102,18 +102,23 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  inspector.querySelector('[data-route-close]').onclick=()=>inspector.close();inspector.querySelector('[data-route-back]').innerHTML=icon('back')+'<span>К предпросмотру</span>';inspector.querySelector('[data-route-back]').onclick=()=>inspector.close();installDialogBackdrop(inspector);
  const filePreview=makeDialog('route-planning-file','Просмотр вложения');
  const fileContent=filePreview.querySelector('[data-route-content]');
- let fileUrl='',fileRequest=0,fileAbort;
+ let fileUrl='',fileAbort;
  filePreview.classList.add('route-file-preview');
  filePreview.querySelector('[data-route-close]').onclick=()=>filePreview.close();
  filePreview.querySelector('[data-route-back]').hidden=true;
  installDialogBackdrop(filePreview);
- filePreview.addEventListener('close',()=>{
-  fileRequest++;fileAbort?.abort();fileContent.replaceChildren();
+ function releaseFile(){
+  fileAbort?.abort();fileAbort=undefined;fileContent.replaceChildren();
   if(fileUrl){const previous=fileUrl;fileUrl='';setTimeout(()=>URL.revokeObjectURL(previous),1000);}
- });
+ }
+ // The close event can arrive after a new preview has already opened.
+ filePreview.addEventListener('close',()=>{if(!filePreview.open)releaseFile();});
 
  async function viewFile(id){
-  const seq=++fileRequest,captured=epoch;
+  releaseFile();
+  fileAbort=new AbortController();
+  const {signal}=fileAbort,captured=epoch;
+  const active=()=>!signal.aborted&&captured===epoch&&filePreview.open;
   const row=byId(model.sources,'documents',id);
   setHeading(filePreview,row?.title||'Вложение',{icon:icon('file'),label:'Просмотр вложения',tone:'accent'});
   fileContent.innerHTML='<p role="status">Загружаем вложение…</p>';
@@ -121,11 +126,16 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   fitSheetTitle(filePreview);
   filePreview.querySelector('h2').focus({preventScroll:true});
   try{
-   const metadata=await api('/api/documents/'+id),doc=metadata.documents[0];
-   const mime=doc.asset?.detected_mime;
-   if(!['application/pdf','image/png','image/jpeg'].includes(mime))throw Error('Этот формат нельзя просмотреть в приложении.');
-   const blob=await api('/api/documents/'+id+'/content',{responseType:'blob'});
-   if(seq!==fileRequest||captured!==epoch||!filePreview.open)return;
+   const path='/api/documents/'+id;
+   const metadata=await api(path,{signal});
+   if(!active())return;
+   const doc=metadata.documents[0],mime=doc.asset?.detected_mime;
+   if(!['application/pdf','image/png','image/jpeg'].includes(mime)){
+    fileContent.innerHTML='<p class="ui-error" role="alert">Этот формат нельзя просмотреть в приложении.</p>';
+    return;
+   }
+   const blob=await api(path+'/content',{responseType:'blob',signal});
+   if(!active())return;
    fileUrl=URL.createObjectURL(blob.slice(0,blob.size,mime));
    const name=doc.asset.original_name||doc.title;
    const media=mime==='application/pdf'
@@ -133,11 +143,22 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
     :`<img src="${esc(fileUrl)}" alt="${esc(doc.title)}">`;
    fileContent.innerHTML=`<div class="route-actions"><a class="ui-button ui-button--quiet route-button" download="${esc(name)}" href="${esc(fileUrl)}">${icon('download')}<span>Скачать</span></a><a class="ui-button ui-button--quiet route-button" target="_blank" rel="noopener noreferrer" href="${esc(fileUrl)}">${icon('external')}<span>Открыть отдельно</span></a></div>${media}`;
    if(mime==='application/pdf'){
-    fileAbort=new AbortController();
     const mount=fileContent.querySelector('[data-pdf-preview]');
-    await mountPdfPreview(mount,blob,fileAbort.signal).catch(()=>{mount.textContent='PDF можно открыть отдельно или скачать.';});
+    await mountPdfPreview(mount,blob,signal).catch(()=>{mount.textContent='PDF можно открыть отдельно или скачать.';});
    }
-  }catch(error){if(seq===fileRequest&&filePreview.open)fileContent.innerHTML=`<p class="ui-error" role="alert">${esc(error.message)}</p>`;}
+  }catch(error){
+   if(!active())return;
+   const retry=!error.status||error.status>=500||[408,429].includes(error.status);
+   const message=retry?(networkFailure(error.message)?'Не удалось загрузить файл. Проверьте соединение.':'Не удалось загрузить файл. Попробуйте ещё раз.')
+    :error.status===410?'Файл отсутствует или повреждён.':'Вложение недоступно.';
+   fileContent.innerHTML=`<p class="ui-error" role="alert">${esc(message)}</p>`;
+   if(retry){
+    const button=document.createElement('button');
+    button.type='button';button.className='ui-button ui-button--primary route-button';button.textContent='Повторить';
+    button.onclick=()=>{if(active())viewFile(id);};
+    fileContent.append(button);
+   }
+  }
  }
  function inspect(type,id){
   const sources=structuredClone(model.sources);
