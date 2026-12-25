@@ -11,7 +11,7 @@ import { one, all, run, transaction } from '../src/sqlite.mjs';
 import { saveProposal, readProposal, listProposals, previewProposal, applyProposal, keepDraft, cancelProposal } from '../src/assistant-proposals.mjs';
 import { applyPlanningChange } from '../src/planning.mjs';
 import { applyOperations } from '../src/assistant-changes.mjs';
-import { applyWithRecovery } from '../public/assistant-card.js';
+import { applyWithRecovery, proposalWarnings } from '../public/assistant-card.js';
 import { addDays } from '../public/planning-model.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -225,6 +225,16 @@ test('official MCP client initializes, reads resource, saves, previews and appli
   assert.deepEqual(remaining.find(item=>item.id===hotel.id).dependencies,[]);
   const extra=await client.callTool({name:'trip_read',arguments:{sql:'DELETE'}});assert.equal(extra.isError,true);
   const unknown=await client.callTool({name:'delete_all',arguments:{}});assert.equal(unknown.isError,true);
+});
+
+test('receipts fold only the matching preview background, keeping acknowledgements and new warnings',()=>{
+  const preview={proposal_id:'one',version:2,other_warnings:['Перенос'],route_warnings:['Другой день','Повтор']};
+  const result={proposal_id:'one',version:2,warnings:['Повтор','Перенос','Другой день','Подтверждение','Повтор','Новое']};
+  const receipt={status:'applied',preview,result};
+  assert.deepEqual(proposalWarnings({status:'ready',preview}),{visible:preview.other_warnings,background:preview.route_warnings});
+  assert.deepEqual(proposalWarnings(receipt),{visible:['Перенос','Подтверждение','Повтор','Новое'],background:['Повтор','Другой день']});
+  for(const other of [null,{...preview,version:1},{...preview,proposal_id:'two'}])
+    assert.deepEqual(proposalWarnings({...receipt,preview:other}),{visible:result.warnings,background:[]});
 });
 
 test('recovery checks durable receipt before retry and does not retry validation/conflicts',async()=>{

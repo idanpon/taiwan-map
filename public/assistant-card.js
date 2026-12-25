@@ -59,6 +59,24 @@ export function unpack(result){
   if(result.isError||value.error){const error=new Error(value.error||result.content?.find(c=>c.type==='text')?.text||'Не удалось выполнить действие.');error.status=value.status;throw error;}
   return value;
 }
+export function proposalWarnings({status,preview,result}){
+  if(status==='ready')return {visible:preview?.other_warnings??preview?.warnings??[],background:preview?.route_warnings??[]};
+  const warnings=(status==='applied'?result:preview)?.warnings??[];
+  if(status!=='applied'||!preview?.route_warnings?.length||!result?.proposal_id||
+      preview.proposal_id!==result.proposal_id||result.version==null||preview.version!==result.version)
+    return {visible:warnings,background:[]};
+  // Receipts also contain acknowledgements and may repeat the same text.
+  // Fold only occurrences explicitly classified as background in this exact preview.
+  const remaining=new Map(),visible=[],background=[];
+  for(const text of preview.route_warnings)remaining.set(text,1+(remaining.get(text)||0));
+  for(const text of warnings){
+    const count=remaining.get(text);
+    if(!count){visible.push(text);continue;}
+    background.push(text);remaining.set(text,count-1);
+  }
+  return {visible,background};
+}
+
 export async function applyWithRecovery(call,proposal,acknowledgements=[]){
   const args={id:proposal.id,version:proposal.version,confirmation_token:proposal.preview.confirmation_token,confirmed_via:'button',...(acknowledgements.length?{acknowledgements}:{})};
   for(let attempt=0;attempt<4;attempt++){
@@ -167,8 +185,9 @@ export function mountAssistant(root,call,{onApplied=()=>{},openLink}={}){
     if(details?.changes){
       const labels=details.labels||proposal.preview?.labels||{};
       if(proposal.preview?.reasons?.length){const reasons=node('ul');for(const reason of proposal.preview.reasons)reasons.append(node('li',reason.reason));root.append(reasons);}
+      const {visible,background}=proposalWarnings(proposal);
       function showWarnings(){
-        const warnings=[...(ready&&details.other_warnings||details.warnings||[]),...(proposal.preview?.uncertainties||[])];
+        const warnings=[...visible,...(proposal.preview?.uncertainties||[])];
         if(!warnings.length)return;
         const list=node('ul',undefined,'assistant-warning');
         for(const warning of warnings)list.append(node('li',typeof warning==='string'?warning:format(warning)));
@@ -205,10 +224,10 @@ export function mountAssistant(root,call,{onApplied=()=>{},openLink}={}){
       }
       if(!details.changes.length)root.append(node('p','Новых изменений нет.'));
       if(!blocked)showWarnings();
-      if(ready&&details.route_warnings?.length){
+      if(background.length){
         const fold=node('details'),list=node('ul');
-        for(const text of details.route_warnings)list.append(node('li',text));
-        fold.append(node('summary','Другие предупреждения маршрута · '+details.route_warnings.length),list);
+        for(const text of background)list.append(node('li',text));
+        fold.append(node('summary','Другие предупреждения маршрута · '+background.length),list);
         root.append(fold);
       }
     }else if(route&&proposal.status==='draft'){
