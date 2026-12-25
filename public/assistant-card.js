@@ -1,7 +1,8 @@
 // Shared by the authenticated site and the isolated MCP Apps card.
 import {transportModes} from './planning-travel.js';
-import {fieldNames,valueNames,bookingChangeText} from './planning-change-fields.js';
-import {when} from './planning-presentation.js';
+import {fieldNames,valueNames,bookingChangeText,routeChangeFields,routeChangeValue} from './planning-change-fields.js';
+import {serviceStateLabels} from './planning-presentation.js';
+import {compactWhen} from './route-time.js';
 import {dateLabel} from './planning-model.js';
 
 export function node(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
@@ -19,19 +20,23 @@ function routeValue(value,key,row,labels){
   if(value==null||value==='')return '—';
   const booking=bookingChangeText(key,value);
   if(booking!==undefined)return booking;
+  const term=routeChangeValue(key,value,labels);
+  if(term!==undefined)return term;
   if(key==='asset_id')return 'Загруженный файл';
+  if(key==='state'&&row.booking_id&&serviceStateLabels[value])return serviceStateLabels[value];
+  if(key==='state'&&row.kind==='visit')return ({open:'Запланировано',done:'Состоялось',cancelled:'Пропущено'})[value]||enumLabels[value]||String(value);
   if(key==='fixed_external')return value?'Да':'Нет';
   if(key==='state'&&row.kind==='task')return ({open:'Открыта',done:'Выполнена',cancelled:'Отменена'})[value]||enumLabels[value]||String(value);
   if(['completed_at','archived_at'].includes(key)&&typeof value==='number')return new Date(value).toLocaleString('ru');
   if(['date_start','date_end','local_date'].includes(key))return dateLabel(value);
-  if(['starts_at','ends_at','at'].includes(key))return when({at:value,timezone:row[key==='ends_at'?'end_timezone':'start_timezone']||row.timezone||row.event_timezone});
+  if(['starts_at','ends_at','at'].includes(key))return compactWhen({starts_at:value,start_timezone:row[key==='ends_at'?'end_timezone':'start_timezone']||row.timezone||row.event_timezone},{year:true});
   if(typeof value==='string'&&(key.endsWith('_json')||key==='source_urls')){
     try{value=JSON.parse(value);}catch{return value;}
   }
   if(Array.isArray(value))return value.map(v=>routeValue(v,'',row,labels)).join(', ')||'—';
   if(value&&typeof value==='object')return Object.entries(value).filter(([k,v])=>k!=='schema_version'&&v!=null)
     .map(([k,v])=>(routeNames[k]||k)+' · '+routeValue(v,k,row,labels)).join(', ')||'—';
-  if(key.endsWith('_id'))return Object.hasOwn(labels,value)?labels[value]:String(value);
+  if(key.endsWith('_id'))return Object.hasOwn(labels,value)?labels[value]:key==='assignee_id'?'Участник поездки':'Недоступная запись';
   if(typeof value==='boolean')return value?'Да':'Нет';
   if(['title','description','note','reference','label','provider_name','reason'].includes(key))return String(value);
   return Object.hasOwn(routeValues,value)?routeValues[value]:String(value);
@@ -162,15 +167,18 @@ export function mountAssistant(root,call,{onApplied=()=>{},openLink}={}){
     if(details?.changes){
       const labels=details.labels||proposal.preview?.labels||{};
       if(proposal.preview?.reasons?.length){const reasons=node('ul');for(const reason of proposal.preview.reasons)reasons.append(node('li',reason.reason));root.append(reasons);}
-      for(const change of details.changes){
+      for(const raw of details.changes){
+        const change=route?routeChangeFields(raw,null,labels):raw;
+        if(route&&!change.fields.length)continue;
         const item=node('article',undefined,'assistant-change');
         const noun=change.entity==='decisions'?'выбор':change.entity==='place'?'место':({task:'задачу',visit:'посещение',decision:'решение',stay:'проживание',transport:'переезд'})[(change.after||change.before)?.kind]||'запись плана';
         const verb={create:'Добавить',update:'Изменить',delete:'Удалить'}[change.action];
-        if(route&&change.entity==='service_tasks')item.append(node('h3','Связь задачи с бронью'));
+        if(route&&change.entity==='ticket_reviews')item.append(node('h3','Проверка билета'));
+        else if(route&&change.entity==='service_tasks')item.append(node('h3','Связь задачи с бронью'));
         else item.append(node('h3',`${proposal.status==='applied'?(change.action==='delete'?'Удалено':'Сохранено'):verb+' '+noun}: ${change.name}`));
         const list=node('dl'),extra=node('dl'),fold=node('details');
         const important=new Set(['hidden','status_id','selected_option_id','state','date_start','date_end','starts_at','ends_at','assignee_id','fixed_external','dependencies','places','kind','transport','event_timezone']);
-        if(route)for(const k of ['working_option_id','accepted_option_id','service_id','task_id','stay_followup_json','action','document_id','required_units','allocated_units','external_url'])important.add(k);
+        if(route)for(const k of ['fits','ticket_subjects_json','desired_json','working_option_id','accepted_option_id','service_id','task_id','stay_followup_json','action','document_id','required_units','allocated_units','external_url'])important.add(k);
         const display=(row,key)=>route?routeValue(row?.[key],key,row,labels):format(row?.[key],labels,key);
         for(const key of change.fields){
           const after=display(change.after,key),before=display(change.before,key);

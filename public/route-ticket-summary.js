@@ -26,6 +26,10 @@ export function exchangeSummary(subjects){
 }
 
 const plural=new Intl.PluralRules('ru');
+export function roomCountLabel(n){
+ const forms={one:'номер',few:'номера',many:'номеров'};
+ return n+'\u00a0'+forms[plural.select(n)];
+}
 export function attachmentBindings(s,bookingId,serviceId){
  const documents=new Set(s.documents.filter(live).map(d=>d.id));
  return s.booking_documents.filter(l=>live(l)&&l.booking_id===bookingId&&

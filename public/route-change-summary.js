@@ -1,8 +1,7 @@
-import {followUpHints} from './route-ticket-summary.js';
+import {followUpHints,roomCountLabel} from './route-ticket-summary.js';
 import {ticketUseSummary} from './route-ticket-review.js';
-import {constraintLabels,constraintText,compactWhen} from './route-time.js';
-import {transportInfo} from './route-transport.js';
-import {civil,zoneName} from './trip-timezones.js';
+import {compactWhen} from './route-time.js';
+export {routeChangeFields,routeChangeValue} from './planning-change-fields.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {labelFor,serviceStateLabels,routeOptions,routeOptionName} from './planning-presentation.js';
 import {choiceContents,itineraryOrder} from './route-planning-model.js';
@@ -25,68 +24,6 @@ export function compareItemText(changes){
  return fields.map(key=>`<section class="route-change route-text-review"><h3>${textLabels[key]}</h3><dl>`+
   `<dt>Сейчас в плане</dt><dd>${esc(before[key]||'Не заполнено')}</dd>`+
   `<dt>Ваш вариант</dt><dd>${esc(after[key]||'Удалить текст')}</dd></dl></section>`).join('');
-}
-
-// Filter only the route dialog. Server commands and the conflict comparison retain the full records.
-// The formatted instant already includes its local date and zone. Never lose a day-only edge.
-function repeatedTimeFields(c){
- const repeated=new Set();
- if(c.entity!=='placements')return repeated;
- for(const edge of ['start','end']){
-  const instant=edge+'s_at',zone=edge+'_timezone',date='date_'+edge;
-  if(!c.fields.includes(instant))continue;
-  const rows=[c.before,c.after].filter(Boolean);
-  if(!rows.every(row=>row[instant]&&row[zone]))continue;
-  try{
-   if(rows.every(row=>civil(Date.parse(row[instant]),row[zone]).day===row[date])){
-    repeated.add(date);
-    repeated.add(zone);
-   }
-  }catch{/* Leave the original fields visible for incomplete imported values. */}
- }
- return repeated;
-}
-
-export function routeChangeFields(c,s){
- const repeated=repeatedTimeFields(c);
- const fields=c.fields.filter(k=>{
-  if(repeated.has(k))return false;
-  if(['completion_snapshot_json','coordinate_snapshot_json','commitment'].includes(k))return false;
-  if(c.action!=='create')return true;
-  const v=c.after[k];
-  if(v==null||v===''||v==='[]'||k==='sort_order'||k==='order_key')return false;
-  if(k==='title'&&c.name===v)return false;
-  if(k==='item_id'&&c.entity==='placements'&&s&&labelFor(s,'item',v)===c.name)return false;
-  if(k==='label_snapshot'&&c.after.place_id&&s?.places?.some(p=>p.id===c.after.place_id&&p.name===v))return false;
-  if(k==='fixed_external'&&!v||k==='origin'&&v==='manual')return false;
-  if(k==='event_timezone'&&!c.after.starts_at&&!c.after.ends_at)return false;
-  if(c.entity==='items'&&k==='activation_scope_id'&&c.after.kind!=='task')return false;
-  if(c.entity==='placements'&&['start_timezone','end_timezone'].includes(k)&&c.after.precision==='unscheduled')return false;
-  return true;
- });
- return {...c,fields};
-}
-const changeTerms={
- role:{lodging:'Жильё',arrival:'Прибытие',departure:'Отправление',reference:'Справочно',visit:'Посещение'},
- location_state:{chosen:'Выбрано',candidates:'Есть кандидаты',unspecified:'Не указано'},
- action:{review:'Проверить билет или бронь',cancel:'Отмена',exchange:'Обмен'},
- relation:{produce:'Обеспечивает выполнение требования',finish_before_start:'Следующий пункт начинается после окончания первого'},
- priority:{high:'Высокий',low:'Низкий',critical:'Срочный'},
- kind:constraintLabels,
- state:{closed:'Закрыто'},
- part_of_day:{morning:'Утро',afternoon:'День',evening:'Вечер',night:'Ночь'}
-};
-export function routeChangeValue(key,v){
- if(['start_timezone','end_timezone','event_timezone','timezone'].includes(key))return zoneName(v);
- if(key==='values_json')return constraintText(JSON.parse(v));
- if(key==='transport_json'){
-  const t=transportInfo({transport_json:v});
-  return [t.label,t.number,t.departure,t.arrival,...t.stops].filter(Boolean).join(' · ');
- }
- if(key==='fixed_external')return v?'Да':'Нет';
- if(key==='source_urls'&&typeof v==='string'&&v.startsWith('['))return JSON.parse(v).join(', ')||'—';
- const names=changeTerms[key];
- if(names&&Object.hasOwn(names,v))return names[v];
 }
 
 const rangesText=days=>nightRanges(days).map(nightLabel).join(', ');
@@ -182,7 +119,8 @@ export function changeSummary(preview,sources,beforeModel){
   const documents=sources.booking_documents.filter(l=>l.archived_at==null&&(l.service_id===service.id||!l.service_id&&l.booking_id===service.booking_id)).map(l=>sources.documents.find(d=>d.id===l.document_id)).filter(Boolean);
   const part=labels.get(service.id);
   const title=part?part+' · '+service.title:service.title;
-  const quantity=part&&service.capacity_units!=null?' · Количество — '+service.capacity_units:'';
+  const quantity=service.capacity_units==null?'':service.unit_type==='room'?' · '+roomCountLabel(service.capacity_units):
+   part?' · Количество — '+service.capacity_units:'';
   return `<section class="route-change-summary"><header>${iconBadge({icon:icon(service.kind==='stay'?'bed-double':'ticket'),tone:service.kind==='stay'?'lodging':'accent'})}<div><h3>${esc(title)}</h3>${pills([pill(serviceStateLabels[service.state]||service.state,service.state==='confirmed'?'success':'neutral',service.state==='confirmed'?'complete':'ticket')])}</div></header><p class="route-detail-time">${icon('clock')}${esc(compactWhen(service,{year:true})+quantity)}</p>${needs.length?`<p class="route-caption">Для: ${needs.map(esc).join(' · ')}</p>`:'<p class="route-caption">В реестре, без привязки к пункту</p>'}<div class="route-preview-documents">${documents.map(d=>`<p>${icon(d.kind==='file'?'file':'link')}<span>${esc(d.title)}<small>${d.kind==='file'?'Файл':'Ссылка'} · Доступ участникам поездки</small></span></p>`).join('')||'<p class="route-caption">Документ можно добавить позже.</p>'}</div></section>`;
  }).join('');
  const items=new Map(sources.items.map(item=>[item.id,item]));

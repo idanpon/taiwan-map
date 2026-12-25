@@ -6,7 +6,8 @@ import {submitRouteChange} from '../public/route-planning-ui.js';
 import {routeHtml,placementCard,preparationHtml,excludedList} from '../public/route-planning-view.js';
 import {stayPlan} from '../public/route-stay-editor.js';
 import {detail,registry} from '../public/route-planning-details.js';
-import {attachmentCountLabel} from '../public/route-ticket-summary.js';
+import {ticketTimeReviewFields,ticketTimeCommands} from '../public/route-ticket-timing.js';
+import {attachmentCountLabel,roomCountLabel} from '../public/route-ticket-summary.js';
 import {attachmentBindings,attachmentUses,attachmentPreview,createAttachmentEditor,localAttachmentCommands} from '../public/route-attachments.js';
 import {viewedModel,calendarFacts,preparationRows,routeDayGroups,slotInput,instantInput,commandVersionTarget,excludedRoutePlacements} from '../public/route-planning-model.js';
 import {createItemCommands,editedMetadata,serviceFields,serviceInput,serviceCorrection,constraintValues} from '../public/route-planning-forms.js';
@@ -145,6 +146,44 @@ test('an overnight trip shows the date and zone once per timed edge without mask
  assert.deepEqual(routeChangeFields({...c,fields:['date_start','date_end']}).fields,['date_start','date_end']);
  assert.equal(routeChangeValue('end_timezone','Asia/Tokyo'),'Токио');
  assert.equal(routeChangeValue('start_timezone','Asia/Taipei'),'Тайбэй');
+});
+
+test('route and assistant show what the exchange changes, without internal ticket snapshots or ids',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),m=f.model(),s=m.sources,p=f.row('placements',ids.tower.placement);
+ const slot={starts_at:'2035-01-04T09:20:00.000Z',ends_at:'2035-01-04T10:20:00.000Z'};
+ const {tickets}=ticketTimeReviewFields(m,p,slot),id=ids.ticket.service;
+ const draft=f.preview(ticketTimeCommands(s,p,slot,tickets,{['ticket_'+id]:'other'}));
+ const changes=presentChanges(draft.preview.changes,s),labels=sourceLabels(s);
+ const review=changes.find(c=>c.entity==='ticket_reviews'),request=changes.find(c=>c.entity==='reschedule_requests');
+ for(const sources of [s,null]){
+  const fields=c=>routeChangeFields(c,sources,labels).fields;
+  assert.ok(fields(review).includes('fits'));
+  assert.ok(!fields(review).some(k=>k.endsWith('_context')));
+  assert.equal(routeChangeValue('fits',review.after.fits),'Не подходит');
+  assert.equal(routeChangeValue('fits',1),'Подходит');
+  assert.ok(!fields(request).includes('sources_json'));
+  assert.ok(fields(request).includes('ticket_subjects_json'));
+  assert.ok(fields(request).includes('desired_json'));
+ }
+ assert.equal(routeChangeValue('ticket_subjects_json',request.after.ticket_subjects_json,labels),
+  'Смотровая Taipei 101 · Билеты на смотровую');
+ assert.match(routeChangeValue('desired_json',request.after.desired_json,labels),/17:20–18:20 · Тайбэй/);
+ assert.ok(review.after.route_context&&request.after.sources_json);
+ assert.equal(f.row('placements',p.id).starts_at,p.starts_at);
+});
+
+test('technical condition changes stay out of details while notes, dates and explicit amounts survive',()=>{
+ const make=(after,before)=>routeChangeFields({entity:'services',action:before?'update':'create',after,before,fields:Object.keys(after)}).fields;
+ const packed=(notes,ctx)=>({terms_json:JSON.stringify({schema_version:1,notes,route_context:ctx})});
+ assert.deepEqual(make(packed(null,'v1')),[]);
+ assert.deepEqual(make(packed('Вход по паспорту','v2'),packed('Вход по паспорту','v1')),[]);
+ assert.deepEqual(make(packed(null,'v2'),packed('Вход по паспорту','v1')),['terms_json']);
+ const text=routeChangeValue('terms_json',packed('Вход по паспорту','internal').terms_json);
+ assert.match(text,/Вход по паспорту/);assert.doesNotMatch(text,/internal|schema|route_context/);
+ assert.deepEqual(make({date_start:'2035-01-04',date_end:'2035-01-07',capacity_units:2}),['date_start','date_end','capacity_units']);
+ const value=routeChangeValue('stay_nights_json',JSON.stringify(['2035-01-04','2035-01-06']));
+ assert.match(value,/4–5 января, 6–7 января/);
+ assert.deepEqual([1,2,5,21].map(roomCountLabel),['1\u00a0номер','2\u00a0номера','5\u00a0номеров','21\u00a0номер']);
 });
 
 test('route details omit empty defaults on creation but keep explicit deletion of a note',()=>{

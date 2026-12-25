@@ -700,7 +700,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
     return user?.name||user?.display_name||'Участник поездки';
    }
    if(['date_start','date_end'].includes(key))return dateLabel(v);
-   const term=routeChangeValue(key,v);
+   const term=routeChangeValue(key,v,labels);
    if(term!==undefined)return term;
    if(key==='task_activation'&&activationLabels[v])return activationLabels[v];
    if(['activation_scope_id','scope_id','decision_id'].includes(key)){
