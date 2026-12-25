@@ -4,14 +4,14 @@ import {createNotificationUI} from './notifications.js';
 import {installProfileEdits,memberChanges,updateMemberRows} from './account-edits.js';
 import {installPasswordFields,enhancePasswordFields,confirmPassword,resetPasswordFields} from './password-fields.js';
 const roleNames={admin:'Admin',editor:'Редактирование',viewer:'Просмотр'};
-export function createAccountUI({api,$,esc,load,toast,getData,canOpen=()=>true,showLogin=()=>{},onNotificationsChange}){
+export function createAccountUI({api,$,esc,testStand=false,load,toast,getData,canOpen=()=>true,showLogin=()=>{},onNotificationsChange}){
  installPasswordFields(document);
  const edits=installProfileEdits($('accounts-dialog'));
  const errorLine=$('account-error'),errorAnchor=errorLine.previousElementSibling;
  let membersRequest=0;
  let authConfig={mode:'shared',telegram_client_id:null},sdkPromise,refreshed=false;
  const autofill=installLoginAutofill({form:$('login-form')});
- const notifications=createNotificationUI({api,esc,getUser:()=>getData()?.user,toast,root:$('notification-settings'),onChange:onNotificationsChange});
+ const notifications=createNotificationUI({api,esc,testStand,getUser:()=>getData()?.user,toast,root:$('notification-settings'),onChange:onNotificationsChange});
  const passkeys=createPasskeyUI({api,$,esc,load,toast,reauthenticate:showLogin});
  const options=selected=>Object.entries(roleNames).map(([id,name])=>`<option value="${id}" ${id===selected?'selected':''}>${name}</option>`).join('');
  function error(message,source){

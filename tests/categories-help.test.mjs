@@ -77,6 +77,22 @@ test('help starts on the current page and retains the other topics once',()=>{
  }
 });
 
+test('stand help distinguishes saving reminders from delivery and shows only available sign-in options',()=>{
+ const data={categories:[],user:{role:'viewer'},trip:{planning_model:3}};
+ for(const planning of [false,true]){
+  const html=helpContent(data,esc,{planning,testStand:true});
+  assert.match(html,/нужен вход по логину и паролю/);
+  assert.match(html,/можно сохранить напоминание и проверить его время/);
+  assert.match(html,/Уведомления на устройства не отправляются/);
+  assert.match(html,/сами файлы вложений в копию не входят/);
+  assert.doesNotMatch(html,/открываются без входа|Telegram|passkey|ChatGPT|assistant\.html|Пуши отправляются/);
+  const normal=helpContent(data,esc,{planning});
+  assert.match(normal,/открываются без входа/);
+  assert.match(normal,/Пуши отправляются/);
+  assert.doesNotMatch(normal,/на тестовом стенде/i);
+ }
+});
+
 test('help uses current categories and explains fixed statuses and the two travel types',()=>{
  const data={categories:categoryDefinitions,statuses:[{id:'want',label:'Хотим посетить',color:'#1456e0',symbol:'!'},{id:'visited',label:'Уже посетили',color:'#6b7280',symbol:'✓',dimmed:true},{id:'maybe',label:'Под вопросом',color:'#facc15',symbol:'?'},{id:'custom-hype',label:'Хайп!',color:'#dc2626',symbol:'★'}],user:{role:'viewer'}};
  let html=helpContent(data,esc);

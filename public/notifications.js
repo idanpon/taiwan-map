@@ -14,7 +14,7 @@ const permission=()=>window.Notification?.permission||'default';
 const installHelp='На iPhone и iPad откройте сайт в Safari, выберите «Поделиться» → «На экран Домой», затем откройте Тайвань с домашнего экрана.';
 const defaultName=()=>isAppleMobile(navigator)?(navigator.userAgent.includes('iPhone')?'iPhone':'iPad'):/Android/.test(navigator.userAgent)?'Android':/Mac/.test(navigator.userAgent)?'Mac':/Windows/.test(navigator.userAgent)?'Windows':'Браузер';
 const publicKeyBytes=key=>Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
-export function createNotificationUI({api,esc,getUser,toast,root,onChange=()=>{}}){
+export function createNotificationUI({api,esc,testStand=false,getUser,toast,root,onChange=()=>{}}){
  let owner=null,settings=null,registration=null,registrationPromise=null,localSubscription=null,fetching=null,loadError='',busy=false,installation=null;
  let invite=null,invitationShown=false,invitationDismissed=false,markup='';
  const body=root.querySelector('[data-notification-settings]');
@@ -34,18 +34,19 @@ export function createNotificationUI({api,esc,getUser,toast,root,onChange=()=>{}
   const d=current(),others=settings?.devices.filter(d=>d.installation_id!==installation&&active(d)).length||0;
   const connected=Boolean(d&&active(d)&&localSubscription&&permission()==='granted');
   let detail;
-  if(isAppleMobile(navigator)&&!installed())detail=installHelp;
+  if(loadError)detail=loadError;
+  else if(!settings)detail='Проверяем устройства…';
+  else if(!settings.available)detail=testStand?'На тестовом стенде уведомления на устройства не отправляются.':'Отправка пушей пока недоступна.';
+  else if(isAppleMobile(navigator)&&!installed())detail=installHelp;
   else if(!supported())detail='Этот браузер не поддерживает пуши. Подключите другое устройство.';
   else if(permission()==='denied')detail='Пуши запрещены на этом устройстве. Разрешите уведомления в настройках устройства или браузера.';
-  else if(!settings)detail=loadError||'Проверяем устройства…';
-  else if(!settings.available)detail='Отправка пушей пока недоступна.';
   else if(connected)detail='Это устройство подключено.';
   else if(d?.expired)detail='Подписка этого устройства истекла. Подключите его заново.';
   else detail='Это устройство не подключено.';
   const paused=settings?.paused??false;
   const noDevices=Boolean(settings&&!connected&&!others);
   return {connected,others,paused,noDevices,detail,available:Boolean(settings?.available),
-   canConnect:Boolean(settings?.available&&supported()&&(!isAppleMobile(navigator)||installed())&&permission()!=='denied'&&!connected)};
+   canConnect:Boolean(!loadError&&settings?.available&&supported()&&(!isAppleMobile(navigator)||installed())&&permission()!=='denied'&&!connected)};
  }
  // A subscription is usable only with permission. Some WebKit hosts stall
  // on a lookup before the user opts in, including on return to the tab.
@@ -121,13 +122,15 @@ export function createNotificationUI({api,esc,getUser,toast,root,onChange=()=>{}
  function render(saved){
   if(!owner||!root.open)return;
   const s=status();
-  replaceSettings(`<p class="muted">${esc(s.detail)}</p>${s.canConnect?'<button class="ui-button ui-button--primary" type="button" data-push-action="connect">Подключить это устройство</button>':''}
+  replaceSettings(`<p class="muted">${esc(s.detail)}</p>
+   ${loadError?'<button class="ui-button ui-button--quiet ui-button--compact" type="button" data-push-action="refresh">Проверить ещё раз</button>':''}
+   ${s.canConnect?'<button class="ui-button ui-button--primary" type="button" data-push-action="connect">Подключить это устройство</button>':''}
    ${settings?`<label class="checkbox-label notification-pause"><input data-push-pause type="checkbox" ${s.paused?'checked':''}> Приостановить пуши на всех моих устройствах</label>
    <p class="muted">Пауза и отключение устройства сохраняют ваши напоминания.</p>
    <h4>Мои устройства</h4>${settings.devices.length?settings.devices.map(d=>`<details class="notification-device"><summary><strong>${esc(d.name)}</strong>${d.installation_id===installation?' · это устройство':''}<small>${esc(badge(d,s))}</small></summary>
     <form data-device="${esc(d.id)}"><label>Имя устройства<input class="ui-field ui-field--soft" name="name" value="${esc(d.name)}" maxlength="60" required></label><div class="notification-actions"><button class="ui-button ui-button--quiet ui-button--compact" type="submit">Сохранить имя</button>
     ${active(d)?`<button class="ui-button ui-button--quiet ui-button--compact" type="button" data-push-action="test" ${s.paused||!s.available?'disabled':''}>Отправить тест</button><button class="ui-button ui-button--quiet ui-button--compact" type="button" data-push-action="disconnect">Отключить</button>`:''}</div>
-    ${d.last_sent?`<p class="muted">Последняя передача push-сервису: ${esc(new Date(d.last_sent).toLocaleString('ru'))}</p>`:''}</form></details>`).join(''):'<p class="muted">Подключённых устройств пока нет.</p>'}`:'<button class="ui-button ui-button--quiet ui-button--compact" type="button" data-push-action="refresh">Проверить ещё раз</button>'}<p class="notification-feedback" role="status"></p>`,saved);
+    ${d.last_sent?`<p class="muted">Последняя передача push-сервису: ${esc(new Date(d.last_sent).toLocaleString('ru'))}</p>`:''}</form></details>`).join(''):'<p class="muted">Подключённых устройств пока нет.</p>'}`:''}<p class="notification-feedback" role="status"></p>`,saved);
   if(busy)lockActions(true);
  }
  const formFor=id=>[...body.querySelectorAll('form[data-device]')].find(f=>f.dataset.device===id);
