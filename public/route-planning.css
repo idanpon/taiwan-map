@@ -16,6 +16,8 @@
 .route-more>summary { display:flex; width:38px; padding:0; list-style:none; cursor:pointer; }
 .route-more>summary::-webkit-details-marker { display:none; }
 .route-more>div { position:absolute; z-index:2; right:0; top:100%; width:max-content; display:grid; padding:4px; border:1px solid var(--ui-border-panel); border-radius:var(--ui-radius-panel); background:var(--ui-surface-panel); box-shadow:var(--ui-shadow-panel); }
+.route-more>div:popover-open { position:fixed; inset:auto; margin:0; color:inherit; overflow:auto; overscroll-behavior:contain; }
+.route-more>div[popover]:not(:popover-open) { display:none; }
 .route-more>div .route-button { justify-content:flex-start; }
 .route-search-controls { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:8px; }
 .route-search-actions { display:contents; }
@@ -405,6 +407,7 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .planning-model-3 #planning-trip-edit :is(.planner-trip-edit-label,svg) { display:none; }
 .planning-model-3 #planning-trip-edit .planner-trip-edit-summary { display:block; overflow-wrap:anywhere; white-space:normal; text-decoration:underline; text-underline-offset:.18em; }
 .planning-model-3 #planning-trip { margin:0; }
+.planning-model-3 :is(#planning-trip,.planner-trip-edit-summary)>span { display:inline-block; max-width:100%; text-wrap:balance; }
 
 @media(width > 720px) {
  .planning-model-3 .planner-zone-help { left:auto; right:0; }

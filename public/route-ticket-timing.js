@@ -1,6 +1,7 @@
 import {rememberedTicketFit} from './planning-ticket-reviews.js';
 import {ticketsForTimeReview,purchasesForTimeReview,changesTicketTime} from './planning-schedule-commands.js';
 import {compactWhen} from './route-time.js';
+import {labelFor} from './planning-presentation.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {form,select,values} from './route-planning-forms.js';
 import {ticketFitReview} from './route-ticket-review.js';
@@ -31,7 +32,9 @@ export function ticketTimeReviewFields(model,p,slot){
  const next={...p,...slot};
  const html=tickets.map(ticket=>{
    const remembered=rememberedTicketFit(model.sources,next,ticket);
-   return ticketFitReview({id:ticket.id,title:ticket.title,ticketWhen:compactWhen(next,{year:true}),
+   const name=labelFor(model.sources,'service',ticket.id);
+   const outside=ticket.route_disposition==='unused'?'Оставлен без использования':ticket.route_disposition?'Вне маршрута':'';
+   return ticketFitReview({id:ticket.id,title:[name,outside].filter(Boolean).join(' · '),ticketWhen:compactWhen(next,{year:true}),
     name:'ticket_'+ticket.id,ticketId:ticket.id,answer:remembered===null?'':remembered?'fits':'other',remembered:remembered!==null});
   }).join('')+
   purchases.map(task=>select('purchase_'+task.id,task.title,{'':'Выберите…',fits:'Вложения подходят',other:'Вложения на другое время'})).join('');

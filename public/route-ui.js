@@ -99,7 +99,7 @@ const actionIcons={
  'complete-preparation':'check','complete-purchase':'check','edit-item':'pencil','preparation-link':'sliders',
  'edit-slot':'clock','approve':'check','tentative':'undo','route-state':'check','exclude-placement':'archive','include-placement':'undo',
  'new-route-choice':'decision','copy-route-placement':'plus','remove-route-placement':'archive',
- 'time-constraint':'pin','time-link':'link','registry':'ticket','excluded':'archive','preparation':'clipboard-check',
+ 'time-constraint':'pin','time-link':'link','registry':'ticket','excluded':'archive','reset-view':'undo','preparation':'clipboard-check',
  'new':'plus','new-need':'plus','new-document':'plus','new-booking':'plus','new-service':'plus','new-deadline':'plus',
  'edit-need':'pencil','prepare-need':'clipboard-check','bind-service':'ticket','need-links':'link','need-scope':'decision','need-lifecycle':'sliders',
  'task-state':'sliders','task-links':'link','task-scope':'decision','edit-booking':'pencil','edit-service':'pencil','service-state':'sliders',

@@ -378,7 +378,7 @@ export function registry(model){
  const outside=activeRows(s,'services').filter(v=>unused.has(v.id)||released.has(v.id));
  const inRoute=bookings.filter(b=>!outside.some(v=>v.booking_id===b.id)||bookingServices(s,b.id).some(v=>!unused.has(v.id)));
  const other=outside.map(service=>softRow({
-  title:service.title,meta:[released.has(service.id)?nightRanges(released.get(service.id)).map(nightLabel).join(', '):service.route_disposition==='unused'?'Оставлен без использования':compactWhen(service),...alternativeFitLabels(model,service),attachmentCountLabel(s,service.booking_id,service.id)].join(' · '),
+  title:labelFor(s,'service',service.id),meta:[released.has(service.id)?nightRanges(released.get(service.id)).map(nightLabel).join(', '):service.route_disposition==='unused'?'Оставлен без использования':compactWhen(service),...alternativeFitLabels(model,service),attachmentCountLabel(s,service.booking_id,service.id)].join(' · '),
   icon:icon(service.kind==='stay'?'bed-double':'ticket'),iconTone:service.kind==='stay'?'lodging':'accent',
   attributes:`data-route-action="open" data-id="service:${esc(service.id)}"`
  })).join('');

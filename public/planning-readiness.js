@@ -236,11 +236,15 @@ export function derivePreparation(s, now, {usePurchaseState=true}={}) {
         const awaitingChange=rows(s,'reschedule_requests').some(r=>r.placement_id===target.placement_id&&r.state==='open'&&
           (r.ticket_subjects_json==null||JSON.parse(r.ticket_subjects_json).some(subject=>subject.need_ids.includes(need.id)))&&
           rows(s,'items').some(t=>t.id===r.task_id&&t.state!=='done'));
-        const recordedPurchases=target.units.flatMap(u=>u.candidates).every(c=>{
+        // Once the old tickets are set aside, the open purchase needs a new ticket.
+        // Keep the mismatch on each original candidate for history and a possible return.
+        const buyingAgain=!awaitingChange&&['open','in_progress'].includes(task?.state)&&['admission','transport'].includes(need.kind);
+        const knownMissing=target.status==='mismatch'&&target.units.every(u=>u.candidates.every(c=>{
           const service=s.services.find(v=>v.id===c.service_id);
-          return service?.purchased_for_task_id&&service.validity==='unknown';
-        });
-        if((awaitingChange||task?.state!=='done')&&target.status==='mismatch'&&recordedPurchases)target.status='missing';
+          return (service?.purchased_for_task_id&&service.validity==='unknown')||
+            (buyingAgain&&c.time==='mismatch'&&['unused','follow_up'].includes(service?.route_disposition));
+        }));
+        if((awaitingChange||task?.state!=='done')&&knownMissing)target.status='missing';
         else if(awaitingChange&&target.status==='satisfied')target.status='unknown';
         else if(task?.state!=='done'){
           if(!concrete||target.status==='satisfied')target.status='missing';

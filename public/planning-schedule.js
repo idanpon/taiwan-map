@@ -165,7 +165,7 @@ export function durationLimits(s,nodes,index,now,constraints){
   return {placement_id:p.id,without_shift:format(direct,unknown),with_shift:format(group,groupUnknown)};
 }
 // Ignore an out-of-route ticket only when other tickets cover every affected unit.
-function coveredByOtherTickets(preparation,placementId,serviceId){
+export function coveredByOtherTickets(preparation,placementId,serviceId){
   const units=preparation.needs.flatMap(n=>n.targets.filter(t=>t.placement_id===placementId).flatMap(t=>t.units))
     .filter(u=>u.candidates.some(c=>c.service_id===serviceId));
   return units.length>0&&units.every(u=>u.status==='satisfied'&&

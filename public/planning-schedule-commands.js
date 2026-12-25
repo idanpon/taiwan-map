@@ -2,9 +2,9 @@ import {rememberedTicketFit,recordTicketFit} from './planning-ticket-reviews.js'
 import { invalid, closed, validId, reference, checkVersion, textField, zoneValid } from './planning-domain-common.js';
 import { validDate, dayInZone } from './planning-model.js';
 import { instant } from './planning-preparation.js';
-import { live, activePlacement, placementPurchase, matchTime } from './planning-readiness.js';
+import { live, activePlacement, placementPurchase, matchTime, derivePreparation } from './planning-readiness.js';
 import { transition, transitionContext, boundServices, canonical } from './planning-transitions.js';
-import { deriveSchedule, placementConstraints, scheduleIssue } from './planning-schedule.js';
+import { deriveSchedule, placementConstraints, scheduleIssue, coveredByOtherTickets } from './planning-schedule.js';
 import { groupShift } from './planning-group-shift.js';
 import { compatibleScopes, scopePath } from './planning-scopes.js';
 
@@ -136,7 +136,17 @@ export function scheduleContext(ctx){
             recordTicketFit(ctx,p,current,answer.fits);
           }
           const exchange=new Set((c.ticket_choices||[]).filter(entry=>!entry.fits).map(entry=>entry.service_id));
-          services=services.filter(service=>exchange.has(service.id));
+          // Keep the fit answer, but never reopen a resolved exchange for a ticket
+          // already set aside. Returning to a usable old ticket can also free a new one.
+          const resolvedOutside=service=>service.route_disposition&&before.reschedule_requests.some(r=>
+            live(r)&&r.placement_id===original.id&&r.state==='closed'&&r.ticket_subjects_json&&
+            JSON.parse(r.ticket_subjects_json).some(part=>part.service_id===service.id));
+          let coverage;
+          services=services.filter(service=>{
+            if(!exchange.has(service.id)||resolvedOutside(service))return false;
+            coverage??=derivePreparation(s,now,{usePurchaseState:false});
+            return !coveredByOtherTickets(coverage,p.id,service.id);
+          });
           const needs=s.needs.filter(n=>live(n)&&s.need_targets.some(l=>live(l)&&l.need_id===n.id&&l.placement_id===p.id));
           const subjects=services.map(service=>({service_id:service.id,need_ids:needs.filter(n=>
             s.need_services.some(l=>live(l)&&l.need_id===n.id&&l.service_id===service.id)).map(n=>n.id)}));

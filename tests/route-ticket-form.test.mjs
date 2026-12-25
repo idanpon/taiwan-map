@@ -76,7 +76,7 @@ test('one open exchange lists the affected services and identifies both requirem
  const slot={precision:'exact',starts_at:'2035-01-04T09:20:00.000Z',ends_at:'2035-01-04T10:20:00.000Z',
   date_start:p.date_start,date_end:p.date_end,start_timezone:p.start_timezone,end_timezone:p.end_timezone};
  const commands=ticketTimeCommands(f.model().sources,f.row('placements',p.id),slot,tickets,{['ticket_'+tickets[0].id]:'other',['ticket_'+tickets[1].id]:'other'});
- const task=f.write(commands).change.item,model=f.model();
+ const change=f.write(commands).change,task=change.item,model=f.model();
  const summary=detail(model,'placement-preparation',p.id,true).html;
  const card=detail(model,'item',task,true).html;
  for(const html of [summary,card]){
@@ -84,6 +84,91 @@ test('one open exchange lists the affected services and identifies both requirem
   assert.match(html,/Смотровая Taipei 101/);
  }
  assert.match(card,/Один результат для всех позиций/);
+ assert.equal(summary.match(/Нужна проверка/g)?.length,2);
+ f.write([f.change('reschedule_requests',change.request,'close_reschedule_request',{outcome:'exchange_unavailable',old_ticket_action:false})]);
+ const next=f.model(),replacement=detail(next,'placement-preparation',p.id,true).html;
+ assert.equal(replacement.match(/Нужны билеты/g)?.length,2);
+ assert.doesNotMatch(replacement,/Нужна проверка/);
+ assert.match(placementCard(next,f.row('placements',p.id)),/Нужна подготовка[\s\S]*0 из 2/);
+ for(const ticket of tickets)assert.equal(f.row('services',ticket.id).state,'confirmed');
+ const purchases=[ids.ticketNeed.need,extra.tour.need].map(id=>f.row('needs',id).purchase_task_id);
+ for(const id of purchases)f.write([f.change('items',id,'set_task_state',{state:'done'})]);
+ const bought=f.model(),current=f.row('placements',p.id);
+ const review=ticketTimeReviewFields(bought,current,shifted(current,20));
+ for(const html of [registry(bought),review.html]){
+  assert.match(html,/Taipei 101 · Билеты на смотровую/);
+  assert.match(html,/Taipei 101 · Экскурсия/);
+ }
+ assert.equal(review.html.match(/Оставлен без использования/g)?.length,2);
+ for(const ticket of review.tickets.filter(t=>purchases.includes(t.purchased_for_task_id))){
+  assert.equal(ticket.title,'Taipei 101');
+  assert.match(detail(bought,'service',ticket.id,true).title,/Taipei 101 · (Билеты на смотровую|Экскурсия)/);
+ }
+});
+
+// Both new tickets take the title of the visit. The old ones still have their original terms.
+for(const followUp of [false,true])test('repeating a move with a replacement does not exchange an unused ticket again '+followUp,async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),id=ids.tower.placement,service=ids.ticket.service;
+ const placement=()=>f.row('placements',id),readiness=()=>f.model().derived.placements.find(d=>d.id===id).readiness;
+ const move=answers=>{
+  const p=placement(),slot=shifted(p,20),model=f.model(),fields=ticketTimeReviewFields(model,p,slot);
+  return f.write(ticketTimeCommands(model.sources,p,slot,fields.tickets,answers));
+ };
+ const first=move({['ticket_'+service]:'other'}).change;
+ f.write([f.change('reschedule_requests',first.request,'close_reschedule_request',{outcome:'exchange_unavailable',old_ticket_action:followUp})]);
+ const purchase=f.row('needs',ids.ticketNeed.need).purchase_task_id;
+ f.write([f.change('items',purchase,'set_task_state',{state:'done'})]);
+ const newTicket=f.model().sources.services.find(v=>v.purchased_for_task_id===purchase);
+ assert.equal(readiness(),'ready');
+ const answers={['ticket_'+service]:'other',['ticket_'+newTicket.id]:'fits'};
+ move(answers);
+ const after=f.model().sources;
+ assert.equal(after.reschedule_requests.filter(r=>r.state==='open').length,0);
+ assert.equal(readiness(),'ready');
+ assert.equal(f.row('services',service).route_disposition,followUp?'follow_up':'unused');
+ assert.equal(after.items.filter(t=>t.state==='open'&&t.id.startsWith('ticket-follow-up-')).length,Number(followUp));
+ move({...answers,['ticket_'+newTicket.id]:'other'});
+ const active=f.model().sources.reschedule_requests.find(r=>r.state==='open');
+ assert.deepEqual(JSON.parse(active.ticket_subjects_json).map(part=>part.service_id),[newTicket.id]);
+ assert.notEqual(readiness(),'ready');
+});
+
+test('before buying the replacement a second move preserves the one open purchase',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),id=ids.tower.placement,service=ids.ticket.service;
+ const move=()=>{
+  const p=f.row('placements',id);
+  return f.write(ticketTimeCommands(f.model().sources,p,shifted(p,20),[f.row('services',service)],{['ticket_'+service]:'other'}));
+ };
+ const first=move().change;
+ f.write([f.change('reschedule_requests',first.request,'close_reschedule_request',{outcome:'exchange_unavailable',old_ticket_action:false})]);
+ const purchase=f.row('needs',ids.ticketNeed.need).purchase_task_id;
+ move();
+ const m=f.model();
+ assert.equal(m.sources.reschedule_requests.filter(r=>r.state==='open').length,0);
+ assert.equal(f.row('needs',ids.ticketNeed.need).purchase_task_id,purchase);
+ assert.equal(f.row('items',purchase).state,'open');
+ assert.equal(m.derived.placements.find(d=>d.id===id).readiness,'needs_preparation');
+});
+
+test('returning to the original ticket leaves a follow-up for the spare rather than another exchange',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),id=ids.tower.placement,service=ids.ticket.service;
+ const start=f.row('placements',id);
+ const first=f.write(ticketTimeCommands(f.model().sources,start,shifted(start,20),[f.row('services',service)],{['ticket_'+service]:'other'})).change;
+ f.write([f.change('reschedule_requests',first.request,'close_reschedule_request',{outcome:'exchange_unavailable',old_ticket_action:true})]);
+ const purchase=f.row('needs',ids.ticketNeed.need).purchase_task_id;
+ f.write([f.change('items',purchase,'set_task_state',{state:'done'})]);
+ const p=f.row('placements',id),before=f.model(),slot=shifted(p,-20);
+ const fresh=before.sources.services.find(v=>v.purchased_for_task_id===purchase);
+ const {tickets}=ticketTimeReviewFields(before,p,slot);
+ f.write(ticketTimeCommands(before.sources,p,slot,tickets,{['ticket_'+service]:'fits',['ticket_'+fresh.id]:'other'}));
+ const after=f.model();
+ assert.equal(after.sources.reschedule_requests.filter(r=>r.state==='open').length,0);
+ assert.equal(after.derived.placements.find(d=>d.id===id).readiness,'ready');
+ assert.equal(f.row('services',service).route_disposition,null);
+ assert.equal(f.row('services',fresh.id).route_disposition,'follow_up');
+ const follow=after.sources.items.filter(t=>t.state==='open'&&t.id.startsWith('ticket-follow-up-'));
+ assert.equal(follow.length,1);
+ assert.ok(after.sources.service_tasks.some(l=>l.task_id===follow[0].id&&l.service_id===fresh.id));
 });
 
 const attachment=(taskId,title)=>[

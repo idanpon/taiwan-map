@@ -6,7 +6,8 @@ function setup(){
  const canvas=new EventTarget(),doc=new EventTarget(),view=new EventTarget();
  canvas.ownerDocument=doc;
  doc.defaultView=view;
- const summary={closest:()=>summary,focus:()=>{doc.activeElement=summary;}};
+ const feed={scrollLeft:0,scrollTop:480};
+ const summary={closest:selector=>selector==='.route-main-scroll'?feed:summary,focus:()=>{doc.activeElement=summary;}};
  const command={closest:()=>command};
  const menu={open:false,contains:target=>target===summary||target===command,querySelector:()=>summary};
  summary.parentElement=menu;
@@ -17,8 +18,24 @@ function setup(){
   to.dispatchEvent(event);
  }
  const open=()=>send(canvas,'click',summary);
- return {doc,view,menu,command,summary,send,open};
+ return {doc,view,menu,command,summary,feed,send,open};
 }
+
+test('a scroll delivered after activation only dismisses the menu if the feed or page moved',()=>{
+ const {doc,view,menu,feed,open,send}=setup();
+ doc.scrollingElement={scrollLeft:0,scrollTop:32};
+ open();
+ send(view,'scroll',feed);
+ send(view,'scroll',doc);
+ assert.equal(menu.open,true);
+ feed.scrollTop++;
+ send(view,'scroll',feed);
+ assert.equal(menu.open,false);
+ open();
+ doc.scrollingElement.scrollTop--;
+ send(view,'scroll',doc);
+ assert.equal(menu.open,false);
+});
 
 test('a WebKit pointer press that focuses the surrounding feed still activates the menu command',()=>{
  const {doc,menu,command,summary,send,open}=setup();

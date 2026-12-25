@@ -34,7 +34,7 @@ function tripDateSummary({departure_date,start_date,end_date}){
  const date=value=>new Date(value+'T12:00:00Z');
  const departure=departure_date&&'Вылет '+(departure_date.slice(0,4)===start_date?.slice(0,4)?departureDateFormat.format(date(departure_date)):dateLabel(departure_date));
  const range=start_date&&end_date?tripDateFormat.formatRange(date(start_date),date(end_date)):dateLabel(start_date||end_date);
- return [departure,range].filter(Boolean).join(' · ');
+ return [departure,range].filter(Boolean);
 }
 let data,plan,view='month',focusDay=dayInZone(new Date(),zone),kind='',state='active',search='',busy=false,dirty=false,editingId=null,currentPreview=null,previewSequence=0,accountUI,startup,reminderUI,routeUI;
 const filterDisplays=[...document.querySelectorAll('.planner-filters select,.planner-filters input')].map(control=>{
@@ -123,12 +123,18 @@ function render({keepAgenda=false}={}){
  if(previous)viewScroll[previousView]=previous.scrollTop;
  if(canvas.dataset.day!==focusDay)viewScroll.month=0;
  const compactHeader=routeUI?.active&&$('planning-trip-edit-summary');
- const summary=compactHeader?tripDateSummary(plan.trip):'Вылет '+dateLabel(plan.trip.departure_date)+' · '+dateLabel(plan.trip.start_date)+' — '+dateLabel(plan.trip.end_date);
- $('planning-trip').textContent=summary;$('planning-trip').hidden=Boolean(compactHeader)&&allowed();
+ const tripLabel=$('planning-trip');
+ tripLabel.hidden=Boolean(compactHeader)&&allowed();
  if(compactHeader){
-  compactHeader.textContent=summary||'Даты поездки';
+  const parts=tripDateSummary(plan.trip),summary=parts.join(' · ');
+  const dates=parts.map(part=>'<span>'+esc(part)+'</span>').join(' · ');
+  tripLabel.innerHTML=dates;
+  compactHeader.innerHTML=dates||'Даты поездки';
   $('planning-trip-edit').setAttribute('aria-label',summary?'Даты поездки и часовые пояса. '+summary:'Даты поездки и часовые пояса');
- }else $('planning-trip-edit').setAttribute('aria-label','Даты поездки и часовые пояса');
+ }else{
+  tripLabel.textContent='Вылет '+dateLabel(plan.trip.departure_date)+' · '+dateLabel(plan.trip.start_date)+' — '+dateLabel(plan.trip.end_date);
+  $('planning-trip-edit').setAttribute('aria-label','Даты поездки и часовые пояса');
+ }
  $('planning-new').hidden=!allowed();$('planning-trip-edit').hidden=!allowed();
  $('planning-zone-label').textContent=localPoint(Date.now(),zone).badge;
  $('planning-zone-help').innerHTML=`<p>${timezoneExplanation}</p><ul><li>Москва · Europe/Moscow · UTC+3</li>${zone.changes.map(change=>`<li>С ${esc(pointText(localPoint(change.at,zone)))} · ${esc(change.zone)}</li>`).join('')}</ul>`;

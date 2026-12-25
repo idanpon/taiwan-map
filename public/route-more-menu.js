@@ -1,5 +1,17 @@
 // The native disclosure supplies the trigger and keyboard activation.
 // Outside interactions are observed only while the floating panel is open.
+function placeMenu(menu,panel,view){
+ const rect=menu.getBoundingClientRect(),viewport=view.visualViewport;
+ const left=viewport?.offsetLeft||0,top=viewport?.offsetTop||0;
+ const width=viewport?.width||view.innerWidth,height=viewport?.height||view.innerHeight;
+ const gap=8,above=rect.top-top-gap,below=top+height-rect.bottom-gap;
+ panel.style.maxWidth=width-2*gap+'px';
+ panel.style.maxHeight=Math.max(above,below)+'px';
+ const up=panel.offsetHeight>below&&above>below;
+ panel.style.top=(up?rect.top-panel.offsetHeight:rect.bottom)+'px';
+ panel.style.left=Math.max(left+gap,Math.min(rect.right,left+width-gap)-panel.offsetWidth)+'px';
+}
+
 export function installRouteMoreMenu(canvas){
  const doc=canvas.ownerDocument;
  let menu=null,listeners;
@@ -7,6 +19,8 @@ export function installRouteMoreMenu(canvas){
   if(!menu)return;
   const summary=menu.querySelector('summary');
   listeners.abort();
+  const panel=menu.lastElementChild;
+  if(panel?.hidePopover&&panel.matches(':popover-open'))panel.hidePopover();
   menu.open=false;
   menu=null;
   if(restoreFocus)summary.focus({preventScroll:true});
@@ -24,6 +38,17 @@ export function installRouteMoreMenu(canvas){
   listeners=new AbortController();
   const options={capture:true,signal:listeners.signal};
   const passive={...options,passive:true};
+  const view=doc.defaultView,panel=menu.lastElementChild;
+  if(panel?.showPopover){
+   panel.showPopover();
+   const place=()=>placeMenu(menu,panel,view);
+   place();
+   view.addEventListener('resize',place,passive);
+   view.visualViewport?.addEventListener('resize',place,passive);
+  }
+  // Focus can scroll the feed before the tap, then deliver that scroll event afterwards.
+  const positions=new Map([doc.scrollingElement,summary.closest('.route-main-scroll')].filter(Boolean)
+   .map(el=>[el,[el.scrollLeft,el.scrollTop]]));
   let pressingInside=false;
   const endPress=()=>{pressingInside=false;};
   doc.addEventListener('pointerdown',e=>{
@@ -42,8 +67,12 @@ export function installRouteMoreMenu(canvas){
    if(e.key!=='Escape')return;
    e.preventDefault();e.stopPropagation();close(true);
   },options);
-  doc.defaultView.addEventListener('scroll',e=>{
-   if(e.target===doc.defaultView||!menu.contains(e.target))close(menu.contains(doc.activeElement));
+  view.addEventListener('scroll',e=>{
+   if(e.target!==view&&menu.contains(e.target))return;
+   const el=e.target===doc||e.target===view?doc.scrollingElement:e.target;
+   const start=positions.get(el);
+   if(start&&el.scrollLeft===start[0]&&el.scrollTop===start[1])return;
+   close(menu.contains(doc.activeElement));
   },passive);
  });
  return close;

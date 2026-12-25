@@ -1,6 +1,6 @@
 import {live,activePlacement,purchaseContext,derivePreparation} from './planning-readiness.js';
 import {byId} from './route-planning-model.js';
-import {routeOptions} from './planning-presentation.js';
+import {labelFor,routeOptions} from './planning-presentation.js';
 import {nightLabel,nightRanges} from './planning-stay-nights.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {routeIcon} from './route-ui.js';
@@ -14,7 +14,7 @@ export function serviceTitleOnly(s,service){
 // Only the subjects still in this request are covered by the decision.
 export function exchangeSubjects(s,requests){
  return requests.flatMap(r=>JSON.parse(r.ticket_subjects_json||'[]')).map(part=>{
-  const label=part.service_id?byId(s,'services',part.service_id)?.title:byId(s,'items',part.purchase_task_id)?.title;
+  const label=part.service_id?labelFor(s,'service',part.service_id):byId(s,'items',part.purchase_task_id)?.title;
   return {needIds:part.need_ids,label:label||part.need_ids.map(id=>byId(s,'needs',id)?.label).filter(Boolean).join(', ')||'Билет'};
  });
 }

@@ -15,7 +15,7 @@ function attachmentLocation(s,bookingId,serviceId){
  if(serviceId)return [labelFor(s,'service',serviceId),reference||booking?.provider_name].filter(Boolean).join(' · ');
  const services=bookingServices(s,bookingId);
  const name=[booking?.provider_name||'Бронь',reference].filter(Boolean).join(' · ');
- return services.length?name+' — '+services.map(v=>v.title).join(', '):name;
+ return services.length?name+' — '+services.map(v=>labelFor(s,'service',v.id)).join(', '):name;
 }
 
 export function attachmentUses(s,documentId){
