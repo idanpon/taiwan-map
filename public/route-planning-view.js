@@ -185,9 +185,10 @@ export function calendar(model,{focusDay,today,calendarMonth,kind,state,search,p
 }
 const routeKinds={'':'Все типы',visit:'Посещения',stay:'Проживание',transport:'Переезды',decision:'Решения'};
 const routeStates={'':'Все',active:'Запланировано',done:'Состоялось',cancelled:'Пропущено'};
-function clearLabel(kind,state,search){
- if(!search.trim())return 'Сбросить фильтры';
- return kind||state?'Сбросить поиск и фильтры':'Очистить поиск';
+function emptyAction(kind,state,search){
+ if(!search.trim())return btn('clear-filters','','Сбросить фильтры','quiet');
+ return kind||state?btn('clear-search-and-filters','','Сбросить поиск и фильтры','quiet'):
+  btn('clear-search','','Очистить поиск','quiet');
 }
 function filtersHtml({kind,state,search,filtersOpen,comparing}){
  const count=Number(Boolean(kind))+Number(Boolean(state));
@@ -195,7 +196,7 @@ function filtersHtml({kind,state,search,filtersOpen,comparing}){
  const clearSearch=search?`<button type="button" class="ui-button ui-button--quiet ui-button--icon route-search-clear" data-route-action="clear-search" aria-label="Очистить поиск" title="Очистить поиск">${icon('close')}</button>`:'';
  return `<div class="route-search-controls"><div class="planner-search ui-field-group"><label for="route-search">${icon('search')}</label><input id="route-search" type="search" data-route-filter="search" placeholder="Найти в плане" aria-label="Поиск по плану" value="${esc(search)}">${clearSearch}</div>
  <div class="route-search-actions"><button type="button" class="ui-button ui-button--soft route-button" data-route-action="filters" aria-controls="route-filter-panel" aria-expanded="${filtersOpen}">${icon('sliders')}<span>Фильтры${count?' · '+count:''}</span></button><details class="route-more"><summary class="ui-button ui-button--quiet ui-button--icon route-button" aria-label="Ещё" title="Ещё">${icon('ellipsis')}</summary><div>${btn('registry','','Билеты и брони','quiet')}${btn('excluded','','Исключённые пункты','quiet')}${comparing?btn('reset-view','','Вернуться к рабочему маршруту','quiet'):''}</div></details></div></div>
- <div id="route-filter-panel" class="route-filter-panel" ${filtersOpen?'':'hidden'}>${fields('kind','Тип маршрута',routeKinds,kind)}${fields('state','Состояние',routeStates,state)}${btn('clear-filters','',search.trim()?clearLabel(kind,state,search):'Сбросить','quiet')}</div>
+ <div id="route-filter-panel" class="route-filter-panel" ${filtersOpen?'':'hidden'}>${fields('kind','Тип маршрута',routeKinds,kind)}${fields('state','Состояние',routeStates,state)}${count?btn('clear-filters','','Сбросить фильтры','quiet'):''}</div>
  ${count?`<div class="route-active-filters">${kind?btn('clear-kind','',esc(routeKinds[kind])+icon('close'),'quiet'):''}${state?btn('clear-state','',esc(routeStates[state])+icon('close'),'quiet'):''}</div>`:''}`;
 }
 
@@ -272,7 +273,7 @@ export function routeHtml(model,{focusDay,visibleDay=focusDay,today,calendarMont
   const filtered=!entries.length&&hasFilters;
   const selected=date===focusDay;
   return `<section class="route-list-day" data-route-date="${date}" ${selected?'data-selected="true"':''}><h3 class="route-date" tabindex="-1">${date==='9999'?'Без даты':esc(dateLabel(date))}${date===today?pill('Сегодня','accent'):''}${deadlineButton(date,due.get(date))}</h3>${renderEntries(entries)||
-   `<div class="route-empty"><p>${filtered?noMatches:'На этот день планов нет'}</p>${filtered?btn('clear-filters','',clearLabel(kind,state,search),'quiet'):''}</div>`}</section>`;
+   `<div class="route-empty"><p>${filtered?noMatches:'На этот день планов нет'}</p>${filtered?emptyAction(kind,state,search):''}</div>`}</section>`;
  }).join('');
  const toolbar=`<div class="route-agenda-controls">${filtersHtml({kind,state,search,filtersOpen,comparing:Object.keys(choices).length>0})}</div>`;
  const visibleLabel=esc(routeDayLabel(visibleDay));

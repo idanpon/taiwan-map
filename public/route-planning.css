@@ -233,6 +233,7 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-month { touch-action:pan-y pinch-zoom; overscroll-behavior-x:none; user-select:none; }
 .route-empty { padding:28px 20px; border:1px dashed var(--ui-border); border-radius:var(--ui-radius-panel); color:var(--ui-text-muted); line-height:1.6; }
 .route-empty p { margin:0; }
+.route-agenda-controls:has(>.route-filter-panel:not([hidden]))+.route-agenda .route-empty [data-route-action="clear-filters"] { display:none; }
 .route-sheet { --ui-sheet-width:620px; }
 .route-sheet .ui-overlay-heading { display:block; padding:12px var(--ui-overlay-padding) 16px; }
 .route-dialog-toolbar { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px; }

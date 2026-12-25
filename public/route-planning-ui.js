@@ -1094,17 +1094,16 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   if(name==='month')return moveMonth(Number(id));
   if(name==='calendar')return setMobileCalendar(!display.calendarOpen);
   if(name==='filters')return setFiltersOpen(!display.filtersOpen);
-  if(name==='clear-search'||(name==='clear-filters'&&!display.kind&&!display.state&&display.search.trim())){
+  if(name==='clear-search'){
    render({search:''});
    canvas.querySelector('#route-search').focus({preventScroll:true});
    return;
   }
-  if(name==='clear-kind'||name==='clear-state'||name==='clear-filters'){
-   const fromPanel=trigger.closest('#route-filter-panel');
-   if(name==='clear-filters')render({kind:'',state:'',search:''});
+  if(name==='clear-kind'||name==='clear-state'||name==='clear-filters'||name==='clear-search-and-filters'){
+   if(name==='clear-search-and-filters')render({kind:'',state:'',search:''});
+   else if(name==='clear-filters')render({kind:'',state:''});
    else render(name==='clear-kind'?{kind:''}:{state:''});
-   const target=fromPanel?canvas.querySelector('#route-filter-panel [data-route-action="clear-filters"]'):
-    canvas.querySelector('.route-active-filters button')||canvas.querySelector('[data-route-action="filters"]');
+   const target=canvas.querySelector('.route-active-filters button')||canvas.querySelector('[data-route-action="filters"]');
    target?.focus({preventScroll:true});
    return;
   }
