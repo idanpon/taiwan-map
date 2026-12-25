@@ -6,12 +6,32 @@ export function gestureAxis(dx,dy){
  if(Math.abs(dy)>Math.abs(dx)*1.1)return 'y';
  return null;
 }
+// A browser can suspend a page with no touchcancel, e.g. when switching apps.
+// Watch only for the lifetime of a gesture, including on temporary surfaces.
+export function watchGestureInterruption(surface,interrupt,claimed=()=>true){
+ const doc=surface.ownerDocument,win=doc?.defaultView;
+ if(!win)return;
+ const controller=new AbortController(),{signal}=controller;
+ win.addEventListener('blur',interrupt,{signal});
+ win.addEventListener('pagehide',interrupt,{signal});
+ doc.addEventListener('visibilitychange',()=>{if(doc.hidden)interrupt()},{signal});
+ doc.addEventListener('keydown',event=>{
+  if(event.key!=='Escape'||event.defaultPrevented||!claimed())return;
+  event.preventDefault();interrupt();
+ },{capture:true,signal});
+ return ()=>controller.abort();
+}
 export function installSwipeGesture({surface,axis,direction=0,enabled=()=>true,canStart=()=>true,onMove=()=>{},onFinish,onCancel=()=>{},pointer=true,clickTarget=surface}){
  let gesture=null,suppressUntil=0,ignoreMouseUntil=0;
- const cancel=()=>{gesture=null;onCancel()};
+ function reset(){
+  gesture?.stopWatching?.();
+  gesture=null;
+ }
+ const cancel=()=>{reset();onCancel()};
  function begin(event,point,kind){
   cancel();suppressUntil=0;if(!enabled(event.target)||!canStart(event))return;
   gesture={x:point.clientX,y:point.clientY,id:kind==='touch'?point.identifier:event.pointerId,time:event.timeStamp,target:event.target,kind,locked:null};
+  gesture.stopWatching=watchGestureInterruption(surface,cancel,()=>gesture?.locked===axis);
  }
  function motion(event,point){
   const start=gesture;if(!start)return null;
@@ -30,7 +50,7 @@ export function installSwipeGesture({surface,axis,direction=0,enabled=()=>true,c
   onMove(delta);
  }
  function finish(event,point){
-  const delta=motion(event,point),owned=gesture?.locked===axis;gesture=null;
+  const delta=motion(event,point),owned=gesture?.locked===axis;reset();
   if(owned&&delta){suppressUntil=event.timeStamp+500;onFinish(delta)}
   else onCancel();
  }

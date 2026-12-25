@@ -1,3 +1,5 @@
+import {watchGestureInterruption} from './swipe-gesture.js';
+
 export function sidebarWidthDivider({ id, panelId, label }) {
   return `<div id="${id}" class="sidebar-divider sidebar-divider--width" role="separator" tabindex="0" aria-label="${label}" aria-orientation="vertical" aria-controls="${panelId}" aria-valuemin="80" aria-valuemax="150" aria-valuenow="100"></div>`;
 }
@@ -32,6 +34,7 @@ function bindDivider(divider, { measure, apply, reset, coordinate, decrease, inc
     const bounds = layout();
     const initial = clamp(bounds.value, bounds);
     drag = { id: event.pointerId, start: event[coordinate], initial, applied: initial, bounds };
+    drag.stopWatching = watchGestureInterruption(divider, interrupt);
     divider.dataset.dragging = '';
     onPull?.(0);
   });
@@ -54,8 +57,11 @@ function bindDivider(divider, { measure, apply, reset, coordinate, decrease, inc
   });
 
   function endDrag() {
+    const { id, stopWatching } = drag;
+    stopWatching?.();
     drag = undefined;
     delete divider.dataset.dragging;
+    if (divider.hasPointerCapture(id)) divider.releasePointerCapture(id);
   }
 
   listen('pointerup', event => {
@@ -65,10 +71,13 @@ function bindDivider(divider, { measure, apply, reset, coordinate, decrease, inc
     onRelease?.(distance);
   });
 
-  const cancel = event => {
-    if (drag?.id !== event.pointerId) return;
+  function interrupt() {
+    if (!drag) return;
     endDrag();
     onRelease?.(0);
+  }
+  const cancel = event => {
+    if (drag?.id === event.pointerId) interrupt();
   };
   listen('pointercancel', cancel);
   listen('lostpointercapture', cancel);
@@ -100,7 +109,6 @@ function bindDivider(divider, { measure, apply, reset, coordinate, decrease, inc
   function dispose() {
     controller.abort();
     if (!drag) return;
-    if (divider.hasPointerCapture(drag.id)) divider.releasePointerCapture(drag.id);
     endDrag();
   }
 

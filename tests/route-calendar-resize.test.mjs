@@ -19,6 +19,7 @@ test('the compact calendar resists an upward pull, then closes as soon as it cro
  let top=56;
  const panel={clientHeight:650,getBoundingClientRect:()=>({top}),querySelector:()=>({offsetHeight:0})};
  const divider=Object.assign(new EventTarget(),{
+  ownerDocument:Object.assign(new EventTarget(),{defaultView:new EventTarget()}),
   parentElement:{offsetHeight:1},dataset:{},offsetWidth:402,matches:()=>false,
   getAttribute:name=>aria.get(name)||'0',setAttribute:(name,value)=>aria.set(name,value),
   setPointerCapture(){captured=true;},hasPointerCapture:()=>captured,releasePointerCapture(){captured=false;}
@@ -51,6 +52,10 @@ test('the compact calendar resists an upward pull, then closes as soon as it cro
  assert.equal(closed,0);
  pointer('pointercancel',264);
  assert.equal(pull(),0);assert.equal(closed,0);
+ pointer('pointerdown',300);pointer('pointermove',264);frame();
+ divider.ownerDocument.defaultView.dispatchEvent(new Event('blur'));
+ assert.equal(captured,false);assert.equal(pull(),0);
+ pointer('pointerup',210);assert.equal(closed,0);
  pointer('pointerdown',300);pointer('pointermove',284);frame();pointer('pointerup',284);
  assert.equal(pull(),0);assert.ok(attributes.has('data-rebounding'));
  assert.equal(closed,0);

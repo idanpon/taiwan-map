@@ -164,6 +164,33 @@ test('an initially vertical gesture stays native even if the finger later travel
  touch(canvas,'touchend',220,180,220);assert.deepEqual(finished,[]);
 });
 
+test('blur, backgrounding and Escape abandon only the current swipe, even without touchcancel',()=>{
+ const win=new EventTarget(),doc=Object.assign(new EventTarget(),{defaultView:win,hidden:false});
+ const canvas=Object.assign(surface(),{ownerDocument:doc});
+ const escape=()=>doc.dispatchEvent(Object.assign(new Event('keydown',{cancelable:true}),{key:'Escape'}));
+ let offset=0,finished=0;
+ installSwipeGesture({surface:canvas,axis:'x',onMove:({dx})=>{offset=dx;},onCancel:()=>{offset=0;},onFinish:()=>{finished++;}});
+ for(const interrupt of [()=>win.dispatchEvent(new Event('blur')),()=>win.dispatchEvent(new Event('pagehide')),
+  ()=>{doc.hidden=true;doc.dispatchEvent(new Event('visibilitychange'));doc.hidden=false;},()=>assert.equal(escape(),false)]){
+  touch(canvas,'touchstart',215,96,0);
+  touch(canvas,'touchmove',112,96,80);
+  doc.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(offset,-103);
+  interrupt();assert.equal(offset,0);
+  touch(canvas,'touchend',100,96,180);
+  assert.equal(finished,0);
+  assert.equal(escape(),true);
+ }
+ touch(canvas,'touchstart',215,96,300);
+ touch(canvas,'touchmove',215,160,360);
+ assert.equal(escape(),true);
+ touch(canvas,'touchend',215,175,400);
+ touch(canvas,'touchstart',215,96,500);
+ touch(canvas,'touchmove',112,96,580);
+ touch(canvas,'touchend',100,96,680);
+ assert.equal(finished,1);assert.equal(escape(),true);
+});
+
 function visitSwipeFixture(onClaim){
  const canvas=surface(),document=surface();let enabled=true;
  const gesture=installRouteVisitSwipe({canvas,document,enabled:()=>enabled,onClaim});
