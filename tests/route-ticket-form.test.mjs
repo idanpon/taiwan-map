@@ -91,6 +91,38 @@ async function startPairExchange(t){
  return {f,ids,p,extra,tickets,change};
 }
 
+test('a replaced ticket never outranks the current attachment in a completed purchase',async t=>{
+ const {f,ids,tickets,change}=await startPairExchange(t);
+ const old=tickets[0],taskId=ids.ticketTask.item;
+ const link=(key,title)=>({key,type:'create_document',data:{kind:'link',title,external_url:'https://example.com/'+key}});
+ const service=(key,docId,serviceId)=>({key,type:'attach_document',expected_version:0,document_id:docId,booking_id:old.booking_id,service_id:serviceId});
+ const task=(key,docId,id)=>({key,type:'attach_task_document',expected_version:0,document_id:docId,task_id:id});
+ const x=f.write([
+  link('old','Вход в 17'),service('entry',ref('old','document'),old.id),
+  task('duplicate',ref('old','document'),taskId),
+  link('common','Условия заказа'),service('order',ref('common','document'),null),
+  link('new','Вход в 17-20'),task('updated',ref('new','document'),change.item)
+ ]);
+ f.write([f.change('items',change.item,'set_task_state',{state:'done'})]);
+ const newService=f.model().sources.services.find(v=>v.replaces_service_id===old.id);
+ const card=allowed=>detail(f.model(),'item',taskId,allowed).html;
+ for(const allowed of [true,false]){
+  const html=card(allowed);
+  assert.match(html,/Вход в 17-20/);
+  assert.equal((html.match(/Общее для заказа/g)||[]).length,1);
+  assert.equal((html.match(/Прежний билет/g)||[]).length,1);
+  assert.ok(html.indexOf('Вход в 17-20')<html.indexOf('Прежний билет'));
+  assert.equal(html.includes('replace-attachment'),allowed);
+ }
+ // Attaching the old document to the replacement explicitly makes it current.
+ f.write([service('adopt',x.old.document,newService.id)]);
+ assert.doesNotMatch(card(true),/Прежний билет/);
+ assert.equal((card(false).match(/href="https:\/\/example\.com\/old"/g)||[]).length,1);
+ f.write([link('more','Сохранено в задаче'),task('extra',ref('more','document'),taskId)]);
+ assert.match(card(false),/Из задачи/);
+ assert.doesNotMatch(detail(f.model(),'service',newService.id,true).html,/Сохранено в задаче/);
+});
+
 test('one open exchange lists the affected services and identifies both requirement rows',async t=>{
  const {f,ids,p,extra,tickets,change}=await startPairExchange(t),task=change.item,model=f.model();
  const summary=detail(model,'placement-preparation',p.id,true).html;

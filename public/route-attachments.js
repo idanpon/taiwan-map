@@ -136,7 +136,9 @@ export function createAttachmentEditor({showForm,stage,getModel,upload,getReturn
   }):'';
   const scopeFields=scope?`<div class="route-attachment-scope">${scope}<p class="route-caption">Сейчас вложение используется здесь:</p>${locations}</div>`:'';
   const attached=new Set((taskMode?taskLinks:attachmentBindings(s,bookingId,serviceId)).map(link=>link.document_id));
-  const fields=scopeFields+attachmentFields(s.documents.filter(d=>!attached.has(d.id)));
+  const taskNote=!replacing&&taskId&&byId(s,'items',taskId)?.state==='done'
+   ?'<p class="route-caption">Файл сохранится в задаче. Чтобы добавить его к билету или брони, откройте нужную позицию в «Билетах и бронях».</p>':'';
+  const fields=taskNote+scopeFields+attachmentFields(s.documents.filter(d=>!attached.has(d.id)));
   const options=scope?{
    hasChanges:f=>Boolean(f.elements.scope.value||f.elements.file.files.length||f.elements.document_url.value||
     f.querySelector('[name="existing_document_id"]:checked')),

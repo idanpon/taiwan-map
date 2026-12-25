@@ -35,6 +35,32 @@ export function attachmentBindings(s,bookingId,serviceId){
  return s.booking_documents.filter(l=>live(l)&&l.booking_id===bookingId&&
   (!l.service_id||l.service_id===serviceId)&&documents.has(l.document_id));
 }
+// A file may also belong to a prior service. Keep the existing task action
+// when links overlap, but describe the most relevant use in this purchase.
+export function purchaseFiles(s,taskId,services){
+ const files=new Map();
+ const task=taskId&&byId(s,'items',taskId);
+ if(task)for(const link of s.task_documents||[]){
+  if(live(link)&&link.task_id===taskId)
+   files.set(link.document_id,{link,owner:{taskId},source:task.state==='done'||services.length?'Из задачи':'',rank:1});
+ }
+ for(const service of services){
+  const stay=service.kind==='stay';
+  const previous=service.state==='superseded'?(stay?'Прежняя бронь':'Прежний билет'):
+   ['cancelled','expired'].includes(service.state)?(stay?'Бронь не действует':'Билет не действует'):
+   service.route_disposition==='unused'?'Вне маршрута':'';
+  for(const link of attachmentBindings(s,service.booking_id,service.id)){
+   const current=files.get(link.document_id);
+   const source=!link.service_id?'Общее для заказа':previous;
+   const rank=link.service_id&&previous?2:0;
+   // An explicit service binding is more informative than a task link.
+   if(current&&current.rank!==1&&current.rank<=rank)continue;
+   const owner=current?.owner.taskId?current.owner:{bookingId:service.booking_id,serviceId:service.id};
+   files.set(link.document_id,{link,owner,source,rank});
+  }
+ }
+ return [...files.values()].sort((a,b)=>a.rank-b.rank||a.link.created_at-b.link.created_at||a.link.id.localeCompare(b.link.id));
+}
 export function attachmentCountLabel(s,bookingId,serviceId,{shared=false}={}){
  const count=new Set(attachmentBindings(s,bookingId,serviceId).map(l=>l.document_id)).size;
  if(!count)return shared?'Общих вложений нет':'Вложений нет';

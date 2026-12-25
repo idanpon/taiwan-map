@@ -71,7 +71,7 @@ export async function seedRouteDemo(dir,{passwords={},keepFixtureSessions=false}
   const restaurant=one(f.db,"SELECT id FROM places WHERE category_id='food' AND hidden=0 LIMIT 1");
   if(restaurant){run(f.db,'UPDATE planning_placement_places SET place_id=? WHERE placement_id=?',restaurant.id,route.lunch.placement);run(f.db,'UPDATE places SET lat=?,lon=? WHERE id=?',coords.lat,coords.lon,restaurant.id);}
   f.db.documentStore=createDocumentStorage(join(dir,'documents'));
-  const stream='BT /F1 26 Tf 56 342 Td (Taipei 101) Tj /F1 14 Tf 0 -32 Td (Demo ticket - for preview only) Tj 0 -28 Td (8 January 2035  |  17:00) Tj ET\n';
+  const stream='BT /F1 26 Tf 56 342 Td (Taipei 101) Tj /F1 14 Tf 0 -32 Td (Demo tickets - for preview only) Tj 0 -28 Td (4 January 2035  |  17:00) Tj 0 -22 Td (8 January 2035  |  17:00) Tj ET\n';
   const objects=[
    '<< /Type /Catalog /Pages 2 0 R >>',
    '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
