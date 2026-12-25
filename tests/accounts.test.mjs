@@ -6,6 +6,7 @@ import {generateKeyPair,exportJWK,createLocalJWKSet,SignJWT} from 'jose';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {issueSession} from '../src/auth.mjs';
+import {memberChanges} from '../public/account-edits.js';
 
 test('migration preserves a populated legacy database and accepts the previous 100000-iteration hash',async()=>{
  const DB=openDatabase();try{
@@ -333,6 +334,25 @@ test('Pages origin can preflight authenticated account deletion and other origin
  }finally{f.DB.close()}
 });
 
+
+test('a saved display name does not roll back a concurrent role or access change',async()=>{
+ const f=await fixture();try{
+  const {id}=await f.add('writer','editor'),path='/api/admin/users/'+id;
+  const text=(name,value)=>({name,value,defaultValue:value,closest:()=>null});
+  const fields={name:text('name','Writer'),username:text('username','writer'),password:text('password',''),
+   disabled:{name:'disabled',type:'checkbox',checked:false,defaultChecked:false,closest:()=>null},
+   role:{...text('role','editor'),type:'select-one',options:[{value:'admin'},{value:'editor',defaultSelected:true},{value:'viewer'}]}};
+  assert.equal((await f.call(path,'PUT',{role:'viewer',disabled:true},f.admin)).status,200);
+  fields.name.value='Новое имя';
+  const edit=memberChanges({elements:fields});
+  assert.deepEqual(edit,{name:'Новое имя'});
+  assert.equal((await f.call(path,'PUT',edit,f.admin)).status,200);
+  const updated=(await (await f.call('/api/admin/users','GET',undefined,f.admin)).json()).users.find(row=>row.id===id);
+  assert.equal(updated.name,'Новое имя');assert.equal(updated.role,'viewer');assert.ok(updated.disabled);
+  fields.name.value='Writer';fields.disabled.checked=true;fields.role.value='viewer';
+  assert.deepEqual(memberChanges({elements:fields}),{role:'viewer',disabled:true});
+ }finally{f.DB.close()}
+});
 
 test('an admin update cannot restore a password changed while the update was in flight',async()=>{
  const f=await fixture();try{

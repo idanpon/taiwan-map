@@ -13,7 +13,7 @@ import {attachmentPreview} from './route-attachments.js';
 import {createPreparationEditors} from './route-preparation-editors.js';
 import {preparationPreview,preparationImpact,preparationStates} from './route-preparation-view.js';
 import {escapeHtml as esc} from './client-runtime.js';
-import {installDialogBackdrop} from './dialogs.js';
+import {createDiscardDialog,installDialogBackdrop} from './dialogs.js';
 import {installRouteCalendarNavigation,installRouteOptionNavigation} from './planning-navigation.js';
 import {installSheetSwipe} from './sheet-swipe.js';
 import {fitSheetTitle} from './sheet-title.js';
@@ -83,19 +83,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  };
  const setBusy=v=>{busy=v;content.inert=v;onState?.({busy,dirty:dirty||stack.some(s=>s.dirty)});},setDirty=v=>{dirty=v;onState?.({busy,dirty:dirty||stack.some(s=>s.dirty)});};
  let discardAction=null;
- const discard=document.createElement('dialog');
- discard.className='ui-panel ui-overlay ui-dialog route-discard';
- discard.setAttribute('role','alertdialog');
- discard.setAttribute('aria-modal','true');
- discard.setAttribute('aria-labelledby','route-discard-title');
- discard.setAttribute('aria-describedby','route-discard-description');
- discard.innerHTML=`<header class="ui-overlay-heading"><h2 class="ui-overlay-title" id="route-discard-title">Изменения не сохранены</h2></header>
-  <div class="ui-overlay-body"><p id="route-discard-description">Если уйти сейчас, введённые данные пропадут.</p>
-  <div class="route-actions"><button type="button" class="ui-button ui-button--primary route-button" data-keep autofocus>Продолжить редактирование</button>
-  <button type="button" class="ui-button ui-button--quiet route-button" data-discard>Уйти без сохранения</button></div></div>`;
- document.body.append(discard);
- installDialogBackdrop(discard);
- discard.querySelector('[data-keep]').onclick=()=>discard.close();
+ const discard=createDiscardDialog('route-discard');
  discard.querySelector('[data-discard]').onclick=()=>{
   const next=discardAction;discard.close();
   if(current?.type==='completion')preparationEditors.discard(current.id);

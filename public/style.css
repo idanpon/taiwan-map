@@ -595,6 +595,8 @@ input[type=checkbox] { accent-color: var(--ui-accent); }
 .notification-device small { display: block; color: var(--ui-text-muted); font-size: 12px; }
 .notification-device form { padding-bottom: 8px; }
 .notification-feedback { color: var(--ui-success); font-size: var(--ui-text-caption); }
+.notification-feedback[data-tone="error"] { color: var(--ui-danger); }
+.notification-feedback[data-tone="draft"] { color: var(--ui-text-muted); }
 .notification-feedback:empty { display: none; }
 
 /* Map layout adapters for the shared pilot components. */

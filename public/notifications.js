@@ -16,13 +16,13 @@ const defaultName=()=>isAppleMobile(navigator)?(navigator.userAgent.includes('iP
 const publicKeyBytes=key=>Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
 export function createNotificationUI({api,esc,getUser,toast,root,onChange=()=>{}}){
  let owner=null,settings=null,registration=null,registrationPromise=null,localSubscription=null,fetching=null,loadError='',busy=false,installation=null;
- let invite=null,invitationShown=false,invitationDismissed=false;
+ let invite=null,invitationShown=false,invitationDismissed=false,markup='';
  const body=root.querySelector('[data-notification-settings]');
  const invitationKey=()=>owner?'taiwan-push-invitation:'+owner:null;
  function activateAccount(){
   const id=getUser()?.id||null;
   if(owner===id)return;
-  owner=id;settings=null;fetching=null;loadError='';invitationShown=false;invitationDismissed=false;body.replaceChildren();
+  owner=id;settings=null;fetching=null;loadError='';invitationShown=false;invitationDismissed=false;markup='';body.replaceChildren();
   if(!owner){root.open=false;root.hidden=true;if(invite)invite.hidden=true;return}
   installation=safeStorage.get('taiwan-push-installation:'+owner)||newRequestId();
   safeStorage.set('taiwan-push-installation:'+owner,installation);
@@ -61,24 +61,24 @@ export function createNotificationUI({api,esc,getUser,toast,root,onChange=()=>{}
   }
   return registrationPromise;
  }
- function changed(){render();renderInvitation();onChange(status())}
+ function changed(saved){render(saved);renderInvitation();onChange(status())}
  async function refresh({fresh=false}={}){
   activateAccount();
   if(!owner)return null;
   if(settings&&!fresh)return settings;
   if(fetching)return fetching;
-  const id=owner;
-  fetching=(async()=>{
+  const pending=Promise.resolve().then(async()=>{
    try{
     const [result]=await Promise.all([api('/api/notifications'),prepare().catch(()=>null)]);
-    if(id!==owner)return null;
+    if(fetching!==pending)return null;
     settings=result;loadError='';return result;
    }catch(error){
-    if(id===owner)loadError=error.message;
+    if(fetching===pending)loadError=error.message;
     return null;
-   }finally{if(id===owner){fetching=null;changed()}}
-  })();
-  return fetching;
+   }finally{if(fetching===pending){fetching=null;changed()}}
+  });
+  fetching=pending;
+  return pending;
  }
  function badge(d,s){
   if(d.expired)return 'Подписка истекла';
@@ -86,32 +86,97 @@ export function createNotificationUI({api,esc,getUser,toast,root,onChange=()=>{}
   if(d.installation_id===installation)return s.connected?'Подключено':'Подключите заново';
   return 'Подключено · последнее известное состояние';
  }
- function render(){
+ // Device rows are keyed by id, not by their position or editable name.
+ function replaceSettings(html,saved){
+  if(markup===html&&!saved){
+   // Keep the focused input in the DOM on return to an unchanged list.
+   const pause=body.querySelector('[data-push-pause]');
+   if(pause)pause.checked=settings.paused;
+   return;
+  }
+  markup=html;
+  const drafts=new Map();
+  for(const form of body.querySelectorAll('form[data-device]')){
+   const id=form.dataset.device,input=form.elements.name;
+   const submitted=saved?.id===id&&saved.name===input.value;
+   drafts.set(id,{
+    open:form.closest('details').open,
+    value:!submitted&&input.value!==input.defaultValue?input.value:null,
+    selection:input===document.activeElement?[input.selectionStart,input.selectionEnd,input.selectionDirection]:null
+   });
+  }
+  body.innerHTML=html;
+  for(const form of body.querySelectorAll('form[data-device]')){
+   const draft=drafts.get(form.dataset.device);
+   if(!draft)continue;
+   const input=form.elements.name;
+   if(draft.value!==null)input.value=draft.value;
+   form.closest('details').open=draft.open;
+   if(draft.selection&&draft.open){
+    input.focus({preventScroll:true});
+    input.setSelectionRange(...draft.selection);
+   }
+  }
+ }
+ function render(saved){
   if(!owner||!root.open)return;
   const s=status();
-  body.innerHTML=`<p class="muted">${esc(s.detail)}</p>${s.canConnect?'<button class="ui-button ui-button--primary" type="button" data-push-action="connect">Подключить это устройство</button>':''}
+  replaceSettings(`<p class="muted">${esc(s.detail)}</p>${s.canConnect?'<button class="ui-button ui-button--primary" type="button" data-push-action="connect">Подключить это устройство</button>':''}
    ${settings?`<label class="checkbox-label notification-pause"><input data-push-pause type="checkbox" ${s.paused?'checked':''}> Приостановить пуши на всех моих устройствах</label>
    <p class="muted">Пауза и отключение устройства сохраняют ваши напоминания.</p>
    <h4>Мои устройства</h4>${settings.devices.length?settings.devices.map(d=>`<details class="notification-device"><summary><strong>${esc(d.name)}</strong>${d.installation_id===installation?' · это устройство':''}<small>${esc(badge(d,s))}</small></summary>
     <form data-device="${esc(d.id)}"><label>Имя устройства<input class="ui-field ui-field--soft" name="name" value="${esc(d.name)}" maxlength="60" required></label><div class="notification-actions"><button class="ui-button ui-button--quiet ui-button--compact" type="submit">Сохранить имя</button>
     ${active(d)?`<button class="ui-button ui-button--quiet ui-button--compact" type="button" data-push-action="test" ${s.paused||!s.available?'disabled':''}>Отправить тест</button><button class="ui-button ui-button--quiet ui-button--compact" type="button" data-push-action="disconnect">Отключить</button>`:''}</div>
-    ${d.last_sent?`<p class="muted">Последняя передача push-сервису: ${esc(new Date(d.last_sent).toLocaleString('ru'))}</p>`:''}</form></details>`).join(''):'<p class="muted">Подключённых устройств пока нет.</p>'}`:'<button class="ui-button ui-button--quiet ui-button--compact" type="button" data-push-action="refresh">Проверить ещё раз</button>'}<p class="notification-feedback" role="status"></p>`;
+    ${d.last_sent?`<p class="muted">Последняя передача push-сервису: ${esc(new Date(d.last_sent).toLocaleString('ru'))}</p>`:''}</form></details>`).join(''):'<p class="muted">Подключённых устройств пока нет.</p>'}`:'<button class="ui-button ui-button--quiet ui-button--compact" type="button" data-push-action="refresh">Проверить ещё раз</button>'}<p class="notification-feedback" role="status"></p>`,saved);
+  if(busy)lockActions(true);
  }
- function feedback(message){
-  const el=body.querySelector('.notification-feedback');if(el)el.textContent=message;
+ const formFor=id=>[...body.querySelectorAll('form[data-device]')].find(f=>f.dataset.device===id);
+ function feedback(message,tone='success',deviceId){
+  const line=body.querySelector('.notification-feedback');
+  if(!line)return;
+  const form=deviceId&&formFor(deviceId);
+  if(deviceId==='pause')body.querySelector('.notification-pause')?.after(line);
+  else if(form?.closest('details').open)form.append(line);
+  else body.append(line);
+  line.dataset.tone=tone;
+  line.textContent=message;
  }
- async function perform(fn){
+ function lockActions(locked){
+  body.setAttribute('aria-busy',String(locked));
+  const controls=locked?'button:enabled,[data-push-pause]:enabled':'[data-push-locked]';
+  for(const el of body.querySelectorAll(controls)){
+   el.toggleAttribute('data-push-locked',locked);
+   el.disabled=locked;
+  }
+ }
+ async function saveSettings(path,options){
+  const id=owner;
+  const result=await api(path,options);
+  if(id!==owner)return false;
+  // A read started before this reply may still return the old list.
+  fetching=null;settings=result;loadError='';
+  return true;
+ }
+ async function perform(fn,deviceId){
   if(busy)return;
-  busy=true;feedback('');
-  try{await fn()}catch(error){changed();feedback(error.message);toast(error.message)}
-  finally{busy=false}
+  const id=owner,focusPause=document.activeElement?.matches('[data-push-pause]');
+  busy=true;feedback('');lockActions(true);
+  try{await fn()}catch(error){
+   if(id!==owner)return;
+   changed();
+   if(root.open&&root.getClientRects().length)feedback(error.message,'error',deviceId);
+   else toast(error.message);
+  }finally{
+   busy=false;lockActions(false);
+   if(focusPause&&owner===id&&document.activeElement===document.body)body.querySelector('[data-push-pause]')?.focus({preventScroll:true});
+  }
  }
  async function connect(){
   if(!status().canConnect)return;
   const id=owner;
   // Request OS permission directly from this click, never on calendar load.
   const allowed=permission()==='granted'?'granted':await Notification.requestPermission();
-  if(allowed!=='granted'){changed();throw new Error('Разрешение на уведомления не получено. Его можно изменить в настройках.')}
+  if(allowed!=='granted')throw new Error('Разрешение на уведомления не получено. Его можно изменить в настройках.')
   let r=await prepare();
   if(!r?.active){
    let timer;
@@ -126,9 +191,9 @@ export function createNotificationUI({api,esc,getUser,toast,root,onChange=()=>{}
   }
   if(!sub)sub=await r.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
   if(id!==owner){await sub.unsubscribe();return}
-  const result=await api('/api/notifications/devices',post({installation_id:installation,name:current()?.name||defaultName(),subscription:sub.toJSON()}));
-  if(id!==owner)return;
-  settings=result;localSubscription=sub;safeStorage.set('taiwan-push-owner',owner);
+  const saved=await saveSettings('/api/notifications/devices',post({installation_id:installation,name:current()?.name||defaultName(),subscription:sub.toJSON()}));
+  if(!saved)return;
+  localSubscription=sub;safeStorage.set('taiwan-push-owner',owner);
   changed();toast('Это устройство подключено к пушам.');
  }
  function dismissInvitation(){
@@ -150,32 +215,45 @@ export function createNotificationUI({api,esc,getUser,toast,root,onChange=()=>{}
   const button=event.target.closest('[data-push-action]');
   if(!button)return;
   const id=button.closest('[data-device]')?.dataset.device;
-  const path='/api/notifications/devices/'+id;
+  const path='/api/notifications/devices/'+id,actor=owner;
   void perform(async()=>{
    switch(button.dataset.pushAction){
     case 'connect':dismissInvitation();await connect();break;
     case 'refresh':await refresh({fresh:true});break;
     case 'disconnect':{
      const own=current()?.id===id;
-     settings=await api(path,{method:'DELETE'});
+     if(!await saveSettings(path,{method:'DELETE'}))return;
      if(own){
       try{await localSubscription?.unsubscribe()}catch{}
+      if(actor!==owner)return;
       localSubscription=null;safeStorage.remove('taiwan-push-owner');
      }
      changed();toast('Устройство отключено. Напоминания сохранены.');break;
     }
     case 'test':
-     await api(path+'/test',post({}));feedback('Тест принят push-сервисом. Проверьте уведомления на устройстве.');break;
+     await api(path+'/test',post({}));
+     if(actor===owner)feedback('Тест принят push-сервисом. Проверьте уведомления на устройстве.','success',id);
    }
-  });
+  },id);
  });
  root.addEventListener('change',event=>{
   if(!event.target.matches('[data-push-pause]'))return;
-  void perform(async()=>{settings=await api('/api/notifications/preferences',put({paused:event.target.checked}));changed()});
+  void perform(async()=>{if(await saveSettings('/api/notifications/preferences',put({paused:event.target.checked})))changed()},'pause');
+ });
+ root.addEventListener('input',event=>{
+  if(event.target.matches('form[data-device] input'))event.target.form.querySelector('.notification-feedback')?.replaceChildren();
  });
  root.addEventListener('submit',event=>{
   const form=event.target;if(!form.matches('[data-device]'))return;
-  event.preventDefault();void perform(async()=>{settings=await api('/api/notifications/devices/'+form.dataset.device,put({name:form.elements.name.value}));changed();feedback('Имя устройства сохранено.')});
+  event.preventDefault();
+  const id=form.dataset.device,name=form.elements.name.value;
+  void perform(async()=>{
+   if(!await saveSettings('/api/notifications/devices/'+id,put({name})))return;
+   changed({id,name});
+   const input=formFor(id)?.elements.name;
+   if(input&&input.value!==input.defaultValue)feedback('Последние правки имени ещё не сохранены.','draft',id);
+   else feedback('Имя устройства сохранено.','success',id);
+  },id);
  });
  document.addEventListener('visibilitychange',()=>{
   if(document.hidden||!owner||!settings)return;

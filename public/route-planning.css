@@ -347,10 +347,6 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-attachment-scope select { width:100%; }
 .route-attachment-uses { margin:0; padding-inline-start:18px; overflow-wrap:anywhere; font-size:var(--ui-text-caption); color:var(--ui-text-muted); }
 .route-sheet select.ui-field--soft:focus { --field-background:var(--ui-surface-soft); }
-.route-discard { width:min(420px,calc(100% - 32px)); }
-.route-discard .ui-overlay-body>p { font-size:var(--ui-text-body); }
-.route-discard .route-actions { display:grid; gap:var(--ui-space-2); margin-bottom:0; }
-.route-discard .route-button { width:100%; justify-content:center; text-align:center; }
 .route-form [data-route-date-field] { display:grid; gap:8px; }
 .route-form [data-route-date-field] .ui-date-control { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; margin:0; }
 .route-ticket-management { padding-block:8px; }

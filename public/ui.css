@@ -384,6 +384,10 @@ dialog.ui-overlay::backdrop { background: var(--ui-backdrop); }
 }
 .ui-overlay-title:focus { outline: none; }
 .ui-overlay-close.ui-button { flex: none; border-radius: var(--ui-radius-pill); font-size: 26px; line-height: 1; }
+.ui-discard { --ui-dialog-width: 420px; }
+.ui-discard .ui-overlay-body > p { font-size: var(--ui-text-body); }
+.ui-discard-actions { display: grid; gap: var(--ui-space-2); }
+.ui-discard-actions .ui-button { width: 100%; justify-content: center; text-align: center; }
 .ui-overlay-body {
   flex: 1 1 auto;
   min-height: 0;

@@ -38,3 +38,20 @@ export function installDialogBackdrop(dialog,{canClose=()=>true}={}){
  },{passive:false});
  dialog.addEventListener('close',()=>{touchStart=null;pointerStart=null});
 }
+
+export function createDiscardDialog(prefix){
+ const dialog=document.createElement('dialog');
+ dialog.className='ui-panel ui-overlay ui-dialog ui-discard';
+ dialog.setAttribute('role','alertdialog');
+ dialog.setAttribute('aria-modal','true');
+ dialog.setAttribute('aria-labelledby',prefix+'-title');
+ dialog.setAttribute('aria-describedby',prefix+'-description');
+ dialog.innerHTML=`<header class="ui-overlay-heading"><h2 class="ui-overlay-title" id="${prefix}-title">Изменения не сохранены</h2></header>
+  <div class="ui-overlay-body"><p id="${prefix}-description">Если уйти сейчас, введённые данные пропадут.</p>
+  <div class="ui-discard-actions"><button type="button" class="ui-button ui-button--primary" data-keep autofocus>Продолжить редактирование</button>
+  <button type="button" class="ui-button ui-button--quiet" data-discard>Уйти без сохранения</button></div></div>`;
+ document.body.append(dialog);
+ installDialogBackdrop(dialog);
+ dialog.querySelector('[data-keep]').onclick=()=>dialog.close();
+ return dialog;
+}
