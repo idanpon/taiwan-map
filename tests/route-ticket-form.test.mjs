@@ -38,6 +38,17 @@ for(const answer of ['fits','other'])test('ticket time review: '+answer,async t=
  const ticket=f.row('services',ticketId),p=f.row('placements',ids.tower.placement);
  const slot={precision:p.precision,starts_at:'2035-01-04T09:20:00.000Z',ends_at:'2035-01-04T10:20:00.000Z',
   date_start:p.date_start,date_end:p.date_end,start_timezone:p.start_timezone,end_timezone:p.end_timezone};
+ const review=ticketTimeReviewFields(f.model(),p,slot).html;
+ assert.doesNotMatch(review,/value="other" disabled/);
+ if(answer==='fits')assert.doesNotMatch(review,/value="fits" disabled/);
+ else{
+  assert.match(review,/По условиям билет не подходит/);
+  assert.match(review,/Новое время · [^<]*17:20–18:20/);
+  assert.match(review,/По билету · [^<]*17:00/);
+  assert.match(review,/value="fits" disabled/);
+  const mismatch=ticketTimeCommands(f.model().sources,p,slot,[ticket],{['ticket_'+ticketId]:'fits'});
+  assert.throws(()=>f.preview(mismatch),e=>e.details?.code==='TICKET_TERMS_CONFLICT');
+ }
  const old=f.preview([f.change('placements',p.id,'upsert_placement',{data:slot})]);
  assert.ok(old.preview.issues.some(i=>i.code==='TICKET_REVIEW_REQUIRED'&&i.blocking));
  const legacy=f.preview([f.change('placements',p.id,'request_reschedule',{data:slot,reason:'Перенос без сверки'})]);
@@ -62,7 +73,7 @@ for(const answer of ['fits','other'])test('ticket time review: '+answer,async t=
 });
 
 
-test('one open exchange lists the affected services and identifies both requirement rows',async t=>{
+async function startPairExchange(t){
  const f=await routeFixture(t),ids=routeUIScenario(f),p=f.row('placements',ids.tower.placement);
  const extra=f.write([
   {key:'tour',type:'create_need',data:{kind:'admission',label:'Экскурсия',required_units:1,unit_type:'person'}},
@@ -76,7 +87,12 @@ test('one open exchange lists the affected services and identifies both requirem
  const slot={precision:'exact',starts_at:'2035-01-04T09:20:00.000Z',ends_at:'2035-01-04T10:20:00.000Z',
   date_start:p.date_start,date_end:p.date_end,start_timezone:p.start_timezone,end_timezone:p.end_timezone};
  const commands=ticketTimeCommands(f.model().sources,f.row('placements',p.id),slot,tickets,{['ticket_'+tickets[0].id]:'other',['ticket_'+tickets[1].id]:'other'});
- const change=f.write(commands).change,task=change.item,model=f.model();
+ const change=f.write(commands).change;
+ return {f,ids,p,extra,tickets,change};
+}
+
+test('one open exchange lists the affected services and identifies both requirement rows',async t=>{
+ const {f,ids,p,extra,tickets,change}=await startPairExchange(t),task=change.item,model=f.model();
  const summary=detail(model,'placement-preparation',p.id,true).html;
  const card=detail(model,'item',task,true).html;
  for(const html of [summary,card]){
@@ -104,6 +120,100 @@ test('one open exchange lists the affected services and identifies both requirem
   assert.equal(ticket.title,'Taipei 101');
   assert.match(detail(bought,'service',ticket.id,true).title,/Taipei 101 · (Билеты на смотровую|Экскурсия)/);
  }
+});
+
+test('cancellation while exchanging one of two tickets keeps only the other in the exchange',async t=>{
+ const {f,ids,extra,tickets,change}=await startPairExchange(t);
+ const request=()=>f.row('reschedule_requests',change.request);
+ f.write([f.change('services',tickets[0].id,'set_service_state',{state:'cancelled'})]);
+ assert.equal(request().state,'open');
+ assert.deepEqual(JSON.parse(request().ticket_subjects_json).map(part=>part.service_id),[tickets[1].id]);
+ const task=f.row('needs',ids.ticketNeed.need).purchase_task_id;
+ assert.equal(f.row('items',task).state,'open');
+ const html=detail(f.model(),'item',change.item,true).html;
+ assert.match(html,/Гид &lt;17:00&gt;/);
+ assert.doesNotMatch(html,/Смотровая Taipei 101/);
+ f.write([f.change('items',change.item,'set_task_state',{state:'done'})]);
+ assert.equal(request().state,'closed');
+ assert.equal(f.row('services',tickets[0].id).state,'cancelled');
+ assert.equal(f.row('items',task).state,'open');
+ assert.equal(f.model().derived.needs.find(n=>n.id===extra.tour.need).status,'satisfied');
+ assert.deepEqual(f.model().sources.services.filter(v=>v.replaces_service_id).map(v=>v.replaces_service_id),[tickets[1].id]);
+});
+
+async function restoreWithExchange(t){
+ const f=await routeFixture(t),ids=routeUIScenario(f),id=ids.tower.placement,service=ids.ticket.service;
+ const participation=value=>f.change('placements',id,'set_participation',{key:'participation',participation:value,manual_route:true});
+ const current=()=>f.row('services',service);
+ const reviews=()=>f.model().sources.items.filter(v=>v.id.startsWith('ticket-follow-up-')&&v.state==='open');
+ const exchanges=()=>f.model().sources.reschedule_requests.filter(r=>r.state==='open');
+ f.write([participation('excluded')]);
+ assert.equal(current().route_disposition,'follow_up');
+ assert.equal(reviews().length,1);
+ const p=f.row('placements',id);
+ const change=f.write([participation('included'),...ticketTimeCommands(f.model().sources,p,shifted(p,20),[current()],
+  {['ticket_'+service]:'other'},[],{manualRoute:true})]).change;
+ assert.equal(exchanges().length,1);
+ return {f,ids,id,service,current,reviews,exchanges,participation,change};
+}
+
+for(const followUp of [true,false])test('restoring an unused ticket keeps a single exchange until refusal, follow up '+followUp,async t=>{
+ const {f,ids,reviews,exchanges,current,change}=await restoreWithExchange(t);
+ assert.equal(reviews().length,0);
+ f.write([f.change('reschedule_requests',change.request,'close_reschedule_request',{outcome:'exchange_unavailable',old_ticket_action:followUp})]);
+ assert.equal(exchanges().length,0);
+ assert.equal(reviews().length,Number(followUp));
+ assert.equal(current().state,'confirmed');
+ assert.equal(current().route_disposition,followUp?'follow_up':'unused');
+ assert.equal(f.row('items',f.row('needs',ids.ticketNeed.need).purchase_task_id).state,'open');
+});
+
+test('excluding again replaces the pending exchange with a reminder about the actual ticket',async t=>{
+ const {f,reviews,exchanges,current,participation}=await restoreWithExchange(t);
+ assert.equal(reviews().length,0);
+ f.write([participation('excluded')]);
+ assert.equal(current().state,'confirmed');
+ assert.equal(current().route_disposition,'follow_up');
+ assert.equal(exchanges().length,0);
+ assert.equal(reviews().length,1);
+});
+
+test('a ticket cancelled by the supplier during exchange needs a purchase, never another exchange',async t=>{
+ const {f,ids,service,reviews,exchanges,current,change}=await restoreWithExchange(t);
+ f.write([f.change('services',service,'set_service_state',{state:'cancelled'})]);
+ assert.equal(current().state,'cancelled');
+ assert.equal(reviews().length,0);
+ assert.equal(exchanges().length,0);
+ assert.equal(f.row('items',change.item).state,'done');
+ assert.equal(f.row('items',f.row('needs',ids.ticketNeed.need).purchase_task_id).state,'open');
+ assert.equal(f.model().sources.services.some(s=>s.replaces_service_id===service),false);
+});
+
+test('an unrelated new task preserves a reopened purchase with an existing valid ticket',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),original=ids.ticket.service;
+ const need=()=>f.row('needs',ids.ticketNeed.need);
+ f.write([f.change('services',original,'set_service_state',{state:'cancelled'})]);
+ const purchase=need().purchase_task_id;
+ assert.notEqual(purchase,ids.ticketTask.item);
+ const task=()=>f.row('items',purchase);
+ const set=state=>f.write([f.change('items',purchase,'set_task_state',{state})]);
+ const results=()=>f.model().sources.services.filter(v=>v.purchased_for_task_id===purchase);
+ assert.equal(task().state,'open');
+ set('done');
+ const [ticket]=results();
+ assert.equal(ticket.state,'confirmed');
+ set('open');
+ const opened=task();
+ const change=f.preview([{type:'create_item',key:'new',data:{kind:'task',title:'Проверить розетки в поезде'}}]);
+ assert.equal(change.preview.changes.some(c=>c.id===purchase),false);
+ f.apply(change);
+ assert.deepEqual(task(),opened);
+ assert.equal(task().state,'open');
+ assert.equal(need().purchase_task_id,purchase);
+ assert.equal(f.row('services',ticket.id).state,'confirmed');
+ set('done');
+ assert.deepEqual(results().map(v=>v.id),[ticket.id]);
+ assert.equal(f.model().derived.placements.find(d=>d.id===ids.tower.placement).readiness,'ready');
 });
 
 // Both new tickets take the title of the visit. The old ones still have their original terms.

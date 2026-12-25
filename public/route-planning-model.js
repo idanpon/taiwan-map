@@ -189,6 +189,9 @@ export function routeDateSource(s,placement,{fromCommon=false}={}){
  const selected=source?preferred:option;
  return {placement:source||placement,sourceVariant:options.findIndex(o=>o.id===selected.id)+1||null,sourceWorking:selected.id===working?.id};
 }
+export function isExcludedPlacement(model,p){
+ return p.participation==='excluded'||excludedRoutePlacements(model.sources,model.working).some(row=>row.id===p.id);
+}
 export function excludedRoutePlacements(s,working){
  const lastWorking=new Set(working?.restore_placement_ids);
  return excludedPlacementGroups(s).map(rows=>rows.find(p=>lastWorking.has(p.id))||

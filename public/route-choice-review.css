@@ -47,6 +47,7 @@
  padding:var(--ui-space-2) var(--ui-space-3);
  color:var(--ui-text);
 }
+.route-ticket-fit-answers>label:has(:disabled) { opacity:.5; cursor:default; }
 .route-ticket-fit-answers>label:has(:checked) { background:var(--ui-surface-selected); }
 .route-ticket-fit-answers>label:has(+label)::after {
  position:absolute;
@@ -62,7 +63,7 @@
  accent-color:var(--ui-accent);
 }
 @media(hover:hover) and (pointer:fine) {
- .route-ticket-fit-answers>label:hover { background-image:linear-gradient(var(--ui-hover-layer),var(--ui-hover-layer)); cursor:pointer; }
+ .route-ticket-fit-answers>label:has(:enabled):hover { background-image:linear-gradient(var(--ui-hover-layer),var(--ui-hover-layer)); cursor:pointer; }
 }
 .route-ticket-fit-actions { margin:0; }
 .route-ticket-fit-hint:empty { display:none; }

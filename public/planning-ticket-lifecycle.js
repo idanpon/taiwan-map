@@ -1,6 +1,6 @@
 import {plannedNights,bookedNights,nightLabel,nightRanges} from './planning-stay-nights.js';
 import {invalid,reference} from './planning-domain-common.js';
-import {activeNeedTargets,placementPurchase,purchaseContext,activePlacement,derivePreparation,live,matchTime,matchPlace} from './planning-readiness.js';
+import {activeNeedTargets,placementPurchase,purchaseContext,activePlacement,derivePreparation,live,matchTime,matchPlace,serviceState} from './planning-readiness.js';
 import {recordTicketFit,rememberedTicketFit} from './planning-ticket-reviews.js';
 
 const purchaseKinds={admission:'admission',transport:'transport',accommodation:'stay'};
@@ -38,6 +38,7 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
  const manualRoute=commands.some(c=>c.manual_route===true);
  const changedChoice=commands.some(c=>['choose_working','accept_decision','clear_working'].includes(c.type));
  const needCovered=(projection,needId)=>hasResult(projection.needs.find(n=>n.id===needId));
+ const exchangeable=service=>live(service)&&['confirmed','held'].includes(serviceState(service,now));
  const usableAt=(service,p)=>live(service)&&service.state==='confirmed'&&
   (rememberedTicketFit(s,p,service)===1&&matchTime(p,service,null)!=='mismatch'||rememberedTicketFit(s,p,service)!==0&&matchTime(p,service,null)==='match');
 
@@ -84,6 +85,11 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
   return service;
  }
 
+ const closeFollowUp=service=>{
+  for(const link of by('service_tasks','service_id',service.id)){
+   if(link.action==='review'&&link.task_id.startsWith('ticket-follow-up-'))complete(row('items',link.task_id));
+  }
+ };
  function oldTicketTask(service){
   const current=by('service_tasks','service_id',service.id).find(l=>l.action==='review'&&open(row('items',l.task_id)));
   if(current){service.route_disposition='follow_up';mark('services',service);return;}
@@ -127,17 +133,24 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
    const service=row('services',service_id);
    if(!service)continue;
    if(c.old_ticket_action)oldTicketTask(service);
-   else{service.route_disposition='unused';mark('services',service);}
+   else{closeFollowUp(service);service.route_disposition='unused';mark('services',service);}
   }
  }
 
  for(const request of s.reschedule_requests.filter(r=>live(r)&&r.state==='open'&&r.ticket_subjects_json)){
-  const affected=subjects(request);
+  const original=subjects(request);
   const p=row('placements',request.placement_id),task=row('items',request.task_id);
+  // An actual cancellation only takes this service out of a shared exchange.
+  const affected=original.filter(part=>!part.service_id||exchangeable(row('services',part.service_id)));
   if(!activePlacement(s,p)){close(request);continue;}
   const sufficient=affected.every(part=>part.service_id?usableAt(row('services',part.service_id),p)||
    s.services.some(v=>live(v)&&v.replaces_service_id===part.service_id&&usableAt(v,p)):false);
   if(sufficient){close(request);continue;}
+  if(affected.length!==original.length){
+   request.ticket_subjects_json=JSON.stringify(affected);
+   mark('reschedule_requests',request);
+   if(task)mark('items',task);
+  }
   if(completed.has(task?.id)){
    for(const part of affected){
     const previous=row('services',part.service_id);
@@ -211,9 +224,12 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
    continue;
   }
   if(covered){
-   if((task?.id.startsWith('ticket-purchase-')||scoped.some(l=>l.task_id===task?.id))&&!reopened.has(task.id))complete(task);
-   // A generated replacement is no longer needed when the original ticket works again.
+   // An explicit reopen keeps the ticket. An unrelated save must not undo the user's choice.
    const previous=before.needs.find(n=>n.id===need.id)?.purchase_task_id;
+   const becameCovered=previous!==task?.id||!needCovered(beforeReadiness,need.id);
+   if(becameCovered&&open(task)&&!reopened.has(task.id)&&
+      (task.id.startsWith('ticket-purchase-')||scoped.some(l=>l.task_id===task.id)))complete(task);
+   // A generated replacement is no longer needed when the original ticket works again.
    if(previous?.startsWith('ticket-purchase-')&&previous!==task?.id&&!by('task_documents','task_id',previous).length&&
       !reopened.has(previous))complete(row('items',previous));
   }
@@ -280,25 +296,24 @@ export function reconcileTickets({sources:s,before,ids,trip,audit,mark,now,creat
   const title=whole?'Отменить бронь':(remaining.length===1?'Убрать из брони ночь ':'Убрать из брони ночи ')+nightRanges(remaining).map(nightLabel).join(', ');
   if(task.title!==title){task.title=title.slice(0,300);mark('items',task);}
  }
+ const openExchangeTickets=source=>new Set(source.reschedule_requests.filter(r=>live(r)&&r.state==='open')
+  .flatMap(subjects).map(part=>part.service_id).filter(Boolean));
+ const exchanging=openExchangeTickets(s),previouslyExchanging=openExchangeTickets(before);
+ const detachedByChoice=commands.some(c=>['archive_item','archive_placement','set_participation','set_route_state'].includes(c.type));
  for(const service of s.services.filter(v=>live(v)&&v.kind!=='stay')){
-  if(!['confirmed','held'].includes(service.state)){
-   if(service.route_disposition){
+  const current=projected.services.find(v=>v.id===service.id);
+  const inExchange=exchanging.has(service.id);
+  // A supplier result, an actual use or an active exchange supersedes the generated follow-up.
+  if(!exchangeable(service)||inUse(current)||inExchange){
+   if(service.route_disposition&&(!inExchange||service.route_disposition==='follow_up')){
     service.route_disposition=null;mark('services',service);
-    for(const link of by('service_tasks','service_id',service.id))if(link.task_id.startsWith('ticket-follow-up-'))complete(row('items',link.task_id));
+    closeFollowUp(service);
    }
    continue;
   }
-  const current=projected.services.find(v=>v.id===service.id);
-  if(inUse(current)&&service.route_disposition){
-   service.route_disposition=null;mark('services',service);
-   for(const link of by('service_tasks','service_id',service.id).filter(l=>l.action==='review')){
-    if(link.task_id.startsWith('ticket-follow-up-'))complete(row('items',link.task_id));
-   }
-  }else if(!inUse(current)&&!service.route_disposition){
-   const inExchange=s.reschedule_requests.some(r=>live(r)&&r.state==='open'&&subjects(r).some(part=>part.service_id===service.id));
-   const detachedByChoice=commands.some(c=>['archive_item','archive_placement','set_participation','set_route_state'].includes(c.type));
+  if(!service.route_disposition){
    const lostUse=(service.purchased_for_task_id||manualRoute||changedChoice||detachedByChoice)&&inUse(beforeReadiness.services.find(v=>v.id===service.id));
-   if(!inExchange&&(lostUse||purchased.has(service.id)))oldTicketTask(service);
+   if(lostUse||purchased.has(service.id)||previouslyExchanging.has(service.id))oldTicketTask(service);
   }
   if(service.route_disposition==='follow_up'&&by('service_tasks','service_id',service.id).some(l=>completed.has(l.task_id))){
    service.route_disposition='unused';mark('services',service);

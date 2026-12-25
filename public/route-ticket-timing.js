@@ -1,7 +1,8 @@
 import {rememberedTicketFit} from './planning-ticket-reviews.js';
 import {ticketsForTimeReview,purchasesForTimeReview,changesTicketTime} from './planning-schedule-commands.js';
+import {matchTime} from './planning-readiness.js';
 import {compactWhen} from './route-time.js';
-import {labelFor} from './planning-presentation.js';
+import {labelFor,parseJson} from './planning-presentation.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {form,select,values} from './route-planning-forms.js';
 import {ticketFitReview} from './route-ticket-review.js';
@@ -24,6 +25,11 @@ export function ticketTimeCommands(s,p,slot,tickets,answers,purchases=[],{placem
   ...(ticketChoices.length?{ticket_choices:ticketChoices}:{}),...(purchaseChoices.length?{purchase_choices:purchaseChoices}:{})}];
 }
 
+function ticketRestriction(ticket){
+ const {min_duration_minutes:min,max_duration_minutes:max}=parseJson(ticket.terms_json);
+ return [compactWhen(ticket,{year:true}),min!=null?'от '+min+' мин':'',max!=null?'до '+max+' мин':''].filter(Boolean).join(' · ');
+}
+
 export function ticketTimeReviewFields(model,p,slot){
  if(!changesTicketTime(p,slot))return null;
  const tickets=ticketsForTimeReview(model.sources,p,model.evaluated_at??Date.now());
@@ -34,7 +40,9 @@ export function ticketTimeReviewFields(model,p,slot){
    const remembered=rememberedTicketFit(model.sources,next,ticket);
    const name=labelFor(model.sources,'service',ticket.id);
    const outside=ticket.route_disposition==='unused'?'Оставлен без использования':ticket.route_disposition?'Вне маршрута':'';
+   const conflict=matchTime(next,ticket,null)==='mismatch';
    return ticketFitReview({id:ticket.id,title:[name,outside].filter(Boolean).join(' · '),ticketWhen:compactWhen(next,{year:true}),
+    restriction:conflict?ticketRestriction(ticket):'',
     name:'ticket_'+ticket.id,ticketId:ticket.id,answer:remembered===null?'':remembered?'fits':'other',remembered:remembered!==null});
   }).join('')+
   purchases.map(task=>select('purchase_'+task.id,task.title,{'':'Выберите…',fits:'Вложения подходят',other:'Вложения на другое время'})).join('');
@@ -48,7 +56,7 @@ export function initTicketTimeReview(f){
   const field=event.target;
   if(!field.matches('input[name^="ticket_"]'))return;
   field.closest('.route-ticket-fit').querySelector('[data-ticket-fit-hint]').textContent=
-   field.value==='other'?'Для рабочего маршрута появится задача на изменение билета':'';
+   field.value==='other'?'Если понадобится обмен, в «Подготовке» появится задача.':'';
  });
  f.addEventListener('click',event=>{
   const button=event.target.closest('[data-route-action="recheck-ticket"]');

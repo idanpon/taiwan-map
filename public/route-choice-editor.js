@@ -1,7 +1,7 @@
 import {escapeHtml as esc} from './client-runtime.js';
 import {compactWhen} from './route-time.js';
 import {btn} from './route-planning-view.js';
-import {byId,activeRows,choiceContents,itineraryOrder,instantInput,localInput,slotInput,routeDateSource} from './route-planning-model.js';
+import {byId,activeRows,choiceContents,itineraryOrder,instantInput,localInput,slotInput,routeDateSource,isExcludedPlacement} from './route-planning-model.js';
 import {routeOptionName,routeOptions} from './planning-presentation.js';
 import {itemAppearance,routeIssueList} from './route-ui.js';
 import {input,form,values,check,formPreview} from './route-planning-forms.js';
@@ -61,7 +61,8 @@ export function createRouteChoiceEditor({getModel,show,showForm,stage,getViewedO
   const timeChanged=fields=>fields.day!==from[0]||fields.start!==from[1]||Number(fields.duration)!==duration;
   let currentContext,chosen=new Set(),selectionKey='',selectionInitialized=false,added=false,detach=false,detachSet=false,create=false,all=Boolean(common);
   const dateSource=sourceVariant?`<p class="route-caption">Дата и время из ${sourceWorking?'рабочего ':''}варианта ${sourceVariant}</p>`:'';
-  const renderFields=`${dateSource}<div class="form-columns">${input('day','Дата',from[0]||p.date_start,'date')}${input('start','Начало',from[1]||'09:00','text','inputmode="numeric" placeholder="ЧЧ:ММ" required')}</div>
+  const excluded=mode==='move'&&isExcludedPlacement(model,p)?'<p class="route-caption">После изменения времени пункт останется вне маршрута.</p>':'';
+  const renderFields=`${excluded}${dateSource}<div class="form-columns">${input('day','Дата',from[0]||p.date_start,'date')}${input('start','Начало',from[1]||'09:00','text','inputmode="numeric" placeholder="ЧЧ:ММ" required')}</div>
    ${input('duration','Длительность, мин',duration,'number','min="1" max="1440" required')}
    ${item.kind==='transport'?'<p class="route-caption" data-transport-time hidden></p>':''}
    <div class="route-time-preview"><p class="route-caption" data-time-pending role="status" hidden>Укажите дату, время и длительность</p>

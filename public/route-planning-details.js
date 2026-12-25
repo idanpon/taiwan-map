@@ -8,7 +8,7 @@ import {preparationRelations,preparationStates} from './route-preparation-view.j
 import {routeIcon as icon,routeIssueList,pill,pills,statePill,readinessPill,itemAppearance,placeAppearance,disclosure} from './route-ui.js';
 import {softRow} from './soft-row.js';
 import {escapeHtml as esc} from './client-runtime.js';
-import {byId,activeRows,placementPreparation,bookingServices,ticketRequirements,excludedRoutePlacements} from './route-planning-model.js';
+import {byId,activeRows,placementPreparation,bookingServices,ticketRequirements,isExcludedPlacement} from './route-planning-model.js';
 import {purchaseKind,purchaseTask,variantPurchase,showPurchaseReceipt,purchaseTitle,purchasesForTask,assignedPurchase,returnableTicket} from './route-purchase.js';
 import {attachmentBindings} from './route-attachments.js';
 import {activePlacement,live,matchTime} from './planning-readiness.js';
@@ -225,7 +225,7 @@ function detailBody(model,type,id,allowed){
    return softRow({title:placeText(s,l)||'Место уточняется',meta,icon:icon('visit'),action,staticRow:true});
   };
   const choice=byId(s,'decisions',item.route_owner_decision_id),openChoice=choice&&choice.resolution!=='accepted'&&routeOptions(s,choice.id).length>1;
-  const excluded=row.participation==='excluded'||excludedRoutePlacements(s,model.working).some(p=>p.id===id);
+  const excluded=isExcludedPlacement(model,row);
   const setting=(action,label)=>btn(action,id,label,'soft');
   const placementActions=excluded?setting('include-placement','Вернуть в маршрут'):
    openChoice?setting('copy-route-placement','Добавить в другие варианты')+setting('remove-route-placement','Убрать из варианта'):
@@ -233,7 +233,8 @@ function detailBody(model,type,id,allowed){
   const grid=html=>allowed?'<div class="route-item-settings-grid">'+html+'</div>':'';
   const timing=grid(setting('time-constraint','Добавить условие времени')+setting('time-link','Связать время пунктов'));
   const settings=allowed&&!['done','cancelled'].includes(item.state)?disclosure('Настройки пункта',grid(placementActions)):'';
-  return {title:item.title,reminder,html:(ticketNeeds.size&&status!=='needs_review'?'':readinessPill(status))+`<p class="route-detail-time">${icon('clock')}${esc(item.kind==='stay'?'По плану · '+(nightRanges(plannedNights(row)).map(nightLabel).join(', ')||'Даты не указаны'):compactWhen(row,{year:true,transport}))}</p>`+(transport?transportFacts(item):'')+description(item)+(item.kind==='stay'?'<p class="route-caption">Даты проживания меняются в карточке</p>':'')+`<div class="route-actions">${allowed?btn('edit-slot',id,item.kind==='stay'?'Изменить даты':'Изменить время','soft'):''}${allowed&&!openChoice&&!excluded&&item.kind==='visit'?btn('route-state',id,'Отметить посещение','soft'):''}${allowed?btn('edit-item',item.id,'Изменить запись'):''}</div>`+
+  const exclusion=excluded?`<p class="route-caption">Пункт исключён из маршрута.${settings?' Чтобы вернуть его, откройте «Настройки пункта».':''}</p>`:'';
+  return {title:item.title,reminder,html:exclusion+(ticketNeeds.size&&status!=='needs_review'?'':readinessPill(status))+`<p class="route-detail-time">${icon('clock')}${esc(item.kind==='stay'?'По плану · '+(nightRanges(plannedNights(row)).map(nightLabel).join(', ')||'Даты не указаны'):compactWhen(row,{year:true,transport}))}</p>`+(transport?transportFacts(item):'')+description(item)+(item.kind==='stay'?'<p class="route-caption">Даты проживания меняются в карточке</p>':'')+`<div class="route-actions">${allowed?btn('edit-slot',id,item.kind==='stay'?'Изменить даты':'Изменить время','soft'):''}${allowed&&!openChoice&&!excluded&&item.kind==='visit'?btn('route-state',id,'Отметить посещение','soft'):''}${allowed?btn('edit-item',item.id,'Изменить запись'):''}</div>`+
    (item.kind==='stay'?supplierDates(services)+lodgingCoverage(id,needs):'')+preparationSection(row,prep,{ticketNeeds})+preparationRelations(model,item.id,allowed)+
    (places.length?section('Места',`<div class="ui-soft-list">${places.map(placeRow).join('')}</div>`):'')+(allowed?btn('link-place',id,'Связать место'):'')+
    visibleRelated+
