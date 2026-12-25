@@ -7,7 +7,7 @@ import { proposalSchema, parse } from './assistant-schema.mjs';
 import { planningModel,readSources } from './planning-domain-store.mjs';
 import { readModel3,createChangeset,getChangeset,updateChangeset,previewChangeset,applyChangeset } from './planning-command-service.mjs';
 import { acknowledgementGroups } from '../public/planning-acknowledgements.js';
-import { presentChanges,sourceLabels,issueText,issueRefs,previewBackground } from '../public/planning-presentation.js';
+import { presentChanges,sourceLabels,issueText,issueRefs,blockingFirst,previewBackground } from '../public/planning-presentation.js';
 
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const event=(db,user,id,action,payload)=>run(db,'INSERT INTO assistant_events VALUES(?,?,?,?,?,?)',crypto.randomUUID(),id,user.id,action,JSON.stringify(payload),Date.now());
@@ -108,17 +108,23 @@ export function previewProposal(db,user,id,version){
       for(const c of domain.changes){const rows=finalSources[c.collection],index=rows.findIndex(r=>r.id===c.id);if(index<0)rows.push(c.after);else rows[index]=c.after;}
       const labels=sourceLabels(finalSources);
       const describe=issue=>{
+        if(issue.code.startsWith('NEED_')&&issue.refs?.need_id){
+          const need=finalSources.needs.find(n=>n.id===issue.refs.need_id);
+          const title=labels[issue.refs.placement_id]||labels[issue.refs.need_id];
+          return [title,issueText(issue,need?.kind)].filter(Boolean).join(' · ');
+        }
         if(!['TRANSITION_ESTIMATE','TRANSITION_BUFFER_SHORT','SCHEDULE_OVERLAP','STAY_NIGHT_OVERLAP','TICKET_REVIEW_REQUIRED','PIN_MISMATCH'].includes(issue.code))return issueText(issue);
-        const path=issueRefs(issue).map(ref=>labels[ref.id]).filter(Boolean).join(' → ');
+        const path=issueRefs(issue,finalSources).map(ref=>labels[ref.id]).filter(Boolean).join(' → ');
         return [path,issueText(issue)].filter(Boolean).join(' · ');
       };
       const required=new Set(domain.allowed_acknowledgements),isBackground=previewBackground(domain);
       const other_warnings=[],route_warnings=[];
-      for(const issue of domain.issues){
+      const ordered=blockingFirst(domain.issues);
+      for(const issue of ordered){
         if(required.has(issue.key))continue;
         (isBackground(issue)?route_warnings:other_warnings).push(describe(issue));
       }
-      const preview={proposal_id:id,version,confirmation_token,changes:presentChanges(domain.changes,finalSources),labels,warnings:domain.issues.map(describe),uncertainties:payload.uncertainties,
+      const preview={proposal_id:id,version,confirmation_token,changes:presentChanges(domain.changes,finalSources),labels,warnings:ordered.map(describe),uncertainties:payload.uncertainties,
         acknowledgement_groups:acknowledgementGroups(domain,finalSources),
         other_warnings,route_warnings,
         visibility:'Маршрут, подготовка, брони и документы доступны участникам поездки.',prepared_at:Date.now(),can_apply:domain.can_apply,acknowledgements:domain.allowed_acknowledgements.map(key=>({key,label:issueText(domain.issues.find(i=>i.key===key)||{code:key})})),

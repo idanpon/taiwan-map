@@ -403,11 +403,12 @@ export function registry(model){
   '<p class="muted">Билетов и броней пока нет.</p>';
 }
 
-export function detail(model,type,id,allowed){
+export function detail(model,type,id,allowed,{preview=false}={}){
  const card=detailBody(model,type,id,allowed),s=model.sources;
  const item=type==='item'?byId(s,'items',id):type==='placement'?byId(s,'items',byId(s,'placements',id)?.item_id):type==='decision'?byId(s,'items',id):null;
  const names={'variant-purchase':['ticket','Подготовка','accent'],purchase:['ticket','Покупка','accent'],'placement-preparation':['ticket','Подготовка пункта','neutral'],need:['clipboard-check','Подготовка','neutral'],booking:['ticket','Бронь','accent'],service:['ticket','Билет / бронь','accent'],document:['file','Вложения','accent'],option:['decision','Вариант участка','decision'],deadline:['clock','Срок','neutral']},[symbol,label,tone]=names[type]||['clipboard-check','Подготовка','neutral'];
  card.appearance=item?itemAppearance(s,item,type==='placement'?byId(s,'placements',id):null):{icon:icon(symbol),label,tone};
- card.html=card.html.replaceAll('<section data-route-reminder></section>',disclosure('Мои напоминания','<section data-route-reminder></section>'));
+ const slot='<section data-route-reminder></section>';
+ card.html=card.html.replaceAll(slot,!preview&&card.reminder?disclosure('Мои напоминания',slot):'');
  return card;
 }

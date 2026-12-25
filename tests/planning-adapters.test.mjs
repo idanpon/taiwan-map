@@ -135,7 +135,7 @@ test('one visible acknowledgement covers the same two night effects as the route
  const later=a.preview([f.change('placements',ids.walk.placement,'upsert_placement',
   {data:{starts_at:'2035-01-04T05:10:00.000Z',ends_at:'2035-01-04T06:10:00.000Z'}})]).preview;
  assert.equal(later.can_apply,false);
- assert.match(later.other_warnings.join(' '),/Обед перед прогулкой.*Прогулка по Синьи.*пересекаются/);
+ assert.match(later.other_warnings[0],/Обед перед прогулкой.*Прогулка по Синьи.*пересекаются/);
  assert.doesNotMatch(later.other_warnings.join(' '),/Даты проживания/);
  assert.match(later.route_warnings.join(' '),/Даты проживания/);
 });

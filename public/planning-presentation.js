@@ -62,12 +62,22 @@ export function isStayBookingMismatch(issue){
  const constraint=issue.values?.constraint;
  return issue.code==='PIN_MISMATCH'&&constraint?.stay&&constraint.type==='service'&&constraint.kind==='date_range';
 }
-export function issueText(issue){
+export function issueText(issue,needKind){
+ if(needKind==='accommodation'){
+  if(issue.code==='NEED_MISSING')return 'Нужна бронь';
+  if(issue.code==='NEED_PARTIAL')return 'Бронь покрывает проживание лишь частично';
+ }
+ if(needKind==='transport'||needKind==='admission'){
+  if(issue.code==='NEED_MISSING')return 'Нужны билеты';
+  if(issue.code==='NEED_PARTIAL')return 'Не хватает билетов';
+  if(issue.code==='NEED_MISMATCH')return 'Билет не подходит для этого пункта';
+ }
  if(isStayBookingMismatch(issue))return 'Даты проживания отличаются от дат брони';
  const v=issue.values||{},title=issueTitles[issue.code]||issue.message||'Требуется проверка связи';
  if(issue.code==='GROUP_FIXED_ANCHOR'&&v.constraint_ids?.some(id=>id.startsWith('service:')))
   return 'Время ограничено условиями билета или брони. Перенесите этот пункт отдельно.';
  const facts=[];
+ if(issue.code==='STAY_NIGHT_OVERLAP'&&v.nights?.length)facts.push(nightRanges(v.nights).map(nightLabel).join(', '));
  if(v.shortfall_minutes!=null)facts.push(`не хватает ${Math.ceil(v.shortfall_minutes)} мин`);
  if(v.required_minutes!=null)facts.push(`нужно ${v.required_minutes} мин`);
  if(v.overlap_minutes!=null)facts.push(`пересечение ${Math.ceil(v.overlap_minutes)} мин`);
@@ -89,7 +99,14 @@ export function previewBackground(preview){
   (!issueRefs(i).some(r=>affected.has(r.id))&&existing.has(JSON.stringify(i)))
  );
 }
-export function issueRefs(issue){
+export function blockingFirst(issues){
+ return issues.some(i=>i.blocking)?issues.toSorted((a,b)=>Number(!!b.blocking)-Number(!!a.blocking)):issues;
+}
+export function issueRefs(issue,s){
+ if(issue.code==='STAY_NIGHT_OVERLAP'&&Array.isArray(issue.refs)&&s?.placements){
+  const firstDay=ref=>s.placements.find(p=>p.id===ref.id)?.date_start||'';
+  return issue.refs.toSorted((a,b)=>firstDay(a).localeCompare(firstDay(b))||labelFor(s,a.type,a.id).localeCompare(labelFor(s,b.type,b.id),'ru'));
+ }
  if(Array.isArray(issue.refs))return issue.refs;
  return Object.entries(issue.refs||{}).flatMap(([key,id])=>key.endsWith('_id')&&typeof id==='string'?[{type:key.slice(0,-3),id}]:[]);
 }

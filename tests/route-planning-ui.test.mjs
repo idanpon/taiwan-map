@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {routeFixture,ref} from './route-ui-fixture.mjs';
 import {extendedStayScenario,manualRouteDemoScenario,routeUIScenario} from './route-ui-scenario.mjs';
 import {submitRouteChange} from '../public/route-planning-ui.js';
-import {routeHtml,placementCard,preparationHtml,excludedList} from '../public/route-planning-view.js';
+import {routeHtml,placementCard,preparationHtml,excludedList,issuesHtml} from '../public/route-planning-view.js';
 import {stayPlan} from '../public/route-stay-editor.js';
 import {detail,registry} from '../public/route-planning-details.js';
 import {ticketTimeReviewFields,ticketTimeCommands} from '../public/route-ticket-timing.js';
@@ -603,6 +603,10 @@ test('real route cards derive readiness, calendar nights and comparison without 
  assert.match(detail(m,'placement',ids.hotel.placement,true).html,/Условия времени/);
  for(const [type,id] of [['item',ids.hotelTask.item],['need',ids.hotelNeed.need],['booking',ids.hotelBooking.booking],['service',ids.hotelService.service],['decision',ids.decision.decision],['option',ids.early.option],['deadline',ids.cancelDeadline.link]])assert.doesNotThrow(()=>detail(m,type,id,true));
  assert.doesNotMatch(detail(m,'placement',ids.tower.placement,false).html,/data-route-action="edit-slot"/);
+ for(const editor of [false,true]){
+  assert.match(detail(m,'placement',ids.tower.placement,editor).html,/Мои напоминания/);
+  assert.doesNotMatch(detail(m,'placement',ids.tower.placement,editor,{preview:true}).html,/Мои напоминания|data-route-reminder/);
+ }
  assert.equal(preparationRows(m,{state:'active'}).length,1);assert.equal(preparationRows(m,{mode:'linked_day',day:'2035-01-05',state:'active'}).length,1);assert.equal(preparationRows(m,{mode:'scheduled_day',day:'2035-01-05',state:'active'}).length,0);
  assert.match(planningPlaceSummary(m,'taipei-101',escapeHtml),/#placement=/);
 });
@@ -1216,4 +1220,15 @@ test('one place for service status and one owner for each route action',async t=
   assert.ok(html.indexOf(action)>html.indexOf(action==='new-need'?'Подготовка':action==='new-route-choice'?'Настройки пункта':'Время и дорога'));
   assert.ok(!detail(m,'placement',ids.walk.placement,false).html.includes('data-route-action="'+action+'"'));
  }
+});
+
+test('a blocking stay conflict leads with all affected nights and links in check-in order',()=>{
+ const s={items:[{id:'a',kind:'stay',title:'Первый отель'},{id:'b',kind:'stay',title:'Второй отель'}],
+  placements:[{id:'second',item_id:'b',date_start:'2035-01-07'},{id:'first',item_id:'a',date_start:'2035-01-04'}]};
+ const refs=[{type:'placement',id:'second'},{type:'placement',id:'first'}];
+ const issues=[{code:'NEED_MISSING'},{code:'STAY_NIGHT_OVERLAP',blocking:true,refs,values:{nights:['2035-01-07','2035-01-08','2035-01-11']}}];
+ const html=issuesHtml(issues,s);
+ assert.match(html,/^<div class="route-issue" data-blocking="true"/);
+ assert.match(html,/7–9 января, 11–12 января.*Первый отель.*Второй отель/s);
+ assert.equal(issues[0].code,'NEED_MISSING');assert.equal(refs[0].id,'second');
 });

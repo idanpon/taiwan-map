@@ -167,6 +167,14 @@ export function mountAssistant(root,call,{onApplied=()=>{},openLink}={}){
     if(details?.changes){
       const labels=details.labels||proposal.preview?.labels||{};
       if(proposal.preview?.reasons?.length){const reasons=node('ul');for(const reason of proposal.preview.reasons)reasons.append(node('li',reason.reason));root.append(reasons);}
+      function showWarnings(){
+        const warnings=[...(ready&&details.other_warnings||details.warnings||[]),...(proposal.preview?.uncertainties||[])];
+        if(!warnings.length)return;
+        const list=node('ul',undefined,'assistant-warning');
+        for(const warning of warnings)list.append(node('li',typeof warning==='string'?warning:format(warning)));
+        root.append(node('h3','Нужно учесть'),list);
+      }
+      if(blocked)showWarnings();
       for(const raw of details.changes){
         const change=route?routeChangeFields(raw,null,labels):raw;
         if(route&&!change.fields.length)continue;
@@ -196,8 +204,7 @@ export function mountAssistant(root,call,{onApplied=()=>{},openLink}={}){
         root.append(item);
       }
       if(!details.changes.length)root.append(node('p','Новых изменений нет.'));
-      const warnings=[...(ready&&details.other_warnings||details.warnings||[]),...(proposal.preview?.uncertainties||[])];
-      if(warnings.length){const list=node('ul',undefined,'assistant-warning');for(const warning of warnings)list.append(node('li',typeof warning==='string'?warning:format(warning)));root.append(node('h3','Нужно учесть'),list);}
+      if(!blocked)showWarnings();
       if(ready&&details.route_warnings?.length){
         const fold=node('details'),list=node('ul');
         for(const text of details.route_warnings)list.append(node('li',text));

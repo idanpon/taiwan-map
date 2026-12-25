@@ -13,7 +13,7 @@ import {decisionActive} from './planning-scopes.js';
 import {byId,viewedModel,preparationRows,calendarDeadlines,calendarFacts,placementPreparation,placementScheduleIssues,bookingServices,ticketRequirements,routeDayGroups,groupRouteEntries,routeDateSource} from './route-planning-model.js';
 import {softRow} from './soft-row.js';
 import {transportCaption} from './route-transport.js';
-import {readinessLabels,serviceStateLabels,labelFor,repeatedServiceTitle,issueText,issueRefs,routeDecisionTitle,routeOptionName} from './planning-presentation.js';
+import {readinessLabels,serviceStateLabels,labelFor,repeatedServiceTitle,issueText,issueRefs,blockingFirst,routeDecisionTitle,routeOptionName} from './planning-presentation.js';
 export const btn=actionButton;
 export const link=(type,id,label)=>btn('open',type+':'+id,esc(label));
 export function excludedList(s,rows,allowed){
@@ -30,14 +30,13 @@ export function excludedList(s,rows,allowed){
 export const section=(title,html)=>`<section class="route-section"><h3>${esc(title)}</h3>${html}</section>`;
 export function issuesHtml(issues,s,current=null){
  const symbols={placement:'visit',item:'clipboard-check',service:'ticket',booking:'ticket',decision:'decision',option:'decision',need:'clipboard-check'};
- return issues.map(issue=>{
-  const refs=issueRefs(issue);
+ return blockingFirst(issues).map(issue=>{
+  const refs=issueRefs(issue,s);
   const need=refs.find(r=>r.type==='need'),target=refs.find(r=>r.type==='placement');
   const kind=need&&target&&byId(s,'needs',need.id)?.kind;
-  const lodging=kind==='accommodation',ticket=kind==='transport'||kind==='admission';
+  const lodging=kind==='accommodation';
   const duplicate=lodging&&labelFor(s,'need',need.id)===labelFor(s,'placement',target.id);
-  const message=lodging&&({NEED_MISSING:'Нужна бронь',NEED_PARTIAL:'Бронь покрывает проживание лишь частично'})[issue.code]||
-   ticket&&({NEED_MISSING:'Нужны билеты',NEED_PARTIAL:'Не хватает билетов',NEED_MISMATCH:'Билет не подходит для этого пункта'})[issue.code]||issueText(issue);
+  const message=issueText(issue,kind);
   const links=refs.filter(r=>!current||r.type!==current.type||r.id!==current.id).map(r=>{
    const title=duplicate&&r===need?'Подготовка':labelFor(s,r.type,r.id);
    const stay=r.type==='placement'&&byId(s,'items',byId(s,'placements',r.id)?.item_id)?.kind==='stay';
