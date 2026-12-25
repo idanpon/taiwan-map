@@ -6,7 +6,7 @@ standalone ES module, module worker, stylesheet and licence are vendored under
 `public/vendor/maplibre-6.15.0/` (the modules use `.js` extensions for the
 existing static server's JavaScript MIME type). `manifest.json` records their
 SHA-256 hashes; Pages refuses to build if they differ. There is no Leaflet,
-bridge, CDN script, runtime `latest`, extra API or tile server.
+bridge, CDN script or runtime `latest`. The closed test stand uses a restricted route on its existing API to deliver the primary assets.
 
 `public/map-config.js` contains the Bright/Fiord URLs, same-origin worker path,
 OSM reserve URL and failure thresholds. Provider styles are used unchanged.
@@ -97,6 +97,24 @@ and the filters scroll independently. Dimensions live in the page until
 reload. At widths up to 1000 px, the list and filters share one scroll area
 and the dividers are hidden.
 
+## OpenFreeMap on the closed test stand
+
+[Trial on the test stand](../specs/2026-12-26-test-basemap.md). After login,
+`TAIWAN_CONFIG.testStand` selects the same-origin `/api/basemap/` path.
+The map controller changes the address at fetch time, including style,
+TileJSON, vector and relief tiles, glyphs, sprites and manual retry. Styles,
+attribution and normal failure detection stay intact. Production and Pages
+still contact OpenFreeMap directly. Standard OSM stays independent and direct.
+
+The endpoint is only enabled under `TEST_STAND` and checks the existing session.
+It accepts GET for known Bright/Fiord asset paths at a fixed HTTPS host.
+There are no redirects, forwarded credentials, arbitrary targets or prefetch.
+The response is limited to 4 MiB and 7 seconds. Cached map files are private
+to the browser, capped at one day and the remaining upstream lifetime.
+Traffic for requested primary assets now passes through the test VPS.
+When a provider style changes, check the resource paths and MIME types in
+`src/test-basemap.mjs` before widening any rule.
+
 ## Failure decisions
 
 `basemap.js` observes actual Style, Source (TileJSON) and Tile requests with a
@@ -122,7 +140,9 @@ the style; a later failure returns to the reserve. A five-second button
 cooldown prevents rapid duplicate attempts; it performs no network polling.
 If the reserve also fails, show the error/list action and stop switching.
 
-OSM remains light under a dark interface. Theme changes in reserve mode only
+The floating notice combines “Резервная карта” and “Повторить” in one row.
+The shared compact action keeps its 44 px touch target. Offline and total
+failure states retain the separate list action. OSM remains light under a dark interface. Theme changes in reserve mode only
 update the saved theme; a successful restoration uses the selected Bright or
 Fiord. No offline-area downloads, cache bypass, background OSM prefetch or
 extra rendering engine are provided.

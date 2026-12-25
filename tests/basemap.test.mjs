@@ -14,7 +14,7 @@ function fakeClock(){
   }now=target;await flush();
  }};
 }
-function fixture(){
+function fixture(config=mapConfiguration){
  const clock=fakeClock(),protocols=new Map(),requests=[],states=[],styles=[];
  const env={connected:true,shown:true,online(){return this.connected},visible(){return this.shown},subscribe(fn){this.change=fn;return()=>{}}};
  const camera={center:{lng:121.54,lat:25.04},zoom:13,bearing:12,pitch:15,padding:{top:1,bottom:2,left:3,right:4}};
@@ -27,6 +27,7 @@ function fixture(){
  }};
  const fetcher=async(url,options)=>{
   requests.push({url,options});const u=new URL(url);
+  if(config.primaryRelay&&url.startsWith(config.primaryRelay))u.pathname='/'+url.slice(config.primaryRelay.length);
   if(flags.hang)return new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true}));
   if((u.pathname.includes('/styles/')&&flags.root)||(u.pathname==='/planet'&&flags.metadata)||(u.pathname.endsWith('.pbf')&&flags.tiles)||(u.hostname==='tile.openstreetmap.org'&&flags.reserve)||(u.hostname!=='tiles.openfreemap.org'&&u.hostname!=='tile.openstreetmap.org'&&flags.origin))throw new TypeError('Network unavailable');
   const data=u.pathname.includes('/styles/')?style:u.pathname==='/planet'?{tiles:['https://tiles.openfreemap.org/tiles/{z}/{x}/{y}.pbf'],maxzoom:14}:new Uint8Array([1,2,3]);
@@ -37,7 +38,7 @@ function fixture(){
   if(transformed.url===url)return fetcher(url,{});
   return protocols.get('taiwan-basemap')({url:transformed.url,type:dataType},new AbortController());
  }
- controller=createBasemapController({map,lib,theme:'light',onState:s=>states.push(s),environment:env,clock,fetcher});
+ controller=createBasemapController({map,lib,config,theme:'light',onState:s=>states.push(s),environment:env,clock,fetcher});
  return {controller,clock,env,flags,states,styles,requests,load,async start(){controller.start();await flush()},async healthy(){await this.start();await load('https://tiles.openfreemap.org/tiles/13/6860/3500.pbf')},async failTiles(){flags.tiles=true;for(let i=0;i<4;i++)await load('https://tiles.openfreemap.org/tiles/13/6860/'+(3501+i)+'.pbf').catch(()=>{});await clock.advance(4100)}};
 }
 test('normal map requests do not load or probe the reserve and retain cache headers and web Referer policy',async()=>{
@@ -105,4 +106,30 @@ test('initial TileJSON failure receives bounded style retries before reserve, ev
 test('requests that never respond time out, sample the provider again and reach a bounded loading decision',async()=>{
  const f=fixture();f.flags.hang=true;await f.start();await f.clock.advance(17500);f.flags.hang=false;await f.clock.advance(1000);
  assert.equal(f.controller.provider,'fallback');assert.equal(f.styles.filter(s=>typeof s==='string').length,2);f.controller.dispose();
+});
+test('stand routes auxiliary resources, map requests and manual recovery through the session without changing OSM',async()=>{
+ const primaryRelay='https://example.test/api/basemap/';
+ const f=fixture({...mapConfiguration,primaryRelay});
+ await f.healthy();
+ for(const r of f.requests){
+  assert.ok(r.url.startsWith(primaryRelay));
+  assert.equal(r.options.credentials,'same-origin');
+ }
+ for(const [type,asset] of [['Glyphs','fonts/Noto%20Sans%20Regular/0-255.pbf'],['SpriteImage','sprites/ofm_f384/ofm.png'],['SpriteJSON','sprites/ofm_f384/ofm.json']]){
+  assert.deepEqual(f.controller.transformRequest('https://tiles.openfreemap.org/'+asset,type),{url:primaryRelay+asset,credentials:'same-origin'});
+ }
+ await f.failTiles();
+ assert.equal(f.controller.provider,'fallback');
+ const osm='https://tile.openstreetmap.org/6/53/27.png';
+ await f.load(osm);
+ assert.equal(f.requests.at(-1).url,osm);
+ assert.equal(f.requests.at(-1).options.credentials,'omit');
+ f.flags.tiles=false;
+ assert.equal(await f.controller.retry(),true);
+ assert.equal(f.controller.provider,'primary');
+ for(const r of f.requests.slice(-3)){
+  assert.ok(r.url.startsWith(primaryRelay));
+  assert.equal(r.options.credentials,'same-origin');
+ }
+ f.controller.dispose();
 });

@@ -1,4 +1,5 @@
 import { seed } from './seed.mjs';
+import { testBasemap } from './test-basemap.mjs';
 import { handleCatalog } from './catalog.mjs';
 import { handleStatuses } from './statuses.mjs';
 import { handlePlaceState } from './place-state.mjs';
@@ -60,6 +61,7 @@ async function handleApi(request, env, context = {}) {
     }
     const user = await session(request, db, env);
     if (!user) fail(401, 'Войдите, чтобы открыть карту.');
+    if (env.TEST_STAND && path.startsWith('/api/basemap/')) return await testBasemap(request);
     if (path === '/api/logout' && request.method === 'POST') {
       const token = sessionToken(request, env);
       if (token) await stmt(db, 'DELETE FROM sessions WHERE token_hash=?', await sha(token)).run();
@@ -157,7 +159,7 @@ export function apiErrorResponse(request, env, status, message) {
 function corsResponse(request, env, response) {
   const origin = request.headers.get('origin');
   const headers = new Headers(response.headers);
-  headers.set('Vary', 'Origin');
+  if (!headers.get('Vary')?.split(/,\s*/).includes('Origin')) headers.append('Vary', 'Origin');
   if (origin && allowedOrigins(env, new URL(request.url)).has(origin)) {
     headers.set('Access-Control-Allow-Origin', origin);
     if (env.AUTH_MODE !== 'bearer') headers.set('Access-Control-Allow-Credentials', 'true');

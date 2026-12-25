@@ -30,12 +30,20 @@ export function createBasemapController({map,lib,theme='light',onState=()=>{},co
  }
  function primaryStyle(reset=true){switchStyle(config.styles[theme],'primary',{reset})}
  function useFallback(){switchStyle(fallbackStyle(config),'fallback')}
+ // Keep provider URLs for MapLibre and failure accounting. Rewrite only at the
+ // network boundary, including the manual retry and non-tile map assets.
+ function transport(url){
+  const prefix='https://'+config.primaryHost+'/';
+  if(config.primaryRelay&&url.startsWith(prefix))return {url:config.primaryRelay+url.slice(prefix.length),credentials:'same-origin'};
+  return {url};
+ }
  async function request(url,type,{signal,timeout=limits.requestTimeoutMs,report=true,epoch=generation}={}){
   const controller=new AbortController();running.add(controller);let timedOut=false;
   const abort=()=>controller.abort();if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
   const timer=timers.set(()=>{timedOut=true;controller.abort()},timeout);
   try{
-   const response=await fetcher(url,{signal:controller.signal,credentials:'omit',referrerPolicy:'strict-origin-when-cross-origin'});
+   const target=transport(url);
+   const response=await fetcher(target.url,{signal:controller.signal,credentials:target.credentials||'omit',referrerPolicy:'strict-origin-when-cross-origin'});
    if(!response.ok)throw Object.assign(new Error('Map resource HTTP '+response.status),{status:response.status,url});
    const data=type==='json'?await response.json():await response.arrayBuffer();
       return {data,cacheControl:response.headers.get('cache-control'),expires:response.headers.get('expires'),etag:response.headers.get('etag')||undefined};
@@ -52,7 +60,7 @@ export function createBasemapController({map,lib,theme='light',onState=()=>{},co
  // cannot contribute to automatic provider failure decisions.
  function transformRequest(url,type){
   if(['Style','Source','Tile'].includes(type)&&resource(url))return {url:protocol+'://'+generation+'/'+type+'/'+encodeURIComponent(url)};
-  return {url};
+  return transport(url);
  }
  lib.addProtocol(protocol,async(parameters,abortController)=>{
   const match=parameters.url.match(/^taiwan-basemap:\/\/(\d+)\/(Style|Source|Tile)\/(.*)$/);

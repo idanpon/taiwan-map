@@ -4,6 +4,7 @@ export const mapConfiguration=Object.freeze({
  worker:'./vendor/maplibre-6.15.0/maplibre-gl-worker.js',
  styles:Object.freeze({light:'https://tiles.openfreemap.org/styles/bright',dark:'https://tiles.openfreemap.org/styles/fiord'}),
  primaryHost:'tiles.openfreemap.org',
+ primaryRelay:globalThis.TAIWAN_CONFIG?.testStand===true?new URL('/api/basemap/',import.meta.url).href:null,
  fallbackTiles:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
  fallbackHost:'tile.openstreetmap.org',
  failure:Object.freeze({requestTimeoutMs:8000,initialTimeoutMs:18000,errorWindowMs:20000,errorCount:4,errorGraceMs:4000,styleAttempts:3,styleRetryMs:1500,connectivityTimeoutMs:3500,retryCooldownMs:5000})
