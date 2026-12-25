@@ -18,6 +18,7 @@ import {installMapMarkerActions} from './map-marker-actions.js';
 import {createAuthStartup,createLoadingScreenUI} from './auth-startup.js';
 import {createPlaceLifecycleUI} from './place-lifecycle.js';
 import {installSheetSwipe} from './sheet-swipe.js';
+import {fitSheetTitle} from './sheet-title.js';
 import {createNotice} from './notice.js';
 import {createPlaceRatings} from './place-ratings.js';
 import {installSidebarResize} from './sidebar-resize.js';
@@ -198,7 +199,7 @@ function detail(p){detailSwipe.cancel();resetDirty();tagControls=undefined;const
   tagControls=createPlaceTagControls({root:$('place-tag-editor'),place:p,esc,onDirty:value=>{tagDirty=value;syncPlaceChanges(p)}});
  }
  for(const button of $('detail').querySelectorAll('[data-place-action]'))button.onclick=()=>button.dataset.placeAction==='hide'?placeUI.hide(p):placeUI.remove(p);
- $('detail').hidden=false;$('application').classList.add('detail-open');$('detail-close').onclick=event=>closeDetail(event.detail===0);
+ $('detail').hidden=false;$('application').classList.add('detail-open');fitSheetTitle(detailCard);$('detail-close').onclick=event=>closeDetail(event.detail===0);
 }
 function focusPlaceOnMap(p){
  if(!map)return;
@@ -428,7 +429,7 @@ document.addEventListener('click',event=>{
  else if(!closeDetail()){event.preventDefault();event.stopPropagation()}
 },true);
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('login').hidden&&data){closeLogin();return}if(event.key!=='Escape'||document.querySelector('dialog:modal'))return;if(placeGroup.open){event.preventDefault();placeGroup.close()}else if(!detailCard.hidden){event.preventDefault();closeDetail(true)}else if($('places-panel').classList.contains('mobile-open')){setSidebar(false);$('mobile-toggle').focus()}});
-window.addEventListener('resize',()=>{if(map)map.resize()});
+window.addEventListener('resize',()=>{if(map)map.resize();if(!detailCard.hidden)fitSheetTitle(detailCard)});
 const placesPanel=$('places-panel');
 installSidebarResize({
  panel:placesPanel,filters:$('side-filters'),list:$('place-list'),

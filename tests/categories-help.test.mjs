@@ -66,6 +66,17 @@ test('imports of older six-category exports merge café and food while retaining
  }finally{source.close();target.close()}
 });
 
+test('help starts on the current page and retains the other topics once',()=>{
+ const data={categories:[],user:{role:'viewer'},trip:{planning_model:3}};
+ for(const planning of [false,true]){
+  const html=helpContent(data,esc,{planning});
+  const route=html.indexOf('id="help-planning-title"'),map=html.indexOf('id="help-map-credits-title"');
+  assert.ok(route>=0&&map>=0);
+  assert.equal(route<map,planning);
+  assert.equal(html.match(/id="help-planning-title"/g).length,1);
+ }
+});
+
 test('help uses current categories and explains fixed statuses and the two travel types',()=>{
  const data={categories:categoryDefinitions,statuses:[{id:'want',label:'Хотим посетить',color:'#1456e0',symbol:'!'},{id:'visited',label:'Уже посетили',color:'#6b7280',symbol:'✓',dimmed:true},{id:'maybe',label:'Под вопросом',color:'#facc15',symbol:'?'},{id:'custom-hype',label:'Хайп!',color:'#dc2626',symbol:'★'}],user:{role:'viewer'}};
  let html=helpContent(data,esc);

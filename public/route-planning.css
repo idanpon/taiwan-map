@@ -75,8 +75,9 @@
  .route-card:is([data-kind=stay],[data-kind=transport]) { --ui-depth-panel:linear-gradient(var(--ui-depth-direction),oklab(from var(--ui-depth-start) calc(l + var(--ui-travel-lightness-shift)) calc(a + var(--planning-tint-a)) calc(b + var(--planning-tint-b))),oklab(from var(--ui-depth-middle) calc(l + var(--ui-travel-lightness-shift)) calc(a + var(--planning-tint-a)) calc(b + var(--planning-tint-b))) 38%,oklab(from var(--ui-depth-end) calc(l + var(--ui-travel-lightness-shift)) calc(a + var(--planning-tint-a)) calc(b + var(--planning-tint-b)))); }
 }
 .route-card-open { width:100%; display:flex; align-items:flex-start; gap:12px; padding:16px; text-align:left; font:inherit; color:var(--ui-text); border:0; background:transparent; cursor:pointer; }
-.route-card-copy { display:grid; gap:4px; min-width:0; flex:1; }
+.route-card-copy { display:grid; gap:4px; min-width:0; flex:1; overflow-wrap:anywhere; }
 .route-card-copy .route-pills { margin-top:4px; }
+.route-exchange-target { flex-basis:100%; }
 .route-card-name { display:block; font-size:15px; line-height:1.45; font-weight:600; overflow-wrap:anywhere; }
 .route-card-open:focus-visible { outline-offset:-3px; }
 .route-card-open:active { background:var(--ui-press-layer); }
@@ -240,8 +241,10 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-dialog-toolbar [data-route-close] { width:32px; height:32px; padding:6px; }
 .route-dialog-identity { display:flex; align-items:flex-start; gap:12px; }
 .route-heading-copy { min-width:0; flex:1; }
+.route-heading-copy:has(>.route-kicker:only-child) { align-self:center; }
+.route-heading-copy>.route-kicker:only-child { margin:0; }
 .route-kicker { display:block; margin:0 0 4px; }
-.route-sheet .ui-overlay-heading h2 { margin:0; font-size:20px; line-height:1.35; letter-spacing:-.3px; font-weight:600; overflow-wrap:anywhere; }
+.route-sheet :is(.ui-overlay-heading h2,.ui-overlay-body>h2) { margin:0; font-size:20px; line-height:1.35; letter-spacing:-.3px; font-weight:600; overflow-wrap:anywhere; }
 .route-sheet .ui-overlay-body { padding-block-start:0; }
 .route-sheet [data-route-content] > :nth-last-child(1 of :not([hidden], .route-actions:empty, [data-route-reminder]:empty)) {
  margin-block-end:0;
@@ -504,7 +507,7 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
  .route-decision>header { padding-inline:8px; }
  .route-sheet .ui-overlay-heading { padding-block-start:10px; }
  .route-sheet .form-columns { grid-template-columns:1fr; }
- .route-sheet .ui-overlay-heading h2 { font-size:18px; }
+ .route-sheet :is(.ui-overlay-heading h2,.ui-overlay-body>h2) { font-size:18px; }
  .route-sheet .ui-button { white-space:normal; }
  .route-dialog-toolbar .route-button { min-height:44px; }
  .route-dialog-toolbar [data-route-close] { width:44px; height:44px; }
@@ -574,7 +577,7 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-dialog-toolbar [data-route-close] { position:absolute; top:0; right:0; z-index:1; }
 .route-dialog-identity { padding-right:38px; padding-top:8px; }
 .route-dialog-toolbar:has([data-route-back]:not([hidden])) { min-height:32px; margin-bottom:8px; }
-.route-sheet .ui-overlay-heading h2:focus { outline:none; }
+.route-sheet :is(.ui-overlay-heading h2,.ui-overlay-body>h2):focus { outline:none; }
 @media(max-width:720px) {
  .route-dialog-identity { padding-right:44px; }
  .route-dialog-toolbar:has([data-route-back]:not([hidden])) { min-height:44px; }
@@ -582,7 +585,7 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-form .ui-field { margin-top:0; }
 .route-sheet .route-actions>.ui-button--primary { width:auto; }
 .route-ticket-time .form-columns:not(:has(>:is(label,[data-route-date-field]):not([hidden])~:is(label,[data-route-date-field]):not([hidden]))) { grid-template-columns:minmax(0,1fr); }
-@media(max-width:720px) { .route-sheet .route-form>.route-actions>.ui-button--primary { flex:1; } }
+@media(max-width:720px) { .route-sheet .route-form>.route-actions>.ui-button--primary { flex:1 1 auto; } }
 .route-sheet .route-choice-list { padding:0; border:0; margin:0; }
 .route-choice-list legend { margin-bottom:12px; padding:0!important; }
 .route-sheet label.route-choice { display:flex; align-items:flex-start; gap:10px; border:1px solid var(--ui-border-panel); border-radius:10px; background:var(--ui-surface-panel); padding:12px; margin:0 0 10px; cursor:pointer; }

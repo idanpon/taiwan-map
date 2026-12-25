@@ -1,6 +1,7 @@
 import {preparationOptions,activationLabels,taskEditorFeatures} from './route-preparation-options.js';
 import {zoneOptions} from './planning-time-ui.js';
 import {validClock,civil} from './trip-timezones.js';
+import {serviceTitleOnly,exchangeSubjects,exchangeSummary} from './route-ticket-summary.js';
 import {reviewTicketTime} from './route-ticket-timing.js';
 import {compactWhen} from './route-time.js';
 import {itemAppearance,actionButton} from './route-ui.js';
@@ -178,10 +179,13 @@ export function createRouteEditors(ctx){
   if(action==='need-lifecycle')return edit('Актуальность потребности',select('lifecycle','Состояние',{active:'Требуется',retired:'Больше не требуется',waived:'Осознанно отказались'},row('needs',id).lifecycle),v=>one('set_need_lifecycle','needs',id,{lifecycle:v.lifecycle}),'need:'+id);
   if(action==='bind-service')return edit('Связать билет / бронь',choose('service_id','Услуга','services')+input('allocated_units','Использовать единиц','','number','min="1"')+select('use_mode','Использование',{exclusive:'Одно использование',shared:'Многоразовое'},'exclusive')+check('verify_place','Проверено: текстовые места совпадают с пунктом (если нет точек)'),v=>[{key:'bind',type:'set_need_service',expected_version:0,need_id:id,service_id:v.service_id,data:{allocated_units:v.allocated_units?Number(v.allocated_units):null,use_mode:v.use_mode,verify_place:Boolean(v.verify_place)}}],'need:'+id);
   if(action==='exchange-unavailable'){
-   const request=row('reschedule_requests',id);
+   const request=row('reschedule_requests',id),subjects=exchangeSubjects(sources(),[request]);
+   const several=subjects.length>1;
    return edit('Обмен невозможен',
-    '<p>Понадобится купить новый билет. Если со старым билетом ещё нужно разобраться, добавьте отдельную задачу.</p>'+
-    check('old_ticket_action','Добавить задачу по старому билету'),v=>
+    exchangeSummary(subjects)+(several?
+     '<p>Понадобится новая покупка для каждой позиции.</p>':
+     '<p>Понадобится купить новый билет. Если со старым билетом ещё нужно разобраться, добавьте отдельную задачу.</p>')+
+    check('old_ticket_action',several?'Добавить задачи по старым билетам':'Добавить задачу по старому билету'),v=>
     one('close_reschedule_request','reschedule_requests',id,{outcome:'exchange_unavailable',old_ticket_action:Boolean(v.old_ticket_action)}),
     'placement:'+request.placement_id);
   }
@@ -212,8 +216,7 @@ export function createRouteEditors(ctx){
   if(action==='new-service')return edit('Новая услуга',serviceFields(),v=>[{key:'service',type:'add_service',booking_id:id,data:serviceInput(v)}],'booking:'+id);
   if(action==='edit-service'){
    const old=row('services',id),after=getReturn?.()||'service:'+id;
-   const tied=activeRows(sources(),'need_services').some(l=>l.service_id===id&&activeRows(sources(),'need_targets').some(target=>target.need_id===l.need_id));
-   if(tied&&old.kind!=='stay')return editExisting('Изменить билет',
+   if(serviceTitleOnly(sources(),old))return editExisting('Изменить название',
     input('title','Название',old.title,'text','required maxlength="300"')+
     '<p class="route-detail-time" tabindex="0" title="Дата и время меняются в пункте маршрута">'+esc(compactWhen(old,{year:true}))+' · Время меняется в пункте маршрута</p>',
     v=>one('correct_service','services',id,{data:{title:v.title}}),after);

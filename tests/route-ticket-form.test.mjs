@@ -25,6 +25,10 @@ test('attachment links accept a bare hostname and preserve safe absolute links',
 for(const answer of ['fits','other'])test('ticket time review: '+answer,async t=>{
  const f=await routeFixture(t),ids=routeUIScenario(f),ticketId=ids.ticket.service;
  const {booking_id}=f.row('services',ticketId);
+ const ticketDetail=detail(f.model(),'service',ticketId,true).html;
+ assert.match(ticketDetail,/Изменить название/);
+ assert.doesNotMatch(ticketDetail,/Изменить условия/);
+ assert.match(detail(f.model(),'service',ids.hotelService.service,true).html,/Изменить условия/);
  f.write([
   {key:'file',type:'create_document',data:{kind:'link',title:'Билет',external_url:'https://example.com/entry'}},
   {key:'attach',type:'attach_document',expected_version:0,document_id:ref('file','document'),booking_id,service_id:ticketId}
@@ -50,10 +54,37 @@ for(const answer of ['fits','other'])test('ticket time review: '+answer,async t=
  assert.equal(model.derived.needs.find(n=>n.id===ids.ticketNeed.need).status,answer==='fits'?'satisfied':'mismatch');
  if(answer==='other'){
   assert.equal(f.row('items',result.change.item).title,'Изменить билет: Taipei 101');
+  const exchange=detail(model,'item',result.change.item,true).html;
+  assert.match(exchange,/К обмену[\s\S]*Смотровая Taipei 101/);
+  assert.doesNotMatch(exchange,/Один результат для всех позиций/);
   assert.ok(model.sources.service_tasks.some(l=>l.service_id===ticketId&&l.task_id===result.change.item&&l.action==='exchange'));
  }else assert.equal(model.sources.reschedule_requests.length,0);
 });
 
+
+test('one open exchange lists the affected services and identifies both requirement rows',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),p=f.row('placements',ids.tower.placement);
+ const extra=f.write([
+  {key:'tour',type:'create_need',data:{kind:'admission',label:'Экскурсия',required_units:1,unit_type:'person'}},
+  {key:'target',type:'set_need_target',expected_version:0,need_id:ref('tour','need'),placement_id:p.id,data:{}},
+  {key:'booking',type:'record_booking',data:{category:'activity',provider_name:'Экскурсии'}},
+  {key:'service',type:'add_service',booking_id:ref('booking','booking'),data:{kind:'admission',title:'Гид <17:00>',state:'confirmed',validity:'exact_start',starts_at:p.starts_at,start_timezone:p.start_timezone,capacity_units:1,unit_type:'person'}},
+  {key:'place',type:'set_service_place',expected_version:0,service_id:ref('service','service'),data:{role:'visit',place_id:'taipei-101'}},
+  {key:'bind',type:'set_need_service',expected_version:0,need_id:ref('tour','need'),service_id:ref('service','service'),data:{allocated_units:1}}
+ ]);
+ const tickets=[ids.ticket.service,extra.service.service].map(id=>f.row('services',id));
+ const slot={precision:'exact',starts_at:'2035-01-04T09:20:00.000Z',ends_at:'2035-01-04T10:20:00.000Z',
+  date_start:p.date_start,date_end:p.date_end,start_timezone:p.start_timezone,end_timezone:p.end_timezone};
+ const commands=ticketTimeCommands(f.model().sources,f.row('placements',p.id),slot,tickets,{['ticket_'+tickets[0].id]:'other',['ticket_'+tickets[1].id]:'other'});
+ const task=f.write(commands).change.item,model=f.model();
+ const summary=detail(model,'placement-preparation',p.id,true).html;
+ const card=detail(model,'item',task,true).html;
+ for(const html of [summary,card]){
+  assert.match(html,/Гид &lt;17:00&gt;/);
+  assert.match(html,/Смотровая Taipei 101/);
+ }
+ assert.match(card,/Один результат для всех позиций/);
+});
 
 const attachment=(taskId,title)=>[
  {key:'file',type:'create_document',data:{kind:'link',title,external_url:'https://example.com/'+encodeURIComponent(title)}},

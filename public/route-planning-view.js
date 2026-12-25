@@ -74,7 +74,7 @@ export function preparationChecks(model,p,{needs,tasks}=placementPreparation(mod
   for(const r of result)represented.add(r.task_id);
   const variant=!request&&variantPurchaseLink(model,n,p.id);
   const item=task?.id||(result.length===1?result[0].task_id:null);
-  checks.push({need:n,purchase,task:variant?null:task,variant,
+  checks.push({need:n,purchase,task:variant?null:task,variant,exchange:variant?null:request,
    target:variant||(item?'item:'+item:(purchase?'purchase:':'need:')+n.id),
    ready:target.status==='satisfied',review:['mismatch','unknown'].includes(target.status)});
  }

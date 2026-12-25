@@ -16,6 +16,7 @@ import {escapeHtml as esc} from './client-runtime.js';
 import {installDialogBackdrop} from './dialogs.js';
 import {installRouteCalendarNavigation,installRouteOptionNavigation} from './planning-navigation.js';
 import {installSheetSwipe} from './sheet-swipe.js';
+import {fitSheetTitle} from './sheet-title.js';
 import {installSidebarWidthResize} from './sidebar-resize.js';
 import {installRouteCalendarResize,installRouteCalendarTooltip} from './route-planning-calendar.js';
 import {calendar as routeCalendar,routeDayLabel,routeHtml,preparationCount,preparationHtml,deadlineTaskList,excludedList,btn,section,issuesHtml} from './route-planning-view.js';
@@ -129,6 +130,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   setHeading(filePreview,row?.title||'Вложение',{icon:icon('file'),label:'Просмотр вложения',tone:'accent'});
   fileContent.innerHTML='<p role="status">Загружаем вложение…</p>';
   if(!filePreview.open)filePreview.showModal();
+  fitSheetTitle(filePreview);
   filePreview.querySelector('h2').focus({preventScroll:true});
   try{
    const metadata=await api('/api/documents/'+id),doc=metadata.documents[0];
@@ -154,7 +156,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   for(const c of draft?.preview?.changes||[]){const rows=sources[c.collection],index=rows.findIndex(r=>r.id===c.id);if(index<0)rows.push(c.after);else rows[index]=c.after;}
   if(type==='constraint'){const c=byId(sources,'constraints',id);if(c){type='placement';id=c.placement_id;}}
   const card=detail({...model,sources,derived:derivePlanning(sources,model.evaluated_at)},type,id,false);
-  setHeading(inspector,card.title,card.appearance);inspectorContent.innerHTML=card.html.replace(/<section data-route-reminder><\/section>/g,'');if(!inspector.open)inspector.showModal();inspector.querySelector('.ui-overlay-body').scrollTop=0;
+  setHeading(inspector,card.title,card.appearance);inspectorContent.innerHTML=card.html.replace(/<section data-route-reminder><\/section>/g,'');if(!inspector.open)inspector.showModal();fitSheetTitle(inspector);inspector.querySelector('.ui-overlay-body').scrollTop=0;
  }
  for(const d of [dialog,preview]){const close=()=>{if(d===preview?!busy:canClose())d.close();};d.querySelector('[data-route-close]').onclick=close;d.querySelector('[data-route-back]').onclick=()=>d===preview?close():back();installDialogBackdrop(d,{canClose:()=>d===preview?!busy:canClose()});d.addEventListener('cancel',e=>{if(d===preview?busy:!canClose())e.preventDefault();});const swipe=installSheetSwipe({card:d,document,enabled:()=>d.open&&!busy,close});d.addEventListener('close',swipe.cancel);}
  preview.addEventListener('close',()=>{
@@ -177,7 +179,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
     scroll:body.scrollTop,focus:document.activeElement,reminder,hash:location.hash,state:history.state});
    while(content.firstChild)fragment.append(content.firstChild);
   }
-  current=key;reminder=null;content.innerHTML=html;error.textContent='';setHeading(dialog,title,appearance);dialog.querySelector('[data-route-back]').hidden=!stack.length;setDirty(false);if(!dialog.open)dialog.showModal();body.scrollTop=0;dialog.querySelector('h2').focus({preventScroll:true});
+  current=key;reminder=null;content.innerHTML=html;error.textContent='';setHeading(dialog,title,appearance);dialog.querySelector('[data-route-back]').hidden=!stack.length;setDirty(false);if(!dialog.open)dialog.showModal();fitSheetTitle(dialog);body.scrollTop=0;dialog.querySelector('h2').focus({preventScroll:true});
  }
  function back(){
   if(!canClose('back'))return;
@@ -189,6 +191,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   if(reminder&&reminder.path===previousReminder?.path)void reminder.refresh();
   setDirty(old.dirty);dialog.querySelector('[data-route-back]').hidden=!stack.length;error.textContent='';
   history.replaceState(old.state,'',location.pathname+location.search+old.hash);
+  fitSheetTitle(dialog);
   body.scrollTop=old.scroll;
   (content.contains(old.focus)?old.focus:dialog.querySelector('h2')).focus({preventScroll:true});
  }
@@ -391,6 +394,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  }
  window.addEventListener('scroll',queueVisibleDay,{passive:true});
  window.addEventListener('resize',()=>{
+  for(const sheet of [dialog,inspector,filePreview])if(sheet.open)fitSheetTitle(sheet);
   if(pickedTop!==undefined)pickedTop=window.scrollY;
   queueVisibleDay();
  });
