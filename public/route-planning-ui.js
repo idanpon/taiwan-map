@@ -31,6 +31,7 @@ import {routeOptions,routeOptionName,presentChanges,serviceStateLabels,sourceLab
 import {reminderCard} from './planning-reminders-ui.js';
 import {createTimeReview} from './planning-time-ui.js';
 import {derivePlanning} from './planning-projection.js';
+import {setupSplitForm} from './route-service-split.js';
 import {form,values,populateRouteZones} from './route-planning-forms.js';
 import {createRoutePlanningDrag} from './route-planning-drag.js';
 import {routeMoveInterval} from './route-drop-plan.js';
@@ -299,7 +300,11 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
     showFields(['local_date','deadline_time'],!relative,true);
     const help=f.querySelector('[data-deadline-help]');if(help)help.hidden=!relative;
    }
-   if(f.elements.split_date){showFields(['split_date'],v.mode==='nights');showFields(['first_units'],v.mode==='capacity');showFields(['connection_arrival','connection_departure','connection_timezone','connection_place'],v.mode==='segments');}
+   if(f.querySelector('[data-service-split]')){
+    showFields(['split_date'],v.mode==='nights',true);
+    showFields(['first_units'],v.mode==='capacity',true);
+    showFields(['connection_arrival','connection_departure','connection_timezone','connection_place'],v.mode==='segments',true);
+   }
    if(f.elements.validity){
     const select=f.elements.validity;
     for(const option of select.options){
@@ -320,6 +325,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   f.addEventListener('input',markEdit);
   f.addEventListener('change',markEdit);
   sync();
+  setupSplitForm(f);
   // FormData would miss text and times temporarily hidden by a change of type or precision.
   if(creation)initialFields=Array.from(f.elements).filter(field=>field.name).map(field=>[field,field.value]);
   if(options.hasChanges||options.canSubmit)markEdit();

@@ -7,7 +7,7 @@ import {escapeHtml as esc} from './client-runtime.js';
 import {labelFor,serviceStateLabels,routeOptions,routeOptionName} from './planning-presentation.js';
 import {choiceContents,itineraryOrder} from './route-planning-model.js';
 import {nightRanges,nightLabel,plannedNights,stayDayLabel} from './planning-stay-nights.js';
-import {routeIcon as icon,iconBadge,pill,pills,itemAppearance,sharedOptionLabel} from './route-ui.js';
+import {routeIcon as icon,iconBadge,pill,pills,itemAppearance,sharedOptionLabel,routeIssueList} from './route-ui.js';
 
 const textLabels={title:'Название',description:'Описание',note:'Заметка участников'};
 export function isTextEdit(commands){
@@ -145,13 +145,45 @@ function stayDateShifts(changes,sources,items){
  return {html:shiftSection('Изменение дат проживания',cards),placementIds};
 }
 
+// Only split_service allocates numbered children. A regular ticket exchange has one successor.
+function splitReview(preview,sources,created){
+ const labels=new Map(),unassigned=[];
+ if(!created.some(c=>c.after.replaces_service_id))return {labels,notice:''};
+ for(const result of Object.values(preview.resolved_ids||{})){
+  if(!result.service_0||!result.service_1)continue;
+  const ids=new Set();
+  for(let i=0;result['service_'+i];i++){
+   const id=result['service_'+i];
+   ids.add(id);
+   labels.set(id,'Часть '+(i+1));
+  }
+  const original=created.find(c=>c.id===result.service_0)?.after.replaces_service_id;
+  if(!original)continue;
+  for(const {collection,before,after} of preview.changes){
+   if(before?.service_id!==original||before.archived_at!=null||after&&after.archived_at==null)continue;
+   if(collection==='booking_documents'){
+    const kept=sources.booking_documents.some(l=>l.archived_at==null&&l.document_id===before.document_id&&
+     (ids.has(l.service_id)||!l.service_id&&l.booking_id===before.booking_id));
+    if(!kept)unassigned.push({title:labelFor(sources,'document',before.document_id),note:'Вложение'});
+   }
+   if(collection==='need_services'&&!sources.need_services.some(l=>l.archived_at==null&&ids.has(l.service_id)&&l.need_id===before.need_id))
+    unassigned.push({title:labelFor(sources,'need',before.need_id),note:'Требование'});
+  }
+ }
+ return {labels,notice:routeIssueList('Не перейдут ни в одну часть',unassigned)};
+}
+
 // Use the same placement IDs to remove dates already shown in the summary.
 export function changeSummary(preview,sources,beforeModel){
  const createdServices=preview.changes.filter(c=>c.collection==='services'&&!c.before&&c.after);
+ const {labels,notice}=splitReview(preview,sources,createdServices);
  const services=createdServices.map(c=>{
   const service=c.after,needs=sources.need_services.filter(l=>l.archived_at==null&&l.service_id===service.id).map(l=>labelFor(sources,'need',l.need_id));
   const documents=sources.booking_documents.filter(l=>l.archived_at==null&&(l.service_id===service.id||!l.service_id&&l.booking_id===service.booking_id)).map(l=>sources.documents.find(d=>d.id===l.document_id)).filter(Boolean);
-  return `<section class="route-change-summary"><header>${iconBadge({icon:icon(service.kind==='stay'?'bed-double':'ticket'),tone:service.kind==='stay'?'lodging':'accent'})}<div><h3>${esc(service.title)}</h3>${pills([pill(serviceStateLabels[service.state]||service.state,service.state==='confirmed'?'success':'neutral',service.state==='confirmed'?'complete':'ticket')])}</div></header><p class="route-detail-time">${icon('clock')}${esc(compactWhen(service,{year:true}))}</p>${needs.length?`<p class="route-caption">Для: ${needs.map(esc).join(' · ')}</p>`:'<p class="route-caption">В реестре, без привязки к пункту</p>'}<div class="route-preview-documents">${documents.map(d=>`<p>${icon(d.kind==='file'?'file':'link')}<span>${esc(d.title)}<small>${d.kind==='file'?'Файл':'Ссылка'} · Доступ участникам поездки</small></span></p>`).join('')||'<p class="route-caption">Документ можно добавить позже.</p>'}</div></section>`;
+  const part=labels.get(service.id);
+  const title=part?part+' · '+service.title:service.title;
+  const quantity=part&&service.capacity_units!=null?' · Количество — '+service.capacity_units:'';
+  return `<section class="route-change-summary"><header>${iconBadge({icon:icon(service.kind==='stay'?'bed-double':'ticket'),tone:service.kind==='stay'?'lodging':'accent'})}<div><h3>${esc(title)}</h3>${pills([pill(serviceStateLabels[service.state]||service.state,service.state==='confirmed'?'success':'neutral',service.state==='confirmed'?'complete':'ticket')])}</div></header><p class="route-detail-time">${icon('clock')}${esc(compactWhen(service,{year:true})+quantity)}</p>${needs.length?`<p class="route-caption">Для: ${needs.map(esc).join(' · ')}</p>`:'<p class="route-caption">В реестре, без привязки к пункту</p>'}<div class="route-preview-documents">${documents.map(d=>`<p>${icon(d.kind==='file'?'file':'link')}<span>${esc(d.title)}<small>${d.kind==='file'?'Файл':'Ссылка'} · Доступ участникам поездки</small></span></p>`).join('')||'<p class="route-caption">Документ можно добавить позже.</p>'}</div></section>`;
  }).join('');
  const items=new Map(sources.items.map(item=>[item.id,item]));
  const placements=preview.changes.filter(c=>c.collection==='placements'&&c.before&&c.after);
@@ -215,7 +247,7 @@ export function changeSummary(preview,sources,beforeModel){
   !sources.services.some(service=>service.id===b.service_id&&service.kind==='stay')).map(b=>({
   title:labelFor(sources,'service',b.service_id),description:'Билет останется в реестре',symbol:'archive'
  })):[];
- return {html:services+shifts+stays.html+ticketUseSummary([...outcomes,...exchangeTasks,...ticketTasks,...stayTasks,...unusedTickets]),stayDatePlacements:stays.placementIds,explainedTickets,bookings};
+ return {html:notice+services+shifts+stays.html+ticketUseSummary([...outcomes,...exchangeTasks,...ticketTasks,...stayTasks,...unusedTickets]),stayDatePlacements:stays.placementIds,explainedTickets,bookings};
 }
 
 function itinerarySection(title,rows,items,{empty='Время останется свободным.',contents,finished=false}={}){

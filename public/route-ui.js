@@ -109,9 +109,9 @@ const actionIcons={
  'link-place':'plus','service-place':'plus','unlink-place':'close','transition':'sliders','reset-transition':'undo',
  'edit-deadline':'pencil','remove-deadline':'close','refresh-preview':'history','refresh-completion':'history','back':'back'
 };
-export function actionButton(action,id,label,style='quiet',symbol=null){
+export function actionButton(action,id,label,style='quiet',symbol=null,disabledBy=''){
  const name=symbol??actionIcons[action],text=String(label).replace(/^[＋+]\s*/, '');
- return `<button type="button" class="ui-button ui-button--${style} route-button" data-route-action="${esc(action)}" data-id="${esc(id||'')}">${name?routeIcon(name):''}<span>${text}</span></button>`;
+ return `<button type="button" class="ui-button ui-button--${style} route-button" data-route-action="${esc(action)}" data-id="${esc(id||'')}"${disabledBy?` disabled aria-describedby="${esc(disabledBy)}"`:''}>${name?routeIcon(name):''}<span>${text}</span></button>`;
 }
 
 export const visitResults={

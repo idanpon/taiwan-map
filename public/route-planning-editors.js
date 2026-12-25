@@ -1,4 +1,5 @@
 import {preparationOptions,activationLabels,taskEditorFeatures} from './route-preparation-options.js';
+import {splitEditor} from './route-service-split.js';
 import {zoneOptions} from './planning-time-ui.js';
 import {validClock,civil} from './trip-timezones.js';
 import {serviceTitleOnly,exchangeSubjects,exchangeSummary} from './route-ticket-summary.js';
@@ -14,7 +15,7 @@ import {compatibleScopes} from './planning-scopes.js';
 import {live} from './planning-readiness.js';
 import {labelFor,parseJson,serviceStateLabels} from './planning-presentation.js';
 import {deadlineLabels} from './planning-deadline-view.js';
-import {input,area,select,check,form,values,zoneField,newItemFields,needKinds,units,metadataFields,editedMetadata,slotFields,constraintFields,constraintValues,createItemCommands,serviceFields,serviceInput,serviceCorrection} from './route-planning-forms.js';
+import {input,area,select,check,form,values,newItemFields,needKinds,units,metadataFields,editedMetadata,slotFields,constraintFields,constraintValues,createItemCommands,serviceFields,serviceInput,serviceCorrection} from './route-planning-forms.js';
 
 // V1 keeps group calculations for previews and the API. See docs/BACKLOG.md.
 const groupShiftInEditor=false;
@@ -409,13 +410,9 @@ export function createRouteEditors(ctx){
   return false;
  }
  function split(id){
-  const v=row('services',id),mode=v.kind==='stay'?'nights':v.kind==='transport'&&v.validity==='exact_interval'?'segments':'capacity',links=activeRows(sources(),'booking_documents').filter(l=>l.service_id===id),needs=activeRows(sources(),'need_services').filter(l=>l.service_id===id);
-  edit('Разделить услугу','<p>Две части сохраняют исходные ночи или общее количество. Отметьте документы и потребности каждой части явно. Исходная услуга останется в истории.</p>'+select('mode','Разделить',{...(v.kind==='stay'?{nights:'По ночам'}:{}),...(v.capacity_units?{capacity:'По количеству'}:{}),...(v.kind==='transport'&&v.validity==='exact_interval'?{segments:'По участкам переезда'}:{})},mode)+input('split_date','Дата разделения ночей','','date')+input('first_units','Количество в первой части',1,'number','min="1"')+input('connection_arrival','Прибытие в точку пересадки','','datetime-local')+input('connection_departure','Отправление из точки пересадки','','datetime-local')+zoneField('connection_timezone','Пояс пересадки',v.start_timezone||'Asia/Taipei')+choose('connection_place','Точка пересадки','places')+([0,1].map(i=>`<fieldset><legend>Часть ${i+1}</legend>${links.map(l=>check('doc'+i+'_'+l.document_id,labelFor(sources(),'document',l.document_id))).join('')}${needs.map(l=>check('need'+i+'_'+l.need_id,labelFor(sources(),'need',l.need_id))+input('units'+i+'_'+l.need_id,'Использовать единиц',l.allocated_units??'','number','min="1"')).join('')}</fieldset>`).join('')),data=>{
-   const mode=data.mode,ends=activeRows(sources(),'service_places').filter(l=>l.service_id===id),endpoint=role=>ends.find(l=>l.role===role)?.place_id;
-   if(mode==='segments'&&(!endpoint('departure')||!endpoint('arrival')))throw Error('Сначала свяжите с услугой точки отправления и прибытия.');
-   const parts=[0,1].map(i=>({... (mode==='nights'?{date_start:i?data.split_date:v.date_start,date_end:i?v.date_end:data.split_date}:mode==='capacity'?{capacity_units:i?v.capacity_units-Number(data.first_units):Number(data.first_units)}:{starts_at:i?instantInput(data.connection_departure,data.connection_timezone):v.starts_at,ends_at:i?v.ends_at:instantInput(data.connection_arrival,data.connection_timezone),start_timezone:i?data.connection_timezone:v.start_timezone,end_timezone:i?v.end_timezone:data.connection_timezone,places:[{role:'departure',place_id:i?data.connection_place:endpoint('departure')},{role:'arrival',place_id:i?endpoint('arrival'):data.connection_place}]}),document_ids:links.filter(l=>data['doc'+i+'_'+l.document_id]).map(l=>l.document_id),allocations:needs.filter(l=>data['need'+i+'_'+l.need_id]).map(l=>({need_id:l.need_id,allocated_units:data['units'+i+'_'+l.need_id]?Number(data['units'+i+'_'+l.need_id]):null,use_mode:l.use_mode,context_note:l.context_note}))}));
-   return one('split_service','services',id,{mode,parts});
-  },'booking:'+v.booking_id);
+  const v=row('services',id);
+  const {html,build}=splitEditor(sources(),v,()=>choose('connection_place','Точка пересадки','places'));
+  edit('Разделить услугу',html,data=>[{key:'change',type:'split_service',id,expected_version:v.version,...build(data)}],'booking:'+v.booking_id);
  }
  return {handle};
 }

@@ -1,3 +1,4 @@
+import {splitOptions} from './route-service-split.js';
 import {serviceTitleOnly,exchangeSubjects,exchangeSummary,attachmentCountLabel,serviceReview,alternativeFitLabels,followUpHints} from './route-ticket-summary.js';
 import {nightRanges,nightLabel,plannedNights,bookedNights} from './planning-stay-nights.js';
 import {compactWhen,deadlineWhen,constraintLabels,constraintText} from './route-time.js';
@@ -295,7 +296,10 @@ function detailBody(model,type,id,allowed){
  }
  if(type==='booking'){
   const services=bookingServices(s,id);
-  const items=services.map(v=>entityRow('service',v.id,attachmentCountLabel(s,id,v.id))).join('');
+  const items=services.map(v=>{
+   const date=(v.starts_at||v.date_start)&&repeatedServiceTitle(s,v)?compactWhen(v):'';
+   return entityRow('service',v.id,[date,attachmentCountLabel(s,id,v.id)].filter(Boolean).join(' · '));
+  }).join('');
   return {title,html:`<p>${esc(row.reference||'Номер не указан')}</p>`+description(row)+
    `<div class="route-actions">${edit('edit-booking')}${edit('new-service','Добавить в бронь')}</div>`+
    section('Состав брони',items?`<div class="ui-soft-list">${items}</div>`:'<p class="route-caption">В брони пока нет позиций.</p>')+
@@ -315,7 +319,12 @@ function detailBody(model,type,id,allowed){
   const bookingActions=allowed&&booking?`<div class="route-actions">${btn('edit-booking',booking.id,'Изменить поставщика и номер')}${btn('new-service',booking.id,'Добавить билет в эту бронь')}</div>`:'';
   const serviceActions=allowed?`<div class="route-actions">${edit('edit-service',serviceTitleOnly(s,row)?'Изменить название':'Изменить условия')}${edit('service-state','Изменить статус')}</div>`:'';
   const servicePlaces=places.length||allowed?section('Места',`<div class="ui-soft-list">${places.map(l=>l.place_id?entityRow('place',l.place_id,({visit:'Посещение',lodging:'Жильё',departure:'Отправление',arrival:'Прибытие',reference:'Справочно'})[l.role]):`<p>${esc(l.label_snapshot)}</p>`).join('')}</div>`+edit('service-place','Добавить место')):'';
-  const linkActions=allowed?`<div class="route-actions">${edit('service-links','Настроить связи')}${edit('split-service','Разделить услугу')}${!['cancelled','superseded'].includes(row.state)?edit('replace-service','Билет обменён'):''}</div>`:'';
+  const split=allowed&&splitOptions(s,row);
+  const reason=allowed&&!split.mode?'split-hint':'';
+  const linkActions=allowed?`<div class="route-actions">${edit('service-links','Настроить связи')}${
+   btn('split-service',id,'Разделить услугу','quiet',null,reason)
+  }${!['cancelled','superseded'].includes(row.state)?edit('replace-service','Билет обменён'):''}</div>`+
+   (reason?`<p class="route-caption" id="${reason}">${esc(split.hint)}</p>`:''):'';
   const review=serviceReview(model,row);
   const overview=(review?readinessPill('needs_review'):'')+
    (['cancelled','expired','superseded'].includes(state)?pill('Не действует','neutral'):'')+
