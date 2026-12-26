@@ -115,7 +115,9 @@ errors do not count toward a decision; interrupted initial work can restart
 when the page becomes active again.
 
 Fallback latches to OSM inside the same renderer. It never retries the primary
-automatically. A manual retry preflights the selected primary style, TileJSON
+automatically. A compact «Резервная карта» banner keeps «Повторить» next to the status.
+The full notice with a link to the list appears if no map is available.
+A manual retry preflights the selected primary style, TileJSON
 and one tile in the current view while keeping the existing reserve intact.
 An unsuccessful preflight never replaces it. A successful preflight changes
 the style; a later failure returns to the reserve. A five-second button
