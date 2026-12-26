@@ -97,28 +97,33 @@ and the filters scroll independently. Dimensions live in the page until
 reload. At widths up to 1000 px, the list and filters share one scroll area
 and the dividers are hidden.
 
-## OpenFreeMap on the closed test stand
+## Delivering the primary map on Pages
 
-[Automatic routing](../specs/2026-12-26-auto-basemap.md) extends the
-[initial comparison](../specs/2026-12-26-test-basemap.md). Only the closed
-stand enables `primaryRelay`. Each map instance starts with direct requests.
-On failure or after 1.2 seconds without a complete response, the browser
-also tries the same resource on the authenticated `/api/basemap/` path.
-The first usable body wins. The original eight-second deadline bounds both
-attempts together. A successful relay for a style, source or tile selects
-that path for this map instance, including theme changes. Sprites and glyphs
-can recover via the relay independently, without changing the route or
-triggering OSM. A manual retry starts direct. No persistent preference is
-stored. The working site continues to use direct OpenFreeMap and independent OSM.
+[Production rollout](../specs/2026-12-26-public-basemap.md). Try OpenFreeMap
+directly first. On error or after 1.2 seconds without a complete response,
+request the same asset through the configured API. Accept the first usable
+body and cancel the other transfer. Both share the original eight-second
+deadline. If the relay supplies a style, source or tile, stay on it through
+zooms and theme changes. A new map or explicit retry starts direct. Fonts
+and sprites can use the relay independently. The OSM reserve stays direct.
 
-The endpoint is only enabled under `TEST_STAND` and checks the existing session.
-It accepts GET for known Bright/Fiord asset paths at a fixed HTTPS host.
-There are no redirects, forwarded credentials, arbitrary targets or prefetch.
-The response is limited to 4 MiB and 7 seconds. Cached map files are private
-to the browser, capped at one day and the remaining upstream lifetime.
-Only the relay leg passes through the test VPS. A slow direct response can briefly overlap with its relay request.
-When a provider style changes, check the resource paths and MIME types in
-`src/test-basemap.mjs` before widening any rule.
+Pages requests `GET /api/basemap/` assets without cookies or bearer tokens.
+For guests and members the same public handler accepts the configured frontend
+origin only. It restricts targets to Bright and Fiord assets at one fixed
+HTTPS host. No forwarding of user headers or redirects. Requests do not read
+or write trip data. The closed test environment keeps its session check.
+
+Each process limits upstream traffic to eight sockets, 48 pending or active
+requests, 7 seconds and 4 MiB per asset. Token buckets allow bursts of 120
+requests per client and 240 in total, refilling at 16 and 60 per second.
+The client key comes from the existing trusted proxy. A shared 32 MiB burst
+budget refills at 2 MiB/s. Overload returns HTTP 429 on map assets only.
+Cache lifetime is bounded by the upstream lifetime and one day.
+
+The [test stand trial](../specs/2026-12-26-auto-basemap.md) uses same-origin
+requests after login. Production Pages and the closed stand share the asset
+checks in `src/basemap-relay.mjs`. Verify paths and MIME types when changing
+provider styles.
 
 ## Failure decisions
 

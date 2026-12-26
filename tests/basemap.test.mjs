@@ -212,3 +212,14 @@ test('both routes fail before OSM, manual recovery tries direct again',async()=>
  assert.ok(f.requests.slice(-3).every(r=>r.url.startsWith(direct)));
  f.controller.dispose();
 });
+
+test('Pages routes map files to the configured API, the closed stand keeps its own origin',async t=>{
+ t.after(()=>delete globalThis.TAIWAN_CONFIG);
+ globalThis.TAIWAN_CONFIG={apiBase:'https://api.example',requiresApi:true};
+ const pages=await import('../public/map-config.js?pages');
+ assert.equal(pages.mapConfiguration.primaryRelay,'https://api.example/api/basemap/');
+ globalThis.TAIWAN_CONFIG={apiBase:'',testStand:true};
+ const closed=await import('../public/map-config.js?closed');
+ assert.equal(closed.mapConfiguration.primaryRelay,new URL('/api/basemap/',import.meta.url).href);
+ assert.equal(mapConfiguration.primaryRelay,null);
+});
