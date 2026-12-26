@@ -99,19 +99,24 @@ and the dividers are hidden.
 
 ## OpenFreeMap on the closed test stand
 
-[Trial on the test stand](../specs/2026-12-26-test-basemap.md). After login,
-`TAIWAN_CONFIG.testStand` selects the same-origin `/api/basemap/` path.
-The map controller changes the address at fetch time, including style,
-TileJSON, vector and relief tiles, glyphs, sprites and manual retry. Styles,
-attribution and normal failure detection stay intact. Production and Pages
-still contact OpenFreeMap directly. Standard OSM stays independent and direct.
+[Automatic routing](../specs/2026-12-26-auto-basemap.md) extends the
+[initial comparison](../specs/2026-12-26-test-basemap.md). Only the closed
+stand enables `primaryRelay`. Each map instance starts with direct requests.
+On failure or after 1.2 seconds without a complete response, the browser
+also tries the same resource on the authenticated `/api/basemap/` path.
+The first usable body wins. The original eight-second deadline bounds both
+attempts together. A successful relay for a style, source or tile selects
+that path for this map instance, including theme changes. Sprites and glyphs
+can recover via the relay independently, without changing the route or
+triggering OSM. A manual retry starts direct. No persistent preference is
+stored. The working site continues to use direct OpenFreeMap and independent OSM.
 
 The endpoint is only enabled under `TEST_STAND` and checks the existing session.
 It accepts GET for known Bright/Fiord asset paths at a fixed HTTPS host.
 There are no redirects, forwarded credentials, arbitrary targets or prefetch.
 The response is limited to 4 MiB and 7 seconds. Cached map files are private
 to the browser, capped at one day and the remaining upstream lifetime.
-Traffic for requested primary assets now passes through the test VPS.
+Only the relay leg passes through the test VPS. A slow direct response can briefly overlap with its relay request.
 When a provider style changes, check the resource paths and MIME types in
 `src/test-basemap.mjs` before widening any rule.
 

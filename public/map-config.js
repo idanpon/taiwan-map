@@ -7,7 +7,7 @@ export const mapConfiguration=Object.freeze({
  primaryRelay:globalThis.TAIWAN_CONFIG?.testStand===true?new URL('/api/basemap/',import.meta.url).href:null,
  fallbackTiles:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
  fallbackHost:'tile.openstreetmap.org',
- failure:Object.freeze({requestTimeoutMs:8000,initialTimeoutMs:18000,errorWindowMs:20000,errorCount:4,errorGraceMs:4000,styleAttempts:3,styleRetryMs:1500,connectivityTimeoutMs:3500,retryCooldownMs:5000})
+ failure:Object.freeze({relayDelayMs:1200,requestTimeoutMs:8000,initialTimeoutMs:18000,errorWindowMs:20000,errorCount:4,errorGraceMs:4000,styleAttempts:3,styleRetryMs:1500,connectivityTimeoutMs:3500,retryCooldownMs:5000})
 });
 export function fallbackStyle(config=mapConfiguration){
  return {version:8,sources:{'osm-reserve':{type:'raster',tiles:[config.fallbackTiles],tileSize:256,minzoom:0,maxzoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>'}},layers:[{id:'reserve-background',type:'background',paint:{'background-color':'#f2efe9'}},{id:'osm-reserve',type:'raster',source:'osm-reserve'}]};
