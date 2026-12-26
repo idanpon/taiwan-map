@@ -36,7 +36,7 @@ import {form,values,populateRouteZones} from './route-planning-forms.js';
 import {createRoutePlanningDrag} from './route-planning-drag.js';
 import {routeMoveInterval} from './route-drop-plan.js';
 import {moveRouteCommands} from './route-choice-actions.js';
-import {printRoute} from './route-print.js';
+import {exportRoute} from './route-print.js';
 import {ticketTimeReviewFields,ticketTimeCommands,initTicketTimeReview} from './route-ticket-timing.js';
 import {compactWhen} from './route-time.js';
 import {networkFailure} from './api-client.js';
@@ -1145,7 +1145,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    const rows=excludedRoutePlacements(model.sources,model.working);
    return show('Исключённые пункты',excludedList(model.sources,rows,allowed));
   }
-  if(name==='print-route'){closeMoreMenu();return printRoute(model);}
+  if(name==='export-route'){closeMoreMenu();return exportRoute(model,toast);}
   if(name==='registry')return show('Билеты и брони',(allowed?btn('new-booking','','＋ Бронь'):'')+registry(model));
   if(name==='download')return download(id);
   if(name==='view-file')return viewFile(id);

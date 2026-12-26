@@ -15,10 +15,11 @@
 .route-more { position:relative; }
 .route-more>summary { display:flex; width:38px; padding:0; list-style:none; cursor:pointer; }
 .route-more>summary::-webkit-details-marker { display:none; }
-.route-more>div { position:absolute; z-index:2; right:0; top:100%; width:max-content; display:grid; padding:4px; border:1px solid var(--ui-border-panel); border-radius:var(--ui-radius-panel); background:var(--ui-surface-panel); box-shadow:var(--ui-shadow-panel); }
+.route-more>div { position:absolute; z-index:2; right:0; top:100%; width:max-content; height:max-content; min-height:0; display:flex; flex-direction:column; padding:4px; border:1px solid var(--ui-border-panel); border-radius:var(--ui-radius-panel); background:var(--ui-surface-panel); box-shadow:var(--ui-shadow-panel); }
 .route-more>div:popover-open { position:fixed; inset:auto; margin:0; color:inherit; overflow:auto; overscroll-behavior:contain; }
 .route-more>div[popover]:not(:popover-open) { display:none; }
-.route-more>div .route-button { justify-content:flex-start; }
+.route-more>div .route-button { flex:none; justify-content:flex-start; text-align:start; }
+.route-more>div .route-button svg { flex:none; }
 .route-search-controls { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:8px; }
 .route-search-actions { display:contents; }
 .route-search-controls .planner-search { display:flex; align-items:center; padding-inline:12px; gap:8px; min-height:38px; margin:0; }
@@ -399,6 +400,7 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .planning-model-3 #planning-trip-edit { min-width:0; width:auto; padding:4px var(--ui-space-1); color:var(--ui-accent); font-size:var(--ui-text-caption); text-align:start; }
 .planning-model-3 #planning-trip-edit :is(.planner-trip-edit-label,svg) { display:none; }
 .planning-model-3 #planning-trip-edit .planner-trip-edit-summary { display:block; overflow-wrap:anywhere; white-space:normal; text-decoration:underline; text-underline-offset:.18em; }
+.planning-model-3 #planning-trip-edit .planner-trip-edit-summary>span { text-decoration:inherit; text-underline-offset:inherit; }
 .planning-model-3 #planning-trip { margin:0; }
 .planning-model-3 :is(#planning-trip,.planner-trip-edit-summary)>span { display:inline-block; max-width:100%; text-wrap:balance; }
 

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routeFixture} from './route-ui-fixture.mjs';
 import {routeUIScenario,manualRouteDemoScenario} from './route-ui-scenario.mjs';
-import {printItinerary} from '../public/route-print.js';
+import {routeHtml} from '../public/route-planning-view.js';
+import {itinerary,printItinerary} from '../public/route-print.js';
 import {viewedModel} from '../public/route-planning-model.js';
 import {serviceDates} from '../public/route-ticket-summary.js';
 import {derivePlanning} from '../public/planning-projection.js';
@@ -84,6 +85,13 @@ test('print uses the working branch regardless of viewed tab and exposes only it
  s.documents.push({title:'SECRET'});
  s.items.find(i=>i.id===ids.lunch.item).title='Обед <в парке>';
  const html=printItinerary(m);
+ const data=itinerary(m);
+ assert.deepEqual(itinerary(viewedModel(m,{[ids.decision.decision]:ids.early.option})),data);
+ assert.doesNotMatch(JSON.stringify(data),/SECRET|DEMO-|Купить билеты|напоминани/);
+ for(const allowed of [true,false]){
+  const page=routeHtml(m,{focusDay:'2035-01-04',search:'101',allowed});
+  assert.match(page,/data-route-action="export-route"[^>]*><svg[^]*?Рабочий маршрут в PDF/);
+ }
  assert.equal(printItinerary(viewedModel(m,{[ids.decision.decision]:ids.early.option})),html);
  assert.match(html,/Обед &lt;в парке&gt;/);
  assert.match(html,/7 янв[^<]*<\/h2><article><strong>Жильё[^<]*<\/strong><span>Выезд/);

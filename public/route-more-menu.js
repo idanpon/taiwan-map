@@ -6,7 +6,12 @@ function placeMenu(menu,panel,view){
  const width=viewport?.width||view.innerWidth,height=viewport?.height||view.innerHeight;
  const gap=8,above=rect.top-top-gap,below=top+height-rect.bottom-gap;
  panel.style.maxWidth=width-2*gap+'px';
- panel.style.maxHeight=Math.max(above,below)+'px';
+ // iOS can stretch the popover to the available space. Cap it at its rows.
+ const css=view.getComputedStyle(panel);
+ const frame=['paddingTop','paddingBottom','borderTopWidth','borderBottomWidth']
+  .reduce((n,key)=>n+parseFloat(css[key]),0);
+ const content=[...panel.children].reduce((n,row)=>n+row.getBoundingClientRect().height,frame);
+ panel.style.maxHeight=Math.min(Math.ceil(content),Math.max(above,below))+'px';
  const up=panel.offsetHeight>below&&above>below;
  panel.style.top=(up?rect.top-panel.offsetHeight:rect.bottom)+'px';
  panel.style.left=Math.max(left+gap,Math.min(rect.right,left+width-gap)-panel.offsetWidth)+'px';
