@@ -352,7 +352,7 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-form [data-route-date-field] .ui-date-control { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; margin:0; }
 .route-ticket-management { padding-block:8px; }
 .route-ticket-management .route-actions { margin:4px 0 0; }
-.route-file-preview { width:min(920px,calc(100% - 24px)); }
+.route-file-preview { --ui-sheet-width:920px; }
 .route-file-preview .route-actions { margin:0 0 8px; }
 .route-file-preview img { display:block; max-width:100%; max-height:68dvh; margin-inline:auto; object-fit:contain; }
 .route-pdf-pages { display:flex; justify-content:center; align-items:center; gap:8px; margin:0 0 8px; }
