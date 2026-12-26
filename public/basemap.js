@@ -30,36 +30,79 @@ export function createBasemapController({map,lib,theme='light',onState=()=>{},co
  }
  function primaryStyle(reset=true){switchStyle(config.styles[theme],'primary',{reset})}
  function useFallback(){switchStyle(fallbackStyle(config),'fallback')}
- async function request(url,type,{signal,timeout=limits.requestTimeoutMs,report=true,epoch=generation}={}){
+ // The selected route belongs to this map instance. A new map starts direct.
+ const primaryPrefix='https://'+config.primaryHost+'/';
+ let preferRelay=false;
+ async function readAsset(url,type,signal,credentials='omit'){
+  const response=await fetcher(url,{signal,credentials,referrerPolicy:'strict-origin-when-cross-origin'});
+  if(!response.ok)throw Object.assign(new Error('Map resource HTTP '+response.status),{status:response.status,url});
+  const data=type==='json'?await response.json():await response.arrayBuffer();
+  if(config.primaryRelay){
+   if(type==='json'&&url.includes('/styles/')&&(data?.version!==8||!data.sources||!Array.isArray(data.layers)))throw new Error('Invalid map style');
+   if(type==='json'&&url.endsWith('/planet')&&!data?.tiles?.length)throw new Error('Invalid tile source');
+   if(response.headers.get('content-type')?.startsWith('text/html'))throw new Error('Unexpected map response');
+  }
+  return {data,cacheControl:response.headers.get('cache-control'),expires:response.headers.get('expires'),etag:response.headers.get('etag')||undefined};
+ }
+ async function loadAsset(url,type,signal,epoch,auxiliary){
+  if(!config.primaryRelay||!url.startsWith(primaryPrefix))return readAsset(url,type,signal);
+  const relay=()=>readAsset(config.primaryRelay+url.slice(primaryPrefix.length),type,signal,'same-origin');
+  if(preferRelay)return relay();
+
+  // Race complete bodies. A stalled HTTP 200 must not hold up the map.
+  // Never start the second transfer on a fast success or on cancellation.
+  const direct=readAsset(url,type,signal);
+  let timer;
+  try{
+   const delayed=new Promise(resolve=>{
+    timer=timers.set(resolve,limits.relayDelayMs);
+    direct.catch(()=>resolve());
+   });
+   const alternative=delayed.then(async()=>{
+    signal.throwIfAborted();
+    if(!current(epoch)||!active)throw new DOMException('Inactive map','AbortError');
+    return {relayed:await relay()};
+   });
+   const winner=await Promise.any([direct,alternative]);
+   if(!winner.relayed)return winner;
+   if(!auxiliary&&current(epoch)&&active&&!signal.aborted)preferRelay=true;
+   return winner.relayed;
+  }finally{timers.clear(timer)}
+ }
+ async function request(url,type,{signal,timeout=limits.requestTimeoutMs,report=true,epoch=generation,auxiliary=false}={}){
   const controller=new AbortController();running.add(controller);let timedOut=false;
-  const abort=()=>controller.abort();if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
+  const abort=()=>controller.abort();
+  if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
   const timer=timers.set(()=>{timedOut=true;controller.abort()},timeout);
   try{
-   const response=await fetcher(url,{signal:controller.signal,credentials:'omit',referrerPolicy:'strict-origin-when-cross-origin'});
-   if(!response.ok)throw Object.assign(new Error('Map resource HTTP '+response.status),{status:response.status,url});
-   const data=type==='json'?await response.json():await response.arrayBuffer();
-      return {data,cacheControl:response.headers.get('cache-control'),expires:response.headers.get('expires'),etag:response.headers.get('etag')||undefined};
+   controller.signal.throwIfAborted();
+   return await loadAsset(url,type,controller.signal,epoch,auxiliary);
   }catch(error){
    if(report&&current(epoch)&&(!controller.signal.aborted||timedOut))failure(url,type);
+   if(controller.signal.aborted&&!timedOut)throw controller.signal.reason;
    throw error;
-  }finally{timers.clear(timer);signal?.removeEventListener('abort',abort);running.delete(controller)}
+  }finally{
+   timers.clear(timer);signal?.removeEventListener('abort',abort);running.delete(controller);
+   // Both paths share this signal. The winning response has already been consumed.
+   controller.abort();
+  }
  }
- function resource(url){
-  try{const parsed=new URL(url);if(parsed.hostname===(provider==='primary'?config.primaryHost:config.fallbackHost))return parsed}catch{}
-  return null;
- }
- // Only style, TileJSON and real tiles are wrapped. Sprite and glyph failures
- // cannot contribute to automatic provider failure decisions.
+ const auxiliaryTypes=['Glyphs','SpriteJSON','SpriteImage'];
  function transformRequest(url,type){
-  if(['Style','Source','Tile'].includes(type)&&resource(url))return {url:protocol+'://'+generation+'/'+type+'/'+encodeURIComponent(url)};
+  const primary=url.startsWith(primaryPrefix);
+  const relevant=['Style','Source','Tile'].includes(type)&&(provider==='primary'?primary:url.startsWith('https://'+config.fallbackHost+'/'));
+  if(relevant||(config.primaryRelay&&primary&&auxiliaryTypes.includes(type))){
+   return {url:protocol+'://'+generation+'/'+type+'/'+encodeURIComponent(url)};
+  }
   return {url};
  }
  lib.addProtocol(protocol,async(parameters,abortController)=>{
-  const match=parameters.url.match(/^taiwan-basemap:\/\/(\d+)\/(Style|Source|Tile)\/(.*)$/);
+  const match=parameters.url.match(/^taiwan-basemap:\/\/(\d+)\/(Style|Source|Tile|Glyphs|SpriteJSON|SpriteImage)\/(.*)$/);
   if(!match)throw new Error('Invalid basemap request');
   const epoch=Number(match[1]),url=decodeURIComponent(match[3]);
   if(!current(epoch))throw new DOMException('Cancelled','AbortError');
-  const result=await request(url,parameters.type==='json'?'json':'arrayBuffer',{signal:abortController.signal,epoch});
+  const auxiliary=auxiliaryTypes.includes(match[2]);
+  const result=await request(url,parameters.type==='json'?'json':'arrayBuffer',{signal:abortController.signal,epoch,auxiliary,report:!auxiliary});
   if(!current(epoch)||abortController.signal.aborted)throw new DOMException('Cancelled','AbortError');
   if(match[2]==='Style'&&(result.data?.version!==8||!result.data.sources||!Array.isArray(result.data.layers))){failure(url,'json');throw new Error('Invalid basemap style')}
   if(match[2]==='Tile'&&current(epoch)){
@@ -102,6 +145,7 @@ export function createBasemapController({map,lib,theme='light',onState=()=>{},co
  }
  async function retry(){
   if(disposed||checking||!active||timers.now()<retryAllowedAt)return false;
+  preferRelay=false;
   checking=true;retryAllowedAt=timers.now()+limits.retryCooldownMs;cancelDecision();cancelRoot();notify('checking');
   const epoch=generation,sequence=++retrySequence;retryController=new AbortController();
   try{

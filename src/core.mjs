@@ -1,4 +1,5 @@
 import { seed } from './seed.mjs';
+import { relayBasemap } from './basemap-relay.mjs';
 import { handleCatalog } from './catalog.mjs';
 import { handleStatuses } from './statuses.mjs';
 import { handlePlaceState } from './place-state.mjs';
@@ -41,6 +42,10 @@ async function handleApi(request, env, context = {}) {
       return json({ ok: true });
     }
     if (path === '/api/public/data' && request.method === 'GET') return await publicCatalog(db);
+    if (!env.TEST_STAND && env.FRONTEND_ORIGIN && path.startsWith('/api/basemap/')) {
+      if (request.headers.get('origin') !== env.FRONTEND_ORIGIN) fail(403, 'Источник запроса не разрешён.');
+      return await relayBasemap(request, context.clientIp);
+    }
     if (!['GET', 'HEAD'].includes(request.method)) {
       if (!allowedOrigins(env, url).has(request.headers.get('origin')))
         fail(403, 'Источник запроса не разрешён.');
@@ -157,7 +162,9 @@ export function apiErrorResponse(request, env, status, message) {
 function corsResponse(request, env, response) {
   const origin = request.headers.get('origin');
   const headers = new Headers(response.headers);
-  headers.set('Vary', 'Origin');
+  if (!headers.get('Vary')?.split(/, */).some(name => name.toLowerCase() === 'origin')) {
+    headers.append('Vary', 'Origin');
+  }
   if (origin && allowedOrigins(env, new URL(request.url)).has(origin)) {
     headers.set('Access-Control-Allow-Origin', origin);
     if (env.AUTH_MODE !== 'bearer') headers.set('Access-Control-Allow-Credentials', 'true');
