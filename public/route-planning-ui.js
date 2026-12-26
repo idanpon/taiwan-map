@@ -60,6 +60,35 @@ export async function submitRouteChange(api,draft,acknowledgements){
  return null;
 }
 
+// An installed app can save the already loaded file without navigating to a blob URL.
+function enableAttachmentSave(link,blob,name,signal){
+ if(!(navigator.standalone||matchMedia('(display-mode: standalone)').matches)||!navigator.share)return;
+ let files;
+ try{
+  files=[new File([blob],name,{type:blob.type})];
+  if(!navigator.canShare?.({files}))return;
+ }catch{return;}
+ const save=document.createElement('button');
+ save.type='button';
+ save.className=link.className;
+ save.innerHTML=icon('download')+'<span>Сохранить</span>';
+ save.onclick=async()=>{
+  if(save.disabled)return;
+  save.disabled=true;
+  try{await navigator.share({files});}
+  catch(error){
+   if(signal.aborted||error.name==='AbortError')return;
+   save.replaceWith(link);
+   link.focus({preventScroll:true});
+   const info=document.createElement('p');
+   info.setAttribute('role','status');
+   info.textContent='Системное меню недоступно. Файл можно скачать.';
+   link.parentElement.after(info);
+  }finally{save.disabled=false;}
+ };
+ link.replaceWith(save);
+}
+
 // One snapshot and one command path for every structural writer in this screen.
 export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifications,openSettings,onRefresh,toast,onState}){
  let model=null,allowed=false,display={},choices={},busy=false,dirty=false,current=null,stack=[],draft=null,epoch=0,reminder=null,refreshTimer=null;
@@ -100,14 +129,12 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   return false;
  };
  const inspector=makeDialog('route-planning-inspector','Связанная запись'),inspectorContent=inspector.querySelector('[data-route-content]');
- inspector.querySelector('[data-route-close]').onclick=()=>inspector.close();inspector.querySelector('[data-route-back]').innerHTML=icon('back')+'<span>К предпросмотру</span>';inspector.querySelector('[data-route-back]').onclick=()=>inspector.close();installDialogBackdrop(inspector);
+ inspector.querySelector('[data-route-back]').innerHTML=icon('back')+'<span>К предпросмотру</span>';
  const filePreview=makeDialog('route-planning-file','Просмотр вложения');
  const fileContent=filePreview.querySelector('[data-route-content]');
  let fileUrl='',fileAbort;
  filePreview.classList.add('route-file-preview');
- filePreview.querySelector('[data-route-close]').onclick=()=>filePreview.close();
  filePreview.querySelector('[data-route-back]').hidden=true;
- installDialogBackdrop(filePreview);
  function releaseFile(){
   fileAbort?.abort();fileAbort=undefined;fileContent.replaceChildren();
   if(fileUrl){const previous=fileUrl;fileUrl='';setTimeout(()=>URL.revokeObjectURL(previous),1000);}
@@ -115,7 +142,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  // The close event can arrive after a new preview has already opened.
  filePreview.addEventListener('close',()=>{if(!filePreview.open)releaseFile();});
 
- async function viewFile(id){
+ async function viewFile(id,trigger){
   releaseFile();
   fileAbort=new AbortController();
   const {signal}=fileAbort,captured=epoch;
@@ -123,7 +150,13 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   const row=byId(model.sources,'documents',id);
   setHeading(filePreview,row?.title||'Вложение',{icon:icon('file'),label:'Просмотр вложения',tone:'accent'});
   fileContent.innerHTML='<p role="status">Загружаем вложение…</p>';
-  if(!filePreview.open)filePreview.showModal();
+  if(!filePreview.open){
+   // WebKit can leave the underlying dialog itself focused after a tap.
+   // Native dialog close then restores that focus instead of the attachment.
+   trigger?.focus({preventScroll:true});
+   filePreview.showModal();
+  }
+  filePreview.querySelector('.ui-overlay-body').scrollTop=0;
   fitSheetTitle(filePreview);
   filePreview.querySelector('h2').focus({preventScroll:true});
   try{
@@ -137,12 +170,14 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    }
    const blob=await api(path+'/content',{responseType:'blob',signal});
    if(!active())return;
-   fileUrl=URL.createObjectURL(blob.slice(0,blob.size,mime));
+   const data=blob.slice(0,blob.size,mime);
+   fileUrl=URL.createObjectURL(data);
    const name=doc.asset.original_name||doc.title;
    const media=mime==='application/pdf'
     ?'<div data-pdf-preview><p role="status">Готовим страницы PDF…</p></div>'
     :`<img src="${esc(fileUrl)}" alt="${esc(doc.title)}">`;
    fileContent.innerHTML=`<div class="route-actions"><a class="ui-button ui-button--quiet route-button" download="${esc(name)}" href="${esc(fileUrl)}">${icon('download')}<span>Скачать</span></a><a class="ui-button ui-button--quiet route-button" target="_blank" rel="noopener noreferrer" href="${esc(fileUrl)}">${icon('external')}<span>Открыть отдельно</span></a></div>${media}`;
+   enableAttachmentSave(fileContent.querySelector('a[download]'),data,name,signal);
    if(mime==='application/pdf'){
     const mount=fileContent.querySelector('[data-pdf-preview]');
     await mountPdfPreview(mount,blob,signal).catch(()=>{mount.textContent='PDF можно открыть отдельно или скачать.';});
@@ -168,7 +203,16 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   const card=detail({...model,sources,derived:derivePlanning(sources,model.evaluated_at)},type,id,false,{preview:true});
   setHeading(inspector,card.title,card.appearance);inspectorContent.innerHTML=card.html;if(!inspector.open)inspector.showModal();fitSheetTitle(inspector);inspector.querySelector('.ui-overlay-body').scrollTop=0;
  }
- for(const d of [dialog,preview]){const close=()=>{if(d===preview?!busy:canClose())d.close();};d.querySelector('[data-route-close]').onclick=close;d.querySelector('[data-route-back]').onclick=()=>d===preview?close():back();installDialogBackdrop(d,{canClose:()=>d===preview?!busy:canClose()});d.addEventListener('cancel',e=>{if(d===preview?busy:!canClose())e.preventDefault();});const swipe=installSheetSwipe({card:d,document,enabled:()=>d.open&&!busy,close});d.addEventListener('close',swipe.cancel);}
+ for(const d of [dialog,preview,inspector,filePreview]){
+  const allowedToClose=()=>d===dialog?canClose():d!==preview||!busy;
+  const close=()=>{if(allowedToClose())d.close();};
+  d.querySelector('[data-route-close]').onclick=close;
+  d.querySelector('[data-route-back]').onclick=d===dialog?back:close;
+  installDialogBackdrop(d,{canClose:allowedToClose});
+  d.addEventListener('cancel',e=>{if(!allowedToClose())e.preventDefault();});
+  const swipe=installSheetSwipe({card:d,document,enabled:()=>d.open&&!busy,close});
+  d.addEventListener('close',swipe.cancel);
+ }
  preview.addEventListener('close',()=>{
   if(dialog.open&&!preview.open&&[document.body,dialog].includes(document.activeElement))
    dialog.querySelector('h2').focus({preventScroll:true});
@@ -1098,7 +1142,10 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   const routeContext=routeCard&&{day:routeCard.dataset.stayDay,fromCommon:routeCard.hasAttribute('data-route-common')};
   if(name==='open'){
    const [type,value]=id.split(':');
-   if(preview.open||inspector.open)inspect(type,value);
+   if(preview.open||inspector.open){
+    if(!inspector.open)trigger?.focus({preventScroll:true});
+    inspect(type,value);
+   }
    else{
     if(trigger&&canvas.contains(trigger)&&!dialog.open)trigger.focus({preventScroll:true});
     open(type,value,{routeContext:routeContext||undefined});
@@ -1148,7 +1195,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   if(name==='export-route'){closeMoreMenu();return exportRoute(model,toast);}
   if(name==='registry')return show('Билеты и брони',(allowed?btn('new-booking','','＋ Бронь'):'')+registry(model));
   if(name==='download')return download(id);
-  if(name==='view-file')return viewFile(id);
+  if(name==='view-file')return viewFile(id,trigger);
   if(name==='refresh-preview')return refreshPreview();
   if(name==='group-suggestion'&&allowed){const group=draft?.preview.groups.find(g=>g.placement_id===id);if(!group?.nearest_start)return;const commands=structuredClone(draft.commands),c=commands.find(c=>c.type==='apply_group_shift'&&c.id===id);if(c){c.data.starts_at=group.nearest_start;return stage(commands,'Групповой перенос',draft.after);}}
   if(!allowed)return;
@@ -1223,7 +1270,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  const dateSwipe=installRouteCalendarNavigation({canvas,
   enabled:()=>Boolean(model)&&!manualMove.moving&&!busy&&!document.querySelector('dialog[open]'),
   navigateMonth:moveMonth});
- return {update,render,refreshDay,open,edit:()=>editors.handle('new',''),canLeave:canClose,get active(){return Boolean(model)},get blocked(){return busy||dirty||dialog.open||preview.open},refreshDevices:()=>reminder?.updateDevices(),openHash(){
+ return {update,render,refreshDay,open,edit:()=>editors.handle('new',''),canLeave:canClose,get active(){return Boolean(model)},get blocked(){return busy||dirty||dialog.open||preview.open||inspector.open||filePreview.open},refreshDevices:()=>reminder?.updateDevices(),openHash(){
   const params=new URLSearchParams(location.hash.slice(1)),row=history.state?.routeRow;
   for(const type of ['item','placement','placement-preparation','variant-purchase','purchase','need','booking','service','decision','option','document','deadline'])if(params.has(type)){
    const id=params.get(type),routeContext=row?.type===type&&row.id===id?{day:row.day,fromCommon:row.fromCommon}:undefined;

@@ -4,6 +4,7 @@ export function installSheetSwipe({card,document,enabled,close}){
  const reset=()=>{card.classList.remove('is-swiping');card.style.removeProperty('--ui-sheet-drag')};
  return installSwipeGesture({surface:card,axis:'y',direction:1,pointer:false,clickTarget:document,enabled,
   canStart:event=>{
+   if(document.defaultView?.visualViewport?.scale>1.01)return false;
    if(document.getSelection?.()?.type==='Range')return false;
    if(event.target.closest('input,textarea,select,a,summary,button:not(.copy-text),[contenteditable]:not([contenteditable="false"])'))return false;
    return Boolean(event.target.closest('.ui-overlay-heading'))||(card.querySelector('.ui-overlay-body')?.scrollTop||0)<=1;

@@ -338,6 +338,16 @@ test('scrolling a card body, editing fields, upward pulls and short pulls do not
  const f=cardFixture();f.body.scrollTop=150;assert.equal(f.drag('body').prevented,undefined);assert.equal(f.closed(),0);
  f.body.scrollTop=0;f.drag('input');f.drag('body',-110);f.drag('header',20);assert.equal(f.closed(),0);assert.equal(f.styles.size,0);
 });
+test('panning a zoomed page cannot dismiss a sheet, normal swipes resume after zooming out',()=>{
+ const f=cardFixture();
+ f.document.defaultView={visualViewport:{scale:2}};
+ assert.equal(f.drag('body').prevented,undefined);
+ f.drag('header');
+ assert.equal(f.closed(),0);
+ f.document.defaultView.visualViewport.scale=1;
+ f.drag('header');
+ assert.equal(f.closed(),1);
+});
 test('dismissing a card blocks its ghost click but allows a fresh tap on the map immediately',()=>{
  const f=cardFixture();f.drag('header');
  const event=()=>({detail:1,timeStamp:310,preventDefault(){},stopImmediatePropagation(){this.stopped=true}});
