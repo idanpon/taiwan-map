@@ -1,3 +1,4 @@
+import {applyOperations} from '../src/assistant-changes.mjs';
 import {join} from 'node:path';
 import {routeFixture,ref,NOW} from '../tests/route-ui-fixture.mjs';
 import {manualRouteDemoScenario,routeUIScenario,extendedStayScenario} from '../tests/route-ui-scenario.mjs';
@@ -6,11 +7,31 @@ import {TRIP,passwordHash} from '../src/auth.mjs';
 import {createDocumentStorage,documentHash} from '../server/document-storage.mjs';
 import {startDocumentUpload,receiveDocumentUpload,finalizeDocumentUpload} from '../src/documents.mjs';
 
+// The interactive fixture needs real place identities for search, booking matches and night markers.
+function seedDemoLodging(f){
+ const points=[
+  ['hotel','Жильё в Тайбэе — уточнить отель',25.03530,121.56580],
+  ['parkHotel','Отель у парка',25.03170,121.56150],
+  ['streetHotel','Апартаменты на Старой улице',25.03700,121.56100],
+  ['riverHotel','Отель у реки',25.03505,121.56955]
+ ];
+ const ids=Object.fromEntries(points.map(([key])=>[key,'demo-'+key]));
+ const operations=points.map(([key,name,lat,lon])=>({
+  key,kind:'place.create',hidden:false,data:{name,city:'Тайбэй',category_id:'lodging',lat,lon,
+   summary:'Вымышленное жильё для проверки планировщика.',
+   coordinate_accuracy:'Условная точка демосценария. По этому адресу нет подтверждённого отеля.',
+   coordinate_source_url:'https://github.com/idanpon/taiwan-map/blob/staging/scripts/route-demo.mjs'}
+ }));
+ applyOperations(f.db,f.users.editor,{operations,ids});
+ return ids;
+}
+
 export async function seedRouteDemo(dir,{passwords={},keepFixtureSessions=false}={}){
  const filename=join(dir,'demo.sqlite');
  const f=await routeFixture({after(){}},{filename});
  try{
-  const route=routeUIScenario(f),scope=f.model().sources.scopes.find(s=>!s.parent_scope_id).id;
+  const lodging=seedDemoLodging(f);
+  const route=routeUIScenario(f,lodging),scope=f.model().sources.scopes.find(s=>!s.parent_scope_id).id;
   run(f.db,"UPDATE trips SET departure_date='2035-01-03',start_date='2035-01-04',end_date='2035-01-23',timezone='Asia/Taipei' WHERE id=?",TRIP);
   const extra=f.write([
    {key:'check',type:'create_item',data:{kind:'task',title:'Уточнить условия входа и возможность перенести время посещения',priority:'high'}},
@@ -106,7 +127,7 @@ export async function seedRouteDemo(dir,{passwords={},keepFixtureSessions=false}
    {key:'termsLink',type:'create_document',data:{kind:'link',title:'Инструкция для входа · демонстрационная ссылка',external_url:'https://example.com/'}},
    {key:'ticketLink',type:'attach_document',expected_version:0,document_id:ref('termsLink','document'),booking_id:ref('eveningBooking','booking'),service_id:ref('eveningTicket','service')}
   ]);
-  const manual=manualRouteDemoScenario(f),extraStays=extendedStayScenario(f);
+  const manual=manualRouteDemoScenario(f),extraStays=extendedStayScenario(f,lodging);
   return {dir,filename,model:f.model(),ids:{...route,...extra,...docs,...evening,manual,extraStays},bytes};
  }finally{f.db.close();}
 }

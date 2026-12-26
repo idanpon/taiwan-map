@@ -1,4 +1,8 @@
 import test from 'node:test';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {seedRouteDemo} from '../scripts/route-demo.mjs';
 import assert from 'node:assert/strict';
 import {routeFixture} from './route-ui-fixture.mjs';
 import {routeUIScenario,manualRouteDemoScenario} from './route-ui-scenario.mjs';
@@ -96,4 +100,17 @@ test('print uses the working branch regardless of viewed tab and exposes only it
  assert.match(html,/Обед &lt;в парке&gt;/);
  assert.match(html,/7 янв[^<]*<\/h2><article><strong>Жильё[^<]*<\/strong><span>Выезд/);
  assert.doesNotMatch(html,/SECRET|DEMO-|Купить билеты|напоминани/);
+});
+
+test('demo search separates lodging and Taipei 101 without losing confirmed nights',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'trip-search-'));
+ t.after(()=>rmSync(dir,{recursive:true}));
+ const {model}=await seedRouteDemo(dir);
+ const search=q=>routeHtml(model,{focusDay:'2035-01-04',search:q});
+ assert.match(search('101'),/Прогулка по Синьи/);
+ assert.doesNotMatch(search('101'),/data-kind="stay"/);
+ assert.match(search('Отель у реки'),/data-kind="stay"/);
+ const coverage=model.derived.housing_coverage;
+ assert.deepEqual(coverage.map(r=>r.night).sort(),[4,5,6,18,19,20,21,22].map(d=>'2035-01-'+String(d).padStart(2,'0')));
+ assert.ok(coverage.every(r=>model.sources.places.some(p=>p.id===r.place_id&&p.category_id==='lodging')));
 });
