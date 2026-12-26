@@ -97,6 +97,29 @@ and the filters scroll independently. Dimensions live in the page until
 reload. At widths up to 1000 px, the list and filters share one scroll area
 and the dividers are hidden.
 
+## Delivering the primary map on Pages
+
+[Production rollout](../specs/2026-12-26-public-basemap.md). Try OpenFreeMap
+directly first. On error or after 1.2 seconds without a complete response,
+request the same asset through the configured API. Accept the first usable
+body and cancel the other transfer. Both share the original eight-second
+deadline. If the relay supplies a style, source or tile, stay on it through
+zooms and theme changes. A new map or explicit retry starts direct. Fonts
+and sprites can use the relay independently. The OSM reserve stays direct.
+
+Pages requests `GET /api/basemap/` assets without cookies or bearer tokens.
+For guests and members the same public handler accepts the configured frontend
+origin only. It restricts targets to Bright and Fiord assets at one fixed
+HTTPS host. No forwarding of user headers or redirects. Requests do not read
+or write trip data. The closed test environment keeps its session check.
+
+Each process limits upstream traffic to eight sockets, 48 pending or active
+requests, 7 seconds and 4 MiB per asset. Token buckets allow bursts of 120
+requests per client and 240 in total, refilling at 16 and 60 per second.
+The client key comes from the existing trusted proxy. A shared 32 MiB burst
+budget refills at 2 MiB/s. Overload returns HTTP 429 on map assets only.
+Cache lifetime is bounded by the upstream lifetime and one day.
+
 ## Failure decisions
 
 `basemap.js` observes actual Style, Source (TileJSON) and Tile requests with a
