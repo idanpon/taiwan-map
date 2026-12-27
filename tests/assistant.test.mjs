@@ -152,6 +152,42 @@ test('OAuth refresh rotates, revocation and account changes stop access; scopes 
   assert.equal((await write.json()).result.structuredContent.status,403);
 });
 
+test('MCP serves the current preview to clients with cached production tool metadata',async t=>{
+  const f=await fixture(t),grant=await f.grant();
+  const client=new Client({name:'cached-tools',version:'1'});
+  const endpoint=new URL('/api/assistant/mcp',f.env.APP_ORIGIN);
+  const transport=new StreamableHTTPClientTransport(endpoint,{
+    requestInit:{headers:{Authorization:'Bearer '+grant.access_token}},
+    fetch:(url,init)=>handle(new Request(url,init),f.env)
+  });
+  await client.connect(transport);
+  t.after(()=>client.close());
+  const {tools}=await client.listTools();
+  const {resources}=await client.listResources();
+  const current=tools.find(t=>t.name==='proposal_preview')._meta.ui.resourceUri;
+  for(const name of ['proposal_preview','proposal_read','proposal_apply']){
+    const meta=tools.find(t=>t.name===name)._meta;
+    assert.equal(meta.ui.resourceUri,current);
+    assert.equal(meta['openai/outputTemplate'],current);
+  }
+  const [widget]=(await client.readResource({uri:current})).contents;
+  assert.equal(widget.mimeType,'text/html;profile=mcp-app');
+  for(const uri of ['ui://taiwan-map/proposal-2a76664457eb.html','ui://taiwan-map/proposal-7c4d87d6fbdf.html']){
+    const {contents}=await client.readResource({uri});
+    assert.deepEqual(contents,[{...widget,uri}]);
+    assert.ok(resources.some(r=>r.uri===uri&&r.mimeType===widget.mimeType));
+    const anonymous=await handle(new Request(endpoint,{method:'POST',
+      headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'resources/read',params:{uri}})}),f.env);
+    assert.equal(anonymous.status,401);
+  }
+  assert.ok(resources.some(r=>r.uri===current));
+  assert.equal(resources.length,new Set(resources.map(r=>r.uri)).size);
+  for(const uri of ['ui://taiwan-map/proposal-000000000000.html',current+'?other',current.replace('taiwan-map','unknown')]){
+    await assert.rejects(client.readResource({uri}),/Resource not found/);
+  }
+});
+
 test('official MCP client initializes, reads resource, saves, previews and applies exact proposal',async t=>{
   const f=await fixture(t),g=await f.grant(),client=new Client({name:'integration-test',version:'1'});
   const transport=new StreamableHTTPClientTransport(new URL(f.env.APP_ORIGIN+'/api/assistant/mcp'),{requestInit:{headers:{Authorization:'Bearer '+g.access_token}},fetch:(url,init)=>handle(new Request(url,init),f.env)});
