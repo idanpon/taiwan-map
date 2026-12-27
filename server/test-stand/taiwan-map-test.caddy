@@ -1,0 +1,6 @@
+taiwan-test.svobodadlaseti.beer {
+	header X-Robots-Tag "noindex"
+	reverse_proxy 127.0.0.1:18081 {
+		header_up X-Real-IP {remote_host}
+	}
+}

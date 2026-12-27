@@ -61,13 +61,22 @@ export const escapeHtml = (value) =>
 export function trackTouchInput(document){
  const root=document.documentElement;
  const options={capture:true,passive:true};
- document.addEventListener('pointerdown',event=>root.toggleAttribute('data-ui-touch',event.pointerType==='touch'),options);
- document.addEventListener('touchstart',()=>root.setAttribute('data-ui-touch',''),options);
+ // WebKit can mark a dialog's return target :focus-visible after a mouse click.
+ // Hover may resume on pointer movement, but only a key changes focus modality.
+ function pointer(touch){
+  root.setAttribute('data-ui-pointer','');
+  root.toggleAttribute('data-ui-touch',touch);
+ }
+ document.addEventListener('pointerdown',event=>pointer(event.pointerType==='touch'),options);
+ document.addEventListener('touchstart',()=>pointer(true),options);
  document.addEventListener('pointermove',event=>{
   if(event.pointerType==='mouse'&&root.hasAttribute('data-ui-touch'))root.removeAttribute('data-ui-touch');
  },options);
  document.addEventListener('keydown',event=>{
-  if(!event.isComposing&&!event.metaKey&&!event.ctrlKey&&!event.altKey)root.removeAttribute('data-ui-touch');
+  // Option+Tab includes buttons and links in Safari's keyboard navigation.
+  if(event.isComposing||event.metaKey||event.ctrlKey||(event.altKey&&event.key!=='Tab'))return;
+  root.removeAttribute('data-ui-touch');
+  root.removeAttribute('data-ui-pointer');
  },true);
 }
 

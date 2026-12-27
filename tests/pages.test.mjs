@@ -32,7 +32,8 @@ test('Pages build supports repository subpaths and publishes no server code or c
   assert.ok(html.includes("worker-src 'self'"));assert.ok(html.includes('https://tiles.openfreemap.org'));
   assert.ok(html.includes('rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v='+version+'"'));
   assert.deepEqual(await readFile(join(output,'apple-touch-icon.png')),await readFile('public/apple-touch-icon.png'));
-  assert.ok((await readFile(join(output,'accounts.js'),'utf8')).includes("from './dialogs.js?v="+version+"'"));
+  assert.ok((await readFile(join(output,'accounts.js'),'utf8')).includes("from './account-edits.js?v="+version+"'"));
+  assert.ok((await readFile(join(output,'account-edits.js'),'utf8')).includes("from './dialogs.js?v="+version+"'"));
   assert.ok(html.includes('https://tile.openstreetmap.org'));assert.ok(html.includes('strict-origin-when-cross-origin'));
   for(const name of ['theme-init.js','theme.js','map-config.js','basemap.js','map-view.js','auth-startup.js','place-lifecycle.js','dialogs.js','vendor/maplibre-6.15.0/maplibre-gl.js','vendor/maplibre-6.15.0/maplibre-gl-worker.js','vendor/maplibre-6.15.0/maplibre-gl.css','vendor/maplibre-6.15.0/LICENSE.txt'])await readFile(join(output,name));
   assert.ok((await readFile(join(output,'map-view.js'),'utf8')).includes("from './basemap.js?v="+version+"'"));

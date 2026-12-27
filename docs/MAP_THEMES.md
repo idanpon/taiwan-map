@@ -6,7 +6,7 @@ standalone ES module, module worker, stylesheet and licence are vendored under
 `public/vendor/maplibre-6.15.0/` (the modules use `.js` extensions for the
 existing static server's JavaScript MIME type). `manifest.json` records their
 SHA-256 hashes; Pages refuses to build if they differ. There is no Leaflet,
-bridge, CDN script, runtime `latest`, extra API or tile server.
+bridge, CDN script or runtime `latest`. The closed test stand uses a restricted route on its existing API to deliver the primary assets.
 
 `public/map-config.js` contains the Bright/Fiord URLs, same-origin worker path,
 OSM reserve URL and failure thresholds. Provider styles are used unchanged.
@@ -120,6 +120,11 @@ The client key comes from the existing trusted proxy. A shared 32 MiB burst
 budget refills at 2 MiB/s. Overload returns HTTP 429 on map assets only.
 Cache lifetime is bounded by the upstream lifetime and one day.
 
+The [test stand trial](../specs/2026-12-26-auto-basemap.md) uses same-origin
+requests after login. Production Pages and the closed stand share the asset
+checks in `src/basemap-relay.mjs`. Verify paths and MIME types when changing
+provider styles.
+
 ## Failure decisions
 
 `basemap.js` observes actual Style, Source (TileJSON) and Tile requests with a
@@ -138,16 +143,16 @@ errors do not count toward a decision; interrupted initial work can restart
 when the page becomes active again.
 
 Fallback latches to OSM inside the same renderer. It never retries the primary
-automatically. A compact «Резервная карта» banner keeps «Повторить» next to the status.
-The full notice with a link to the list appears if no map is available.
-A manual retry preflights the selected primary style, TileJSON
+automatically. A manual retry preflights the selected primary style, TileJSON
 and one tile in the current view while keeping the existing reserve intact.
 An unsuccessful preflight never replaces it. A successful preflight changes
 the style; a later failure returns to the reserve. A five-second button
 cooldown prevents rapid duplicate attempts; it performs no network polling.
 If the reserve also fails, show the error/list action and stop switching.
 
-OSM remains light under a dark interface. Theme changes in reserve mode only
+The floating notice combines “Резервная карта” and “Повторить” in one row.
+The shared compact action keeps its 44 px touch target. Offline and total
+failure states retain the separate list action. OSM remains light under a dark interface. Theme changes in reserve mode only
 update the saved theme; a successful restoration uses the selected Bright or
 Fiord. No offline-area downloads, cache bypass, background OSM prefetch or
 extra rendering engine are provided.
@@ -224,11 +229,14 @@ Fields, links, text selection and scrolling keep their native behaviour.
 
 ## Initial framing and compact card details
 
-The initial map view uses the same fit-to-places operation as “Все на карте”,
+The initial map view uses the same fit-to-places operation as “Показать выбранные места”,
 once both the map engine and places are ready. Later data refreshes, theme
 changes and filtering do not reset a manually positioned camera. Explicit
 focus, geolocation or fit requests take priority over initial framing.
-Mobile opens the map; the places/filter panel is opened explicitly.
+Both overview entry points reserve space for the visible zoom controls,
+toolbar, map status and mobile list toggle, including clearance for city markers.
+These insets are sampled only on a fit. A change of provider alone never moves the camera.
+Opening the map on mobile leaves the places and filters panel closed.
 
 English and local names and the address are individually copyable. Temporary
 copy feedback clears automatically; keyboard focus remains accessible. Additional
@@ -271,6 +279,7 @@ place sheet by touch leaves the map controls without a focus outline.
 Keyboard dismissal restores focus.
 
 The detail form labels its existing save request as busy, keeps an inline error
-next to the save action and clears it on the next attempt. The existing version
-conflict refresh retains the note and tag draft and now shows an inline prompt
-to review and save again. Theme changes keep the same form DOM and draft.
+next to the save action and clears it on the next attempt. A version conflict refresh reapplies just the edited
+fields. A concurrent change to the same field shows its current value above
+the draft. Identical writes converge without another prompt. Theme changes
+keep the same form DOM and draft.

@@ -1,4 +1,6 @@
-import { live, activePlacement } from './planning-readiness.js';
+import {plannedNights} from './planning-stay-nights.js';
+import {rememberedTicketFit} from './planning-ticket-reviews.js';
+import { live, activePlacement, derivePreparation } from './planning-readiness.js';
 import { boundServices, transition, canonical } from './planning-transitions.js';
 import { dayInZone } from './planning-model.js';
 import { localInstants, civilDayStart } from './trip-timezones.js';
@@ -48,7 +50,7 @@ export function placementConstraints(s,p,now){
     result.push(c);
   }
   for(const c of (s.constraints||[]).filter(c=>live(c)&&c.placement_id===p.id))add('constraint',c.id,c.version,c.kind,JSON.parse(c.values_json),{reason:c.reason});
-  const services=boundServices(s,p,now),stays=services.filter(v=>v.kind==='stay'&&v.validity==='date_range');
+  const services=boundServices(s,p,now).filter(v=>rememberedTicketFit(s,p,v)!==0),stays=services.filter(v=>v.kind==='stay'&&v.validity==='date_range');
   const stayStart=stays.map(v=>v.date_start).sort()[0],stayEnd=stays.map(v=>v.date_end).sort().at(-1);
   for(const v of services){
     const terms=JSON.parse(v.terms_json),extra={state:v.state};
@@ -79,7 +81,7 @@ export function scheduleIssue(code,placements,values={},sources=[],severity='war
   return {code,severity,hard,blocking:false,refs,values,sources,key:canonical({code,refs,values,sources})};
 }
 const source=c=>({type:c.type,id:c.source_id,version:c.version,rule:c.kind});
-function constraintIssues(p,constraints){
+function constraintIssues(s,p,constraints){
   const issues=[],start=at(p.starts_at),end=at(p.ends_at),duration=start!==null&&end!==null?(end-start)/minute:p.intended_duration_minutes;
   for(const c of constraints){
     if(['check_in_earliest','check_in_latest'].includes(c.kind)&&start===null||c.kind==='check_out_latest'&&end===null)continue;
@@ -94,7 +96,11 @@ function constraintIssues(p,constraints){
       if(!a||!b)unknown=true;
       else if(c.stay?a!==c.date_start||b!==c.date_end:a<c.date_start||b>c.date_end){mismatch=true;difference=1;}
     }
-    if(c.kind==='unknown')unknown=true;
+    if(c.kind==='unknown'){
+      // A checked interval resolves this warning only. Other moves still need the ticket constraint.
+      const ticket=c.type==='service'&&s.services.find(v=>v.id===c.source_id);
+      unknown=ticket?.state!=='confirmed'||rememberedTicketFit(s,p,ticket)!==1;
+    }
     if(mismatch)issues.push(scheduleIssue(c.kind==='window'?'WINDOW_VIOLATION':['min_duration','max_duration'].includes(c.kind)?'DURATION_VIOLATION':'PIN_MISMATCH',[p],{starts_at:p.starts_at,ends_at:p.ends_at,date_start:p.date_start,date_end:p.date_end,difference,constraint:c},[source(c)],'error',true));
     else if(unknown)issues.push(scheduleIssue('TIME_CONSTRAINT_UNKNOWN',[p],{constraint_id:c.id},[source(c)]));
   }
@@ -150,7 +156,7 @@ export function durationLimits(s,nodes,index,now,constraints){
     if(!gap.date_start&&!gap.date_end||incompleteIntersects(gap,node.start,next?.start||node.end))unknown=true;
     if(!gap.date_start&&!gap.date_end||incompleteIntersects(gap,node.start,boundary===null?nodes.at(-1)?.end||node.end:nodes[boundary].start))groupUnknown=true;
   }
-  const conflict=constraintIssues(p,constraints).some(i=>i.hard);
+  const conflict=constraintIssues(s,p,constraints).some(i=>i.hard);
   const format=(bounds,uncertain)=>{
     const value=bounds.length?Math.min(...bounds.map(b=>b.minutes)):null,current=(node.end-node.start)/minute;
     return {status:conflict?'conflict':uncertain?'unknown':value===null?'no_known_limit':value<current?'conflict':'bounded',approximate:bounds.some(b=>b.transition?.approximate||b.path?.some(t=>t.approximate)),max_minutes:uncertain?null:value===null?null:Math.max(0,value),
@@ -158,22 +164,32 @@ export function durationLimits(s,nodes,index,now,constraints){
   };
   return {placement_id:p.id,without_shift:format(direct,unknown),with_shift:format(group,groupUnknown)};
 }
-export function deriveSchedule(s,now){
+// Ignore an out-of-route ticket only when other tickets cover every affected unit.
+export function coveredByOtherTickets(preparation,placementId,serviceId){
+  const units=preparation.needs.flatMap(n=>n.targets.filter(t=>t.placement_id===placementId).flatMap(t=>t.units))
+    .filter(u=>u.candidates.some(c=>c.service_id===serviceId));
+  return units.length>0&&units.every(u=>u.status==='satisfied'&&
+    u.candidates.every(c=>c.service_id!==serviceId||c.time!=='match'));
+}
+export function deriveSchedule(s,now,preparation){
   const {nodes,incomplete}=scheduleNodes(s),issues=[],transitions=[],constraints=[],placements=[];
   const route=resolveRoute(s);
+  const outside=new Set(s.services.filter(v=>live(v)&&v.kind!=='stay'&&v.route_disposition).map(v=>v.id));
   for(const p of s.placements.filter(p=>activePlacement(s,p))){
-    const reasons=placementConstraints(s,p,now),own=constraintIssues(p,reasons);constraints.push(...reasons);issues.push(...own);
+    const reasons=placementConstraints(s,p,now).filter(c=>c.type!=='service'||!outside.has(c.source_id)||
+      !coveredByOtherTickets(preparation??=derivePreparation(s,now),p.id,c.source_id));
+    const own=constraintIssues(s,p,reasons);constraints.push(...reasons);issues.push(...own);
     const item=s.items.find(i=>i.id===p.item_id);
     const complete=item.kind==='stay'?Boolean(p.date_start&&p.date_end):exact(p);
     if(!complete)issues.push(scheduleIssue('TIME_INCOMPLETE',[p],{precision:p.precision}));
-    placements.push({id:p.id,commitment:p.commitment,complete,requires_review:p.commitment==='approved'&&(p.approved_context_json!==approvalContext(s,p,now)||own.some(i=>i.hard||i.code==='TIME_CONSTRAINT_UNKNOWN')),constraint_ids:reasons.map(c=>c.id)});
+    placements.push({id:p.id,complete,requires_review:own.some(i=>i.hard||i.code==='TIME_CONSTRAINT_UNKNOWN'),constraint_ids:reasons.map(c=>c.id)});
   }
   // Every interval, not just adjacent rows. Stay occupies only its explicit arrival/departure points.
   for(let i=0;i<nodes.length;i++)for(let j=i+1;j<nodes.length;j++){
     const a=nodes[i],b=nodes[j];if(a.placement.id===b.placement.id||!a.complete||!b.complete)continue;
     if(b.start>=a.end)break;
-    const overlap=a.start<b.end&&b.start<a.end||b.kind==='stay'&&b.start>a.start&&b.start<a.end;
-    if(overlap)issues.push(scheduleIssue('SCHEDULE_OVERLAP',[a.placement,b.placement],{overlap_minutes:(Math.min(a.end,b.end)-Math.max(a.start,b.start))/minute},[],a.placement.commitment==='approved'&&b.placement.commitment==='approved'?'error':'warning',a.placement.commitment==='approved'&&b.placement.commitment==='approved'));
+    const overlap=a.kind!=='stay'&&b.kind!=='stay'&&a.start<b.end&&b.start<a.end;
+    if(overlap)issues.push(scheduleIssue('SCHEDULE_OVERLAP',[a.placement,b.placement],{overlap_minutes:(Math.min(a.end,b.end)-Math.max(a.start,b.start))/minute},[],'error',true));
   }
   for(let i=1;i<nodes.length;i++){
     const a=nodes[i-1],b=nodes[i];if(a.placement.id===b.placement.id)continue;
@@ -187,8 +203,8 @@ export function deriveSchedule(s,now){
     if(gap.candidates||gap.incomplete_points)issues.push(scheduleIssue('DISTANCE_INCOMPLETE',refs,{candidates:gap.candidates,missing_points:gap.incomplete_points},gap.sources,'info'));
     if(gap.stale_override_ids.length)issues.push(scheduleIssue('TRANSITION_OVERRIDE_STALE',refs,{override_ids:gap.stale_override_ids},gap.sources));
     if(available!==null&&gap.required_minutes!==null&&available<gap.required_minutes){
-      const mandatory=gap.mandatory_minutes>0&&available<gap.mandatory_minutes,selected=['manual','accepted'].includes(gap.mode),approved=a.placement.commitment==='approved'&&b.placement.commitment==='approved';
-      issues.push(scheduleIssue(mandatory?'TRANSITION_CONDITION_SHORT':'TRANSITION_BUFFER_SHORT',refs,{available_minutes:available,required_minutes:gap.required_minutes,shortfall_minutes:gap.required_minutes-available,approximate:gap.approximate},gap.sources,mandatory||selected&&approved?'error':'warning',mandatory||selected&&approved));
+      const mandatory=gap.mandatory_minutes>0&&available<gap.mandatory_minutes,selected=['manual','accepted'].includes(gap.mode);
+      issues.push(scheduleIssue(mandatory?'TRANSITION_CONDITION_SHORT':'TRANSITION_BUFFER_SHORT',refs,{available_minutes:available,required_minutes:gap.required_minutes,shortfall_minutes:gap.required_minutes-available,approximate:gap.approximate},gap.sources,mandatory||selected?'error':'warning',mandatory||selected));
     }
   }
   for(const link of (s.time_links||[]).filter(live)){
@@ -198,8 +214,14 @@ export function deriveSchedule(s,now){
     if(available<link.minimum_minutes)issues.push(scheduleIssue('TIME_LINK_VIOLATION',[a,b],{available_minutes:available,required_minutes:link.minimum_minutes,shortfall_minutes:link.minimum_minutes-available},[{type:'time_link',id:link.id,version:link.version}],'error',true));
   }
   const stays=s.placements.filter(p=>activePlacement(s,p)&&s.items.some(i=>i.id===p.item_id&&i.kind==='stay')&&p.date_start&&p.date_end);
-  for(let i=0;i<stays.length;i++)for(let j=i+1;j<stays.length;j++)if(stays[i].date_start<stays[j].date_end&&stays[j].date_start<stays[i].date_end){const hard=stays[i].commitment==='approved'&&stays[j].commitment==='approved';issues.push(scheduleIssue('STAY_NIGHT_OVERLAP',[stays[i],stays[j]],{},[],hard?'error':'warning',hard));}
-  for(const p of placements)if(p.commitment==='approved'&&issues.some(i=>i.hard&&i.refs.some(r=>r.id===p.id)))p.requires_review=true;
+  for(const [index,left] of stays.entries()){
+    const occupied=new Set(plannedNights(left));
+    for(const right of stays.slice(index+1)){
+      const overlap=plannedNights(right).filter(night=>occupied.has(night));
+      if(overlap.length)issues.push(scheduleIssue('STAY_NIGHT_OVERLAP',[left,right],{nights:overlap},[],'error',true));
+    }
+  }
+  for(const p of placements)if(issues.some(i=>i.hard&&i.refs.some(r=>r.id===p.id)))p.requires_review=true;
   return {status:issues.some(i=>i.hard)?'conflict':route.gaps.length||incomplete.length||issues.some(i=>['TIME_CONSTRAINT_UNKNOWN','TIME_LINK_INCOMPLETE'].includes(i.code)||i.code==='LONG_TRANSFER_REVIEW'&&!i.values.resolved)?'incomplete':issues.some(i=>i.severity==='warning')||transitions.some(t=>t.approximate)?'warnings':'checked',road_routes_calculated:false,placements,constraints,transitions,issues,
     duration_limits:nodes.map((n,i)=>durationLimits(s,nodes,i,now,constraints.filter(c=>c.placement_id===n.placement.id))).filter(Boolean)};
 }

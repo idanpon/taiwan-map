@@ -28,6 +28,7 @@
   --ui-text-muted: #5e6058;
   --ui-calendar-other-month: #65685f;
   --ui-calendar-other-month-fill: #f1ede5;
+  --ui-calendar-deadline: #ab650e;
   --ui-border: #c8c2b7;
   --ui-border-panel: #d8d1c5;
   --ui-border-control: #d2cbbf;
@@ -54,6 +55,14 @@
   --ui-lodging-ring: #c8505a;
   --ui-decision: #715489;
   --ui-decision-surface: #f0ebf6;
+  --ui-route-choice-ink: #435a90;
+  --ui-route-choice-header-ink: #655818;
+  --ui-route-choice-header-on-ink: #fffdf3;
+  --ui-route-choice-header-start: #f2ebb2;
+  --ui-route-choice-header-end: #fbf7df;
+  --ui-route-choice-body: linear-gradient(to bottom,
+    color-mix(in oklab,var(--ui-route-choice-header-start) 40%,var(--ui-surface-page)),
+    color-mix(in oklab,var(--ui-route-choice-header-end) 14%,var(--ui-surface-page)));
   --ui-scroll: #b5ad9f;
   --ui-backdrop: #302d2877;
   --ui-shadow-panel: 0 2px 4px #342e2404, 0 8px 24px #342e2414;
@@ -108,6 +117,7 @@
   --ui-text-muted: #afbdc7;
   --ui-calendar-other-month: #94a2ad;
   --ui-calendar-other-month-fill: #182128;
+  --ui-calendar-deadline: #f2c578;
   --ui-border: #42515d;
   --ui-border-panel: #3b4a54;
   --ui-border-control: transparent;
@@ -132,6 +142,11 @@
   --ui-warning-surface: #3b3b30;
   --ui-decision: #d0b9e3;
   --ui-decision-surface: #383044;
+  --ui-route-choice-ink: #bad0ff;
+  --ui-route-choice-header-ink: #f2e59b;
+  --ui-route-choice-header-on-ink: #30280e;
+  --ui-route-choice-header-start: #47432a;
+  --ui-route-choice-header-end: #302e20;
   --ui-scroll: #586e82;
   --ui-backdrop: #0d1826aa;
   --ui-shadow-panel: 0 2px 4px #00000012, 0 8px 24px #00000024;

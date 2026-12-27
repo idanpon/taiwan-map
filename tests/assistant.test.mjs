@@ -1,3 +1,4 @@
+import {upgradePlanningModel} from '../src/planning-upgrade.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
@@ -10,7 +11,7 @@ import { one, all, run, transaction } from '../src/sqlite.mjs';
 import { saveProposal, readProposal, listProposals, previewProposal, applyProposal, keepDraft, cancelProposal } from '../src/assistant-proposals.mjs';
 import { applyPlanningChange } from '../src/planning.mjs';
 import { applyOperations } from '../src/assistant-changes.mjs';
-import { applyWithRecovery } from '../public/assistant-card.js';
+import { applyWithRecovery, proposalWarnings } from '../public/assistant-card.js';
 import { addDays } from '../public/planning-model.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -226,11 +227,38 @@ test('official MCP client initializes, reads resource, saves, previews and appli
   const unknown=await client.callTool({name:'delete_all',arguments:{}});assert.equal(unknown.isError,true);
 });
 
+test('receipts fold only the matching preview background, keeping acknowledgements and new warnings',()=>{
+  const preview={proposal_id:'one',version:2,other_warnings:['Перенос'],route_warnings:['Другой день','Повтор']};
+  const result={proposal_id:'one',version:2,warnings:['Повтор','Перенос','Другой день','Подтверждение','Повтор','Новое']};
+  const receipt={status:'applied',preview,result};
+  assert.deepEqual(proposalWarnings({status:'ready',preview}),{visible:preview.other_warnings,background:preview.route_warnings});
+  assert.deepEqual(proposalWarnings(receipt),{visible:['Перенос','Подтверждение','Повтор','Новое'],background:['Повтор','Другой день']});
+  for(const other of [null,{...preview,version:1},{...preview,proposal_id:'two'}])
+    assert.deepEqual(proposalWarnings({...receipt,preview:other}),{visible:result.warnings,background:[]});
+});
+
 test('recovery checks durable receipt before retry and does not retry validation/conflicts',async()=>{
   const p={id:crypto.randomUUID(),version:1,preview:{confirmation_token:'a'.repeat(48)}},receipt={status:'applied'},calls=[];
   const result=await applyWithRecovery(async(name,args)=>{calls.push({name,args});if(name==='proposal_apply')throw new Error('Response lost');return {status:'applied',result:receipt};},p);
   assert.deepEqual(result,receipt);assert.deepEqual(calls.map(c=>c.name),['proposal_apply','proposal_read']);
   let count=0;await assert.rejects(applyWithRecovery(async()=>{count++;const e=new Error('Changed');e.status=409;throw e;},p));assert.equal(count,1);
+});
+
+test('recovery stops sending the previous confirmation when another chat has changed the proposal',async()=>{
+  const ready={id:crypto.randomUUID(),version:1,status:'ready',preview:{confirmation_token:'a'.repeat(48)}};
+  for(const current of [{...ready,status:'draft',preview:null},{...ready,status:'cancelled'},
+      {...ready,version:2},{...ready,preview:{confirmation_token:'b'.repeat(48)}}]){
+    const calls=[];
+    await assert.rejects(applyWithRecovery(async(name,args)=>{
+      calls.push(name);
+      if(name==='proposal_read'){
+        assert.deepEqual(args,{id:ready.id});
+        return current;
+      }
+      throw new Error('Response lost');
+    },ready),error=>error.status===409);
+    assert.deepEqual(calls,['proposal_apply','proposal_read']);
+  }
 });
 
 test('feature is off by default; read-only grants cannot save and expiry is enforced',async t=>{
@@ -242,4 +270,37 @@ test('feature is off by default; read-only grants cannot save and expiry is enfo
   assert.equal((await handle(request(),{...f.env,ASSISTANT_ENABLED:undefined})).status,404);
   assert.equal((await (await handle(request(),f.env)).json()).result.structuredContent.status,403);
   run(f.DB,'UPDATE assistant_oauth_grants SET access_expires_at=0');assert.equal((await handle(request(),f.env)).status,401);
+});
+
+test('MCP client can follow the live v3 contract from read through receipt without changing the route during preview',async t=>{
+  const f=await fixture(t);
+  upgradePlanningModel(f.DB,f.users.alice);
+  const grant=await f.grant(),client=new Client({name:'route-test',version:'1'});
+  const transport=new StreamableHTTPClientTransport(new URL(f.env.APP_ORIGIN+'/api/assistant/mcp'),{
+    requestInit:{headers:{Authorization:'Bearer '+grant.access_token}},fetch:(url,init)=>handle(new Request(url,init),f.env)
+  });
+  await client.connect(transport);t.after(()=>client.close());
+  const call=async(name,args={})=>{
+    const r=await client.callTool({name,arguments:args});
+    assert.ok(!r.isError,r.structuredContent?.error);
+    return r.structuredContent;
+  };
+  const trip=await call('trip_read'),contract=await call('planning_contract');
+  const place=trip.places.find(p=>p.id==='taipei-101');
+  assert.ok(place);
+  const commands=contract.examples.visit_with_purchase;
+  commands.find(c=>c.type==='link_place').data.place_id=place.id;
+  const evaluation=await call('planning_evaluate',{version:3,commands});
+  assert.equal(evaluation.can_apply,true);
+  const draft=await call('proposal_save',{id:crypto.randomUUID(),title:'Смотровая',planning_commands:commands});
+  const p=await call('proposal_preview',{id:draft.id,version:draft.version});
+  assert.equal((await call('trip_read')).planning_v3.revision,trip.planning_v3.revision);
+  const args={...accept(p),acknowledgements:p.preview.acknowledgement_groups.flatMap(g=>g.keys)};
+  const receipt=await call('proposal_apply',args);
+  assert.equal(receipt.status,'applied');
+  assert.equal((await call('proposal_read',{id:p.id})).result.operation_id,receipt.operation_id);
+  assert.equal((await call('proposal_apply',args)).operation_id,receipt.operation_id);
+  const after=(await call('trip_read')).planning_v3;
+  assert.ok(after.revision>trip.planning_v3.revision);
+  assert.equal(after.sources.items.filter(i=>i.id===receipt.ids.purchase.item&&i.state==='open').length,1);
 });

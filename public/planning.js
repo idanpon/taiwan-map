@@ -1,3 +1,4 @@
+import {newRequestId} from './browser-crypto.js';
 import { isTravel } from './planning-travel.js';
 import { travelItemEditor } from './planning-travel-editor.js';
 import {readClientConfiguration,sessionStores,trackTouchInput,escapeHtml as esc} from './client-runtime.js';
@@ -27,6 +28,14 @@ trackTouchInput(document);
 const config=window.TAIWAN_CONFIG||{};
 let zone=emptyZonePlan;
 const closeDatePicker=installDatePicker(document,{today:()=>dayInZone(new Date(),zone)});
+const tripDateFormat=new Intl.DateTimeFormat('ru',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+const departureDateFormat=new Intl.DateTimeFormat('ru',{day:'numeric',month:'short',timeZone:'UTC'});
+function tripDateSummary({departure_date,start_date,end_date}){
+ const date=value=>new Date(value+'T12:00:00Z');
+ const departure=departure_date&&'Вылет '+(departure_date.slice(0,4)===start_date?.slice(0,4)?departureDateFormat.format(date(departure_date)):dateLabel(departure_date));
+ const range=start_date&&end_date?tripDateFormat.formatRange(date(start_date),date(end_date)):dateLabel(start_date||end_date);
+ return [departure,range].filter(Boolean);
+}
 let data,plan,view='month',focusDay=dayInZone(new Date(),zone),kind='',state='active',search='',busy=false,dirty=false,editingId=null,currentPreview=null,previewSequence=0,accountUI,startup,reminderUI,routeUI;
 const filterDisplays=[...document.querySelectorAll('.planner-filters select,.planner-filters input')].map(control=>{
  const wrapper=document.createElement('span'),value=document.createElement('span');wrapper.className='planner-filter-control';value.className='planner-filter-value';value.setAttribute('aria-hidden','true');control.before(wrapper);wrapper.append(control,value);
@@ -45,7 +54,7 @@ const layout=installPlanningLayout({canvas:$('planning-canvas'),topbar:document.
 installPlanningZoneDisclosure({container:$('planning-zone-disclosure'),button:$('planning-zone-label'),popup:$('planning-zone-help'),document,window});
 const notice=createNotice($('toast'));
 const placeRatings=createPlaceRatings({api,notice});
-const toast=(message,tone='neutral')=>notice.show(message,{tone});
+const toast=(message,tone='neutral',action)=>notice.show(message,{tone,action});
 const periodMoveMessage='Период переносится целиком. Измените даты в карточке записи.';
 const {storage,legacyStorage}=sessionStores(window);
 const {apiBase,configurationError,authMode}=readClientConfiguration(config);
@@ -113,7 +122,19 @@ function render({keepAgenda=false}={}){
  const agendaTop=agenda?agenda.getBoundingClientRect().top+pageTop:0;
  if(previous)viewScroll[previousView]=previous.scrollTop;
  if(canvas.dataset.day!==focusDay)viewScroll.month=0;
- $('planning-trip').textContent='Вылет '+dateLabel(plan.trip.departure_date)+' · '+dateLabel(plan.trip.start_date)+' — '+dateLabel(plan.trip.end_date);
+ const compactHeader=routeUI?.active&&$('planning-trip-edit-summary');
+ const tripLabel=$('planning-trip');
+ tripLabel.hidden=Boolean(compactHeader)&&allowed();
+ if(compactHeader){
+  const parts=tripDateSummary(plan.trip),summary=parts.join(' · ');
+  const dates=parts.map(part=>'<span>'+esc(part)+'</span>').join(' · ');
+  tripLabel.innerHTML=dates;
+  compactHeader.innerHTML=dates||'Даты поездки';
+  $('planning-trip-edit').setAttribute('aria-label',summary?'Даты поездки и часовые пояса. '+summary:'Даты поездки и часовые пояса');
+ }else{
+  tripLabel.textContent='Вылет '+dateLabel(plan.trip.departure_date)+' · '+dateLabel(plan.trip.start_date)+' — '+dateLabel(plan.trip.end_date);
+  $('planning-trip-edit').setAttribute('aria-label','Даты поездки и часовые пояса');
+ }
  $('planning-new').hidden=!allowed();$('planning-trip-edit').hidden=!allowed();
  $('planning-zone-label').textContent=localPoint(Date.now(),zone).badge;
  $('planning-zone-help').innerHTML=`<p>${timezoneExplanation}</p><ul><li>Москва · Europe/Moscow · UTC+3</li>${zone.changes.map(change=>`<li>С ${esc(pointText(localPoint(change.at,zone)))} · ${esc(change.zone)}</li>`).join('')}</ul>`;
@@ -122,7 +143,12 @@ function render({keepAgenda=false}={}){
  const completed=filtered(true).filter(item=>item.state==='done').length;
  $('planning-completed-control').hidden=!completed&&state==='active';$('planning-completed-label').textContent='Выполненные · '+completed;$('planning-completed').checked=state===''||state==='done';
  $('planning-canvas').dataset.view=view;canvas.dataset.day=focusDay;
- if(routeUI?.active){routeUI.render({view,focusDay,today,kind,state,search});for(const b of $('planning-views').querySelectorAll('[data-view]'))b.setAttribute('aria-pressed',String(b.dataset.view===view));layout.refresh({scrollTop:canvas.querySelector('[data-planning-scroller]').scrollTop,pageTop});return;}
+ document.body.classList.toggle('planning-model-3',Boolean(routeUI?.active));
+ if(routeUI?.active){
+  $('planning-navigation').hidden=true;$('planning-list-actions').hidden=true;
+  canvas.dataset.view='unified';
+  routeUI.render({today});return;
+ }
  renderPlanningCanvas(canvas,renderPlanningPilot({view,items,plan,zone,focusDay,today,allowed:allowed(),pendingId,listLimit,hasFilters:Boolean(kind||search||state!=='active'||plan.items.length&&!items.length)}));
  $('planning-prev').hidden=$('planning-next').hidden=view==='list';
  const agendaShift=agenda?agenda.getBoundingClientRect().top+window.scrollY-agendaTop:0;
@@ -189,7 +215,7 @@ function editItem(id=null,day=dayInZone(new Date(),zone)){
  }
  form.addEventListener('input',e=>{dirty=true;const t=e.target;if(t.hasAttribute('data-option-label'))options[Number(t.dataset.optionLabel)].label=t.value;if(t.hasAttribute('data-option-description'))options[Number(t.dataset.optionDescription)].description=t.value;if(t.hasAttribute('data-link-option'))links[Number(t.dataset.linkOption)].option_id=t.value||null;if(t.hasAttribute('data-link-affects'))links[Number(t.dataset.linkAffects)].affects_visit=t.checked;if(t.hasAttribute('data-link-action'))links[Number(t.dataset.linkAction)].unselected_action=t.value});
  form.elements.kind.onchange=()=>{dirty=true;form.elements.state.innerHTML=selectOptions(statesForKind(form.elements.kind.value),form.elements.state.value);syncKind();redrawRelations()};
- $('planning-option-add').onclick=()=>{options.push({id:crypto.randomUUID(),label:'',description:''});dirty=true;redrawRelations()};
+ $('planning-option-add').onclick=()=>{options.push({id:newRequestId(),label:'',description:''});dirty=true;redrawRelations()};
  $('planning-place-add').onclick=()=>{const p=plan.places.find(p=>p.id===$('planning-place-select').value);if(!p)return;links.push({place_id:p.id,place_name:p.name,option_id:null,affects_visit:false,unselected_action:'keep'});dirty=true;redrawRelations()};
  form.addEventListener('click',e=>{const o=e.target.closest('[data-option-remove]'),l=e.target.closest('[data-link-remove]');if(o){const removed=options.splice(Number(o.dataset.optionRemove),1)[0];links=links.map(l=>l.option_id===removed.id?{...l,option_id:null,affects_visit:false}:l);dirty=true;redrawRelations()}if(l){links.splice(Number(l.dataset.linkRemove),1);dirty=true;redrawRelations()}});
  $('planning-form-cancel').onclick=()=>{if(canLeave()){dirty=false;if(old)openItem(old.id);else dialog.close()}};
@@ -371,7 +397,8 @@ $('planning-canvas').onclick=event=>{
 };
 $('planning-dialog-content').addEventListener('click',e=>{const item=e.target.closest('[data-item]'),edit=e.target.closest('[data-edit]'),complete=e.target.closest('[data-complete]'),move=e.target.closest('[data-move-date]'),remove=e.target.closest('[data-delete]'),option=e.target.closest('[data-option]'),reopen=e.target.closest('[data-reopen]');if(item)openItem(item.dataset.item);if(edit)editItem(edit.dataset.edit);if(complete)void completeItem(complete.dataset.complete);if(move)editMove(move.dataset.moveDate);if(remove)void deleteItem(remove.dataset.delete);if(option)void previewDecision(option.dataset.decision,option.dataset.option);if(reopen)void previewDecision(reopen.dataset.reopen,null,'reopen')});
 $('planning-preview-content').addEventListener('click',e=>{const b=e.target.closest('[data-related-preview]');if(b&&!busy){previewDialog.close();openItem(b.dataset.relatedPreview)}});
-$('planning-new').onclick=()=>editItem();$('planning-trip-edit').onclick=editTrip;
+$('planning-new').onclick=e=>{e.currentTarget.focus({preventScroll:true});editItem()};
+$('planning-trip-edit').onclick=e=>{e.currentTarget.focus({preventScroll:true});editTrip()};
 $('planning-views').onclick=event=>{
  const button=event.target.closest('[data-view]');if(!button||button.dataset.view===view)return;
  drag.cancel();view=button.dataset.view;render();
@@ -396,7 +423,10 @@ $('planning-list-today').onclick=event=>{
 };
 $('planning-top').onclick=event=>{
  layout.scrollListToStart();
- if(event.detail===0)$('planning-views').querySelector('[data-view="list"]').focus({preventScroll:true});
+ if(event.detail===0){
+  const target=routeUI?.active?$('planning-canvas').querySelector('.route-agenda .route-date'):$('planning-views').querySelector('[data-view="list"]');
+  target?.focus({preventScroll:true});
+ }
 };
 $('planning-completed').onchange=()=>{state=$('planning-completed').checked?'':'active';$('planning-state').value=state;render()};
 $('planning-kind').onchange=e=>{kind=e.target.value;render()};$('planning-state').onchange=e=>{state=e.target.value;render()};$('planning-search').oninput=e=>{search=e.target.value.toLowerCase().trim();render()};
@@ -406,14 +436,21 @@ $('planning-refresh').onclick=async()=>{if(!canLeave())return;try{await load();t
 $('planning-export').onclick=async()=>{try{const content=await api('/api/export'),url=URL.createObjectURL(new Blob([JSON.stringify(content,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='taiwan-map-and-plan.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(error){toast(error.message)}};
 $('logout').onclick=async()=>{if(!canLeave())return;try{await api('/api/logout',{method:'POST'});await accountUI.notifications.signOut();showLogin()}catch(error){toast(error.message)}};
 $('login-form').onsubmit=async e=>{e.preventDefault();const button=e.currentTarget.querySelector('[type=submit]');if(button.disabled)return;button.disabled=true;try{await api('/api/login',{method:'POST',body:JSON.stringify({username:$('username').value,password:$('password').value})});accountUI.resetLoginPassword();await load();openHash()}catch(error){$('login-error').textContent=error.message}finally{button.disabled=false}};
-const help=createHelpUI({$,getData:()=>data,esc});$('help-open').onclick=()=>help.open();
-accountUI=createAccountUI({api,$,esc,load:async()=>{await load();openHash()},toast,showLogin,getData:()=>data,canOpen:canLeave,onNotificationsChange:()=>{reminderUI?.updateDevices();routeUI?.refreshDevices()}});
+const help=createHelpUI({$,getData:()=>data,esc,planning:true,testStand:config.testStand===true});$('help-open').onclick=()=>help.open();
+accountUI=createAccountUI({api,$,esc,testStand:config.testStand===true,load:async()=>{await load();openHash()},toast,showLogin,getData:()=>data,canOpen:canLeave,onNotificationsChange:()=>{reminderUI?.updateDevices();routeUI?.refreshDevices()}});
 accountUI.notifications.calendar($('planning-push-invite'));
-routeUI=createRoutePlanningUI({canvas:$('planning-canvas'),api,getUsers:()=>plan?.users||[],getZone:()=>zone,notifications:()=>accountUI.notifications,openSettings:()=>accountUI.openNotifications(),onRefresh:()=>load(),onDay:day=>{focusDay=day;view='month';render()},onMonth:navigate,toast,onState:state=>{busy=state.busy;dirty=state.dirty}});
+routeUI=createRoutePlanningUI({canvas:$('planning-canvas'),layout,api,getUsers:()=>plan?.users||[],getZone:()=>zone,notifications:()=>accountUI.notifications,openSettings:()=>accountUI.openNotifications(),onRefresh:()=>load(),toast,onState:state=>{busy=state.busy;dirty=state.dirty}});
 function openHash(){if(routeUI?.active){routeUI.openHash();return;}const id=new URLSearchParams(location.hash.slice(1)).get('item');if(id&&plan)openItem(id)}
 window.addEventListener('hashchange',openHash);window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
 document.addEventListener('visibilitychange',async()=>{if(document.hidden||!plan||dirty||busy||routeUI?.blocked||drag.active||dialog.open||previewDialog.open)return;try{await load()}catch(error){toast(error.message)}});
-setInterval(()=>{if(plan&&!document.hidden&&!busy&&!dirty&&!drag.active&&!dialog.open)render()},60000);
+setInterval(()=>{
+ if(!plan||document.hidden||busy||dirty||drag.active||dialog.open)return;
+ if(!routeUI?.active){render();return;}
+ const now=new Date();
+ const badge=localPoint(now.getTime(),zone).badge,label=$('planning-zone-label');
+ if(label.textContent!==badge)label.textContent=badge;
+ routeUI.refreshDay(dayInZone(now,zone));
+},60000);
 const loadingScreen=createLoadingScreenUI({$,message:'Загружаем план поездки…'});
 startup=createAuthStartup({initialize:signal=>accountUI.init(signal),load:async signal=>{await load({signal});openHash()},onLoading:()=>loadingScreen.show(),onLogin:showLogin,onError:message=>loadingScreen.error(message)});
 $('auth-retry').onclick=()=>startup.run();void startup.run();

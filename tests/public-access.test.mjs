@@ -23,5 +23,10 @@ test('anonymous catalog is an explicit projection; private notes, hidden places,
   const previous=DB.sqlite.prepare('SELECT authenticated_at FROM sessions WHERE token_hash=?').get(await sha(token)).authenticated_at;
   const renewed=await call('/api/auth/session/refresh','POST',{},token);assert.equal(renewed.status,200);assert.ok((await renewed.json()).expires_at>Date.now()+(TTL-1)*1000);assert.equal(DB.sqlite.prepare('SELECT authenticated_at FROM sessions WHERE token_hash=?').get(await sha(token)).authenticated_at,previous);
   await call('/api/logout','POST',{},token);assert.equal((await call('/api/auth/session/refresh','POST',{},token)).status,401);assert.equal((await call('/api/public/data')).status,200);
+  env.TEST_STAND=true;
+  for(const method of ['GET','HEAD'])assert.equal((await call('/api/public/data',method)).status,401);
+  assert.equal((await call('/api/public/data','GET',undefined,viewer)).status,404);
+  assert.equal((await call('/api/data','GET',undefined,viewer)).status,200);
+  assert.equal((await(await call('/api/auth/config')).json()).passkeys,false);
  }finally{DB.close()}
 });

@@ -1,3 +1,7 @@
+const connectionMessage = 'Не удалось связаться с сервером. Проверьте соединение и повторите.';
+export const networkFailure = message => message === connectionMessage ||
+  /^(Failed to fetch|Load failed|NetworkError|fetch failed)/i.test(message);
+
 // Session transport is independent from the map and its persisted trip data.
 export function createApiClient({
   apiBase = '',
@@ -60,13 +64,19 @@ export function createApiClient({
     if (authMode === 'bearer' && token && (!loginPaths.has(path) || path === '/api/auth/setup'))
       headers.set('Authorization', 'Bearer ' + token);
     const { allowAnonymous, responseType, ...requestOptions } = options;
-    const response = await fetchImpl(apiBase + path, {
-      ...requestOptions,
-      headers,
-      credentials: authMode === 'bearer' ? 'omit' : 'include',
-      redirect: 'error',
-      cache: 'no-store',
-    });
+    let response;
+    try {
+      response = await fetchImpl(apiBase + path, {
+        ...requestOptions,
+        headers,
+        credentials: authMode === 'bearer' ? 'omit' : 'include',
+        redirect: 'error',
+        cache: 'no-store',
+      });
+    } catch (error) {
+      if (error?.name === 'AbortError' || options.signal?.aborted || !networkFailure(error?.message)) throw error;
+      throw new Error(connectionMessage, {cause:error});
+    }
     if(response.ok && !sameSession())throw new Error('Сессия изменилась. Повторите запрос после входа.');
     if(response.ok && responseType==='blob'){
       const blob=await response.blob();

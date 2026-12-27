@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createApiClient} from '../public/api-client.js';
+import {createApiClient,networkFailure} from '../public/api-client.js';
+
+test('lost API replies use a readable message and preserve abort and error semantics',async()=>{
+ for(const message of ['Failed to fetch','Load failed','NetworkError when attempting to fetch resource.']){
+  const lost=new TypeError(message);
+  const api=createApiClient({fetchImpl:async()=>{throw lost}});
+  await assert.rejects(api('/api/data'),e=>e.cause===lost&&networkFailure(e.message)&&/Проверьте соединение/.test(e.message));
+ }
+ const abort=new DOMException('Load failed','AbortError');
+ const api=createApiClient({fetchImpl:async()=>{throw abort}});
+ await assert.rejects(api('/api/data'),e=>e===abort);
+});
 const token='a'.repeat(64);
 const response=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
 test('model 3 transport keeps binary bytes and MIME, and rejects downloads after logout',async()=>{

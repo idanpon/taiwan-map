@@ -1,3 +1,4 @@
+import {softRow} from './soft-row.js';
 import {readClientConfiguration,sessionStores,trackTouchInput,escapeHtml as esc} from './client-runtime.js';
 import {planningPlaceSummary,planningConflictContent,hydratePlanningLinks} from './planning-links.js';
 import {createGoogleMapsOpener,googleMapsUrl} from './place-maps.js';
@@ -5,7 +6,8 @@ import {copyTextControl,installPlaceCopy} from './copy-text.js';
 import {createPlaceTagControls} from './place-tag-controls.js';
 import {tagDefinitions,tagIcon,tagsHeading,tagsDetails,matchesTags,taipeiDay} from './place-tags.js';
 import {installDatePicker} from './date-picker.js';
-import {createApiClient} from './api-client.js';
+import {createApiClient,networkFailure} from './api-client.js';
+import {reviewPlaceState} from './place-state-review.js';
 import {createAccountUI} from './accounts.js';
 import {cityOptions,statusAppearance,hoursVerification,hoursOverview,placeCountLabel} from './map-model.js';
 import {fixedPlaceStatuses} from './place-statuses.js';
@@ -17,6 +19,7 @@ import {installMapMarkerActions} from './map-marker-actions.js';
 import {createAuthStartup,createLoadingScreenUI} from './auth-startup.js';
 import {createPlaceLifecycleUI} from './place-lifecycle.js';
 import {installSheetSwipe} from './sheet-swipe.js';
+import {fitSheetTitle} from './sheet-title.js';
 import {createNotice} from './notice.js';
 import {createPlaceRatings} from './place-ratings.js';
 import {installSidebarResize} from './sidebar-resize.js';
@@ -25,16 +28,30 @@ trackTouchInput(document);
 const closeDatePicker=installDatePicker(document,{today:taipeiDay});
 const config=window.TAIWAN_CONFIG||{apiBase:'',requiresApi:false};
 const {apiBase,configurationError,authMode}=readClientConfiguration(config,{missing:'Сервер данных ещё не подключён. Адрес API будет добавлен после настройки VPS.',invalid:'В настройках сайта указан некорректный HTTPS-адрес API.'});
+const testStand=config.testStand===true;
 
 let planning=null,loadSequence=0;
-let data,map,selected=null,city='',types=new Set(),status='',query='',tags=new Set(),dirty=false,busy=false,stateDirty=false,tagDirty=false,tagControls;
-function resetDirty(){dirty=false;stateDirty=false;tagDirty=false}
+let data,map,selected=null,city='',types=new Set(),status='',query='',tags=new Set(),dirty=false,busy=false,tagDirty=false,tagControls;
+function resetDirty(){dirty=false;tagDirty=false}
+function syncPlaceChanges(p){
+ const form=$('state-form');
+ dirty=tagDirty||$('place-status').value!==(p.status_id||'')||$('place-note').value!==(p.note||'');
+ $('save-state').disabled=!dirty||form.hasAttribute('aria-busy');
+ if(!dirty){
+  $('place-state-review')?.remove();
+  $('place-save-error').textContent='';
+ }
+}
 const themeUI=createThemeUI({document,window,onChange:value=>{map?.setTheme(value);if(data)render()}});
 const notice=createNotice($('toast'));
 const placeRatings=createPlaceRatings({api,notice});
 const toast=(message,tone='neutral')=>notice.show(message,{tone});
 const {storage,legacyStorage}=sessionStores(window);
-const transport=createApiClient({apiBase,authMode,storage,legacyStorage,onUnauthorized:()=>{if(!startup?.running)void load().then(()=>toast('Вход завершился. Карта доступна для просмотра.')).catch(e=>toast(e.message))}});
+const transport=createApiClient({apiBase,authMode,storage,legacyStorage,onUnauthorized:()=>{
+ if(startup?.running)return;
+ if(testStand){showLogin();return}
+ void load().then(()=>toast('Вход завершился. Карта доступна для просмотра.')).catch(e=>toast(e.message));
+}});
 async function api(path,options={}){if(configurationError)throw new Error(configurationError);return transport(path,options)}
 async function exportData(event){event.preventDefault();try{const content=await api('/api/export');const blob=new Blob([JSON.stringify(content,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download='taiwan-map.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(e){toast(e.message)}}
 let accountUI,placeUI,startup;
@@ -71,6 +88,14 @@ function showLogin(){
  notice.clear();
  closeDatePicker();
  if(placeGroup.open)placeGroup.close();
+ if(testStand&&data){
+  ++loadSequence;data=null;planning=null;selected=null;openGroupKey=null;
+  resetDirty();map?.dispose();map=null;
+  for(const id of ['place-list','detail','place-group-list','help-content'])$(id).replaceChildren();
+  $('detail').hidden=true;$('application').classList.remove('detail-open');
+  placeUI?.close();$('accounts-dialog').close();$('help-dialog').close();
+  $('application').hidden=true;document.body.classList.remove('app-active');
+ }
  $('auth-loading').hidden=true;$('auth-content').hidden=false;$('login').hidden=false;
  $('login').classList.toggle('login-overlay',Boolean(data));
  $('login-back').hidden=!data;$('application').inert=Boolean(data);accountUI?.showLogin();$('username').focus({preventScroll:true});
@@ -91,6 +116,21 @@ function closeDetail(restoreFocus=false,{recenter=true}={}){
  return true;
 }
 const detailCard=$('detail');
+// Keep the return point only on this map history entry, including non-hash opens.
+detailCard.addEventListener('click',event=>{
+ const link=event.target.closest('.map-planning-link');
+ if(!link||!selected||event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+ if(dirty||busy){event.preventDefault();toast(busy?'Дождитесь сохранения.':'Сначала сохраните изменения в карточке места.');return;}
+ const scroll=link.closest('.ui-overlay-body').scrollTop;
+ history.replaceState({...history.state,routeMapReturn:{id:selected,hash:link.hash,scroll}},'');
+});
+function takeMapReturn(){
+ const state=history.state;
+ if(!state?.routeMapReturn)return;
+ const {routeMapReturn,...rest}=state;
+ history.replaceState(rest,'');
+ if(!location.hash&&data.user&&data.places.some(p=>p.id===routeMapReturn.id))return routeMapReturn;
+}
 const detailSwipe=installSheetSwipe({card:detailCard,document,enabled:()=>!detailCard.hidden&&!placeGroup.open&&!busy&&!$('application').inert&&!document.querySelector('dialog:modal'),close:()=>closeDetail()});
 function getCategory(p){return data.categories.find(c=>c.id===p.category_id)}
 function getStatus(p){const value=data.statuses.find(s=>s.id===p.status_id);return value?statusAppearance(value,themeUI.value):undefined}
@@ -115,21 +155,15 @@ function renderMarkers(ps=visible()){
  }
 }
 function initMap(){
- map=createMapView({container:$('map'),statusElement:$('map-status'),statusText:$('map-status-text'),retryButton:$('map-retry'),listButton:$('map-list'),zoomIn:$('map-zoom-in'),zoomOut:$('map-zoom-out'),northButton:$('map-north'),theme:themeUI.value,onSelect:openPlace,onSelectGroup:openPlaceGroup});
+ map=createMapView({container:$('map'),statusElement:$('map-status'),statusText:$('map-status-text'),retryButton:$('map-retry'),listButton:$('map-list'),zoomIn:$('map-zoom-in'),zoomOut:$('map-zoom-out'),listToggle:$('mobile-toggle'),northButton:$('map-north'),theme:themeUI.value,onSelect:openPlace,onSelectGroup:openPlaceGroup});
 }
 function renderPlaceGroup(group){
  const focused=document.activeElement?.dataset.groupPlace;
  $('place-group-title').textContent=placeCountLabel(group.length)+' в этой точке';
- placeGroupList.innerHTML=group.map(({id,name,category,status})=>`
-  <button type="button" class="ui-list-item" data-group-place="${esc(id)}">
-   <span class="place-icon" style="--category:${esc(category.color)}" role="img" aria-label="${esc(category.label)}">${icon(category.icon)}</span>
-   <span class="place-card-content"><span class="place-name">${esc(name)}</span>
-    <span class="card-status" style="--status-text:${esc(status?.textColor||'var(--ui-text-muted)')}">${esc(status?.label||'Без статуса')}</span>
-   </span>
-   <span class="place-group-chevron" aria-hidden="true">${tagIcon('chevron-down')}</span>
-  </button>`).join('');
+ placeGroupList.classList.add('ui-soft-list');
+ placeGroupList.innerHTML=group.map(({id,name,category,status})=>softRow({title:name,meta:category.label+' · '+(status?.label||'Без статуса'),icon:icon(category.icon),tone:category.color,attributes:`data-group-place="${esc(id)}"`})).join('');
  if(focused){
-  const row=Array.from(placeGroupList.children).find(el=>el.dataset.groupPlace===focused);
+  const row=Array.from(placeGroupList.querySelectorAll('[data-group-place]')).find(el=>el.dataset.groupPlace===focused);
   (row||$('place-group-title')).focus({preventScroll:true});
  }
 }
@@ -155,9 +189,22 @@ function detail(p){detailSwipe.cancel();resetDirty();tagControls=undefined;const
  placeRatings.mountCard(ratingSection,p);
  if(data.user&&!canEdit()){const form=$('state-form');form.insertAdjacentHTML('afterbegin','<p class="muted">Доступ только для просмотра</p>');form.querySelectorAll('select,textarea').forEach(el=>el.disabled=true);$('save-state').hidden=true;}
  bindTagHints();
- if(canEdit())tagControls=createPlaceTagControls({root:$('place-tag-editor'),place:p,esc,onDirty:value=>{tagDirty=value;dirty=tagDirty||stateDirty}});
+ if(canEdit()){
+  const form=$('state-form');
+  form.oninput=()=>syncPlaceChanges(p);
+  form.onchange=event=>{
+   syncPlaceChanges(p);
+   if(!dirty||busy||$('place-state-review')||$('place-save-error').textContent||$('place-note').value!==(p.note||''))return;
+   if(event.target===$('place-status')&&!tagDirty)void saveState(event,p,'status');
+   if(event.target.name==='photoSpot'&&$('place-status').value===(p.status_id||'')){
+    if(tagControls.onlyPhotoSpotChanged())void saveState(event,p,'photoSpot');
+   }
+  };
+  form.onsubmit=event=>saveState(event,p);
+  tagControls=createPlaceTagControls({root:$('place-tag-editor'),place:p,esc,onDirty:value=>{tagDirty=value;syncPlaceChanges(p)}});
+ }
  for(const button of $('detail').querySelectorAll('[data-place-action]'))button.onclick=()=>button.dataset.placeAction==='hide'?placeUI.hide(p):placeUI.remove(p);
- $('detail').hidden=false;$('application').classList.add('detail-open');$('detail-close').onclick=event=>closeDetail(event.detail===0);if($('state-form'))$('state-form').oninput=event=>{if(!event.target.closest('#place-tag-editor')){stateDirty=true;dirty=true}};if($('state-form'))$('state-form').onsubmit=event=>saveState(event,p);
+ $('detail').hidden=false;$('application').classList.add('detail-open');fitSheetTitle(detailCard);$('detail-close').onclick=()=>closeDetail(true);
 }
 function focusPlaceOnMap(p){
  if(!map)return;
@@ -235,42 +282,160 @@ async function markPlaceVisited(place){
  }
 }
 
-async function saveState(event,p){
- event.preventDefault();if(!canEdit()||busy)return;
+function undoPlaceChange(p,previous){
+ const {id,version,tags_version}=p;
+ return {label:'Отменить',run:async()=>{
+  if(!canEdit()||busy||dirty)return toast('Сначала завершите изменения в карточке.');
+  const current=data.places.find(x=>x.id===id);
+  if(!current||current.version!==version||current.tags_version!==tags_version)
+   return toast('Место уже изменилось. Проверьте карточку.','warning');
+  busy=true;
+  const form=$('state-form');
+  if(form)form.inert=true;
+  try{
+   const tags=previous.photoSpot==null?{}:{tags:{photoSpot:previous.photoSpot},tags_version};
+   await writePlaceState(current,previous.statusId,current.note,tags);
+   render();
+   if(selected===id)detail(current);
+   toast('Изменение отменено.','success');
+  }catch(error){
+   if(error.status===409)await load().catch(()=>{});
+   toast(error.message,'warning');
+  }finally{busy=false;if(form)form.inert=false;}
+ }};
+}
+
+function placeSaveError(message){
+ const field=$('place-save-error');
+ if(!field){toast(message,'warning');return;}
+ field.textContent=message;
+ field.scrollIntoView({block:'nearest'});
+}
+
+function showPlaceReview(conflicts){
+ if(!dirty){toast('Эти изменения уже сохранены.','success');return;}
+ const panel=document.createElement('div');
+ panel.id='place-state-review';panel.setAttribute('role','alert');
+ const title=document.createElement('strong');
+ title.textContent=conflicts.length?'Сейчас на карте':'Другие поля обновлены';
+ panel.append(title);
+ for(const [label,value] of conflicts){
+  const line=document.createElement('div');
+  line.textContent=label+' · '+value;
+  panel.append(line);
+ }
+ const hint=document.createElement('div');
+ hint.textContent=conflicts.length?'Проверьте поля ниже. При сохранении ваши правки заменят эти данные.':'Ваши правки остались в форме. Проверьте и сохраните их.';
+ panel.append(hint);
+ $('state-form').prepend(panel);
+ panel.scrollIntoView({block:'start'});
+}
+
+async function saveState(event,p,quick=null){
+ event.preventDefault();if(!canEdit()||busy||!dirty)return;
  let patch;try{patch=tagControls?.patch()||{}}catch(error){toast(error.message);return}
  const note=$('place-note').value,statusId=$('place-status').value||null,tagDraft=tagDirty?tagControls?.snapshot():null;
+ const previous={statusId:p.status_id||null,photoSpot:quick==='photoSpot'?Boolean(p.tags?.photoSpot):null};
  const becameVisited=statusId==='visited'&&p.status_id!=='visited';
  const tagPayload=Object.keys(patch).length?{tags:patch,tags_version:p.tags_version}:{};
- busy=true;const form=$('state-form');form.setAttribute('aria-busy','true');$('place-save-error').textContent='';$('save-state').textContent='Сохраняем…';$('save-state').setAttribute('aria-busy','true');form.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=true);tagControls?.setBusy(true);
+ const form=$('state-form'),origin=document.activeElement;
+ const keyboard=form.contains(origin)&&!document.documentElement.hasAttribute('data-ui-pointer');
+ busy=true;form.setAttribute('aria-busy','true');$('place-save-error').textContent='';$('save-state').textContent='Сохраняем…';$('save-state').setAttribute('aria-busy','true');form.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=true);tagControls?.setBusy(true);
  try{
   await writePlaceState(p,statusId,note,tagPayload);
   resetDirty();tagControls?.commit(p.tags);
+  document.querySelector('#detail .planning-status-conflict')?.remove();
   $('detail-tags').innerHTML=tagsHeading(p.tags,esc);$('place-tag-details').innerHTML=tagsDetails(p.tags,esc);bindTagHints();render();
   placeRatings.refreshCard(p);
-  showPlaceSaved(p,becameVisited);
+  if(quick){
+   const action=undoPlaceChange(p,previous);
+   if(!becameVisited||!placeRatings.offer([p],{action}))
+    notice.show(quick==='status'?'Статус изменён.':patch.photoSpot?'Фотоспот добавлен.':'Фотоспот убран.',{tone:'success',action});
+  }else showPlaceSaved(p,becameVisited);
  }catch(error){
-  const errorElement=$('place-save-error');if(errorElement)errorElement.textContent=error.message;
-  toast(error.message);
   if(error.details?.code==='planning_decision_required'){
    $('place-status').value=p.status_id||'';
    document.querySelector('.planning-status-conflict')?.remove();
    $('state-form').insertAdjacentHTML('beforebegin',planningConflictContent(error.details,esc));
+   document.querySelector('#detail .planning-status-conflict').scrollIntoView({block:'nearest'});
    return;
   }
-  if(error.status===409)try{
+  if(error.status!==409){
+   placeSaveError(networkFailure(error.message)?'Не удалось проверить сохранение. Проверьте связь и нажмите «Сохранить» ещё раз.':error.message);
+   return;
+  }
+  try{
    data=await api('/api/data');const current=data.places.find(x=>x.id===p.id);populateFilters();render();
-   if(current){detail(current);$('place-note').value=note;if(!statusId||data.statuses.some(s=>s.id===statusId))$('place-status').value=statusId||'';stateDirty=true;dirty=true;if(tagDraft)tagControls?.restore(tagDraft);$('place-save-error').textContent='Данные обновлены. Сверьте изменения и сохраните ещё раз.';toast('Данные обновлены. Ваши изменения оставлены в полях: проверьте и сохраните ещё раз.')}
-  }catch(refreshError){toast(refreshError.message)}
+   if(!current){placeSaveError(error.message);return;}
+   detail(current);
+   if(!canEdit())return;
+   const review=reviewPlaceState(p,current,{note,statusId,patch},data.statuses);
+   $('place-note').value=review.note;
+   $('place-status').value=review.statusId||'';
+   if(tagDraft)tagControls.restore(tagDraft);
+   syncPlaceChanges(current);
+   showPlaceReview(review.conflicts);
+  }catch(refreshError){placeSaveError(refreshError.message)}
  }finally{
   busy=false;const currentForm=$('state-form');
-  if(currentForm){currentForm.removeAttribute('aria-busy');currentForm.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=false);$('save-state').textContent='Сохранить';$('save-state').removeAttribute('aria-busy')}
+  if(currentForm&&canEdit()){currentForm.removeAttribute('aria-busy');currentForm.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=false);$('save-state').textContent='Сохранить';$('save-state').removeAttribute('aria-busy')}
   tagControls?.setBusy(false);
+  // Disabling the form drops keyboard focus. Never steal it from a newer action.
+  if(keyboard&&currentForm&&document.activeElement===document.body&&!document.documentElement.hasAttribute('data-ui-pointer')){
+   const next=origin.isConnected&&!origin.disabled?origin:$('place-note');
+   next?.focus();
+  }
  }
 }
 
-async function load({signal}={}){const sequence=++loadSequence,wasAuthenticated=Boolean(data?.user),id=selected;let next;try{next=await api(transport.hasSession()?'/api/data':'/api/public/data',{signal,allowAnonymous:true})}catch(error){if(error.status!==401)throw error;next=await api('/api/public/data',{signal})}if(sequence!==loadSequence)return;closeDatePicker();data=next;data.statuses=fixedPlaceStatuses(data.statuses);planning=null;if(!data.user&&wasAuthenticated){resetDirty();$('detail').replaceChildren();$('detail').hidden=true;$('application').classList.remove('detail-open');placeUI?.close();$('accounts-dialog').close();$('help-dialog').close()}if(data.user)void hydratePlanningLinks({api,current:data,getCurrent:()=>data,signal,onReady:value=>{planning=value;const target=$('place-planning-links');if(target&&selected)target.innerHTML=planningPlaceSummary(planning,selected,esc)},onError:error=>toast('Календарь временно недоступен. '+error.message)});accountUI?.update();accountUI?.hideLogin();$('login').hidden=true;$('application').inert=false;$('application').hidden=false;document.body.classList.add('app-active');populateFilters();$('verified').textContent=hoursOverview(data.places);if(!map){setSidebar(false);initMap()}render();if(id&&data.places.some(p=>p.id===id)&&!dirty)detail(data.places.find(p=>p.id===id));if(map)setTimeout(()=>map.resize(),0);await openPlanningHash()}
+async function load({signal}={}){
+ const sequence=++loadSequence,wasAuthenticated=Boolean(data?.user),id=selected;
+ let next;
+ try {
+  next=await api(testStand||transport.hasSession()?'/api/data':'/api/public/data',{signal,allowAnonymous:true});
+ }catch(error){
+  if(testStand||error.status!==401)throw error;
+  next=await api('/api/public/data',{signal});
+ }
+ if(sequence!==loadSequence)return;
+ closeDatePicker();data=next;data.statuses=fixedPlaceStatuses(data.statuses);planning=null;
+ if(!data.user&&wasAuthenticated){
+  resetDirty();$('detail').replaceChildren();$('detail').hidden=true;
+  $('application').classList.remove('detail-open');placeUI?.close();$('accounts-dialog').close();$('help-dialog').close();
+ }
+ const returning=takeMapReturn();
+ if(data.user)void hydratePlanningLinks({api,current:data,getCurrent:()=>data,signal,onReady:value=>{
+  planning=value;
+  const target=$('place-planning-links');
+  if(!target||!selected)return;
+  target.innerHTML=planningPlaceSummary(planning,selected,esc);
+  if(returning?.id!==selected||dirty||document.activeElement!==$('detail-heading'))return;
+  const link=[...target.querySelectorAll('.map-planning-link')].find(a=>a.hash===returning.hash);
+  if(link){
+   link.closest('.ui-overlay-body').scrollTop=returning.scroll;
+   link.focus({preventScroll:true});
+   link.scrollIntoView({block:'nearest'});
+  }
+ },onError:error=>toast('Календарь временно недоступен. '+error.message)});
+ accountUI?.update();accountUI?.hideLogin();
+ $('login').hidden=true;$('application').inert=false;$('application').hidden=false;document.body.classList.add('app-active');
+ populateFilters();$('verified').textContent=hoursOverview(data.places);
+ if(!map){setSidebar(false);initMap()}
+ render();if(id&&data.places.some(p=>p.id===id)&&!dirty)detail(data.places.find(p=>p.id===id));
+ if(map)setTimeout(()=>map.resize(),0);
+ if(returning&&!dirty)openPlace(returning.id,{keepMapCredits:true});
+ else await openPlanningHash();
+}
 $('login-form').onsubmit=async e=>{e.preventDefault();const button=e.currentTarget.querySelector('button[type=submit]');if(button.disabled)return;button.disabled=true;$('login-error').textContent='';try{await api('/api/login',{method:'POST',body:JSON.stringify({username:$('username').value,password:$('password').value})});accountUI.resetLoginPassword();await load()}catch(err){$('login-error').textContent=err.message}finally{button.disabled=false}};
-$('logout').onclick=async()=>{if(dirty){toast('Сначала сохраните изменения.');return}try{await api('/api/logout',{method:'POST'});await accountUI.notifications.signOut();await load();toast('Вы вышли. Карта доступна для просмотра.')}catch(e){toast(e.message)}};
+$('logout').onclick=async()=>{
+ if(dirty){toast('Сначала сохраните изменения.');return}
+ try{
+  await api('/api/logout',{method:'POST'});
+  if(testStand)showLogin();
+  await accountUI.notifications.signOut();
+  if(!testStand){await load();toast('Вы вышли. Карта доступна для просмотра.')}
+ }catch(e){toast(e.message)}
+};
 $('city-filter').onchange=e=>{if(dirty){e.target.value=city;toast('Сначала сохраните изменения.');return}city=e.target.value;render();fit()};
 $('category-filters').onclick=e=>{const b=e.target.closest('[data-category]');if(!b)return;if(dirty){toast('Сначала сохраните изменения.');return}const id=b.dataset.category;types.has(id)?types.delete(id):types.add(id);populateFilters();render()};
 $('status-filter').onchange=e=>{if(dirty){e.target.value=status;toast('Сначала сохраните изменения.');return}status=e.target.value;render()};
@@ -280,7 +445,7 @@ $('reset').onclick=()=>{if(dirty){toast('Сначала сохраните из�
 $('place-list').onclick=e=>{const b=e.target.closest('[data-place]');if(b)openPlace(b.dataset.place)};$('fit').onclick=fit;
 $('locate').onclick=()=>{if(!map?.available){toast('Карта недоступна. Места и ссылки доступны в списке.');return}if(!window.isSecureContext||!navigator.geolocation){toast('Геопозиции нужен HTTPS и поддержка браузера.');return}const button=$('locate');button.disabled=true;navigator.geolocation.getCurrentPosition(p=>{button.disabled=false;map?.showPosition(p.coords);toast('Ваше положение показано на карте.');},e=>{button.disabled=false;toast(e.code===1?'Доступ к геопозиции запрещён. Разрешите его в настройках браузера.':'Не удалось определить положение. Попробуйте у окна или на улице.')},{enableHighAccuracy:true,timeout:15000,maximumAge:60000})};
 $('map-list').onclick=()=>{setSidebar(true);$('search').focus()};
-const helpUI=createHelpUI({$,getData:()=>data,esc});$('help-open').onclick=()=>helpUI.open();
+const helpUI=createHelpUI({$,getData:()=>data,esc,testStand});$('help-open').onclick=()=>helpUI.open();
 $('mobile-toggle').onclick=()=>{if(!closeDetail())return;if(placeGroup.open)placeGroup.close();setSidebar(!$('places-panel').classList.contains('mobile-open'));if(map)setTimeout(()=>map.resize(),0)};
 let outsidePlacePress=null;
 function outsidePlaceCard(target){
@@ -302,7 +467,7 @@ document.addEventListener('click',event=>{
  else if(!closeDetail()){event.preventDefault();event.stopPropagation()}
 },true);
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('login').hidden&&data){closeLogin();return}if(event.key!=='Escape'||document.querySelector('dialog:modal'))return;if(placeGroup.open){event.preventDefault();placeGroup.close()}else if(!detailCard.hidden){event.preventDefault();closeDetail(true)}else if($('places-panel').classList.contains('mobile-open')){setSidebar(false);$('mobile-toggle').focus()}});
-window.addEventListener('resize',()=>{if(map)map.resize()});
+window.addEventListener('resize',()=>{if(map)map.resize();if(!detailCard.hidden)fitSheetTitle(detailCard)});
 const placesPanel=$('places-panel');
 installSidebarResize({
  panel:placesPanel,filters:$('side-filters'),list:$('place-list'),
@@ -310,11 +475,21 @@ installSidebarResize({
  widthDivider:$('sidebar-width-divider'),heightDivider:$('sidebar-height-divider'),
 });
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
-document.addEventListener('visibilitychange',async()=>{if(document.hidden||!data||dirty||busy||!$('login').hidden||$('accounts-dialog').open)return;try{const id=selected;await load();if(id&&data.places.some(p=>p.id===id))detail(data.places.find(p=>p.id===id))}catch(e){toast(e.message)}});
+document.addEventListener('visibilitychange',async()=>{if(document.hidden||!data||dirty||busy||!$('login').hidden||$('accounts-dialog').open)return;try{await load()}catch(e){toast(e.message)}});
 installPlaceCopy({root:$('detail'),getPlace:()=>data?.places.find(p=>p.id===selected),toast});
 $('export-data').onclick=exportData;
-placeUI=createPlaceLifecycleUI({api,$,esc,getData:()=>data,toast,onBusy:value=>{busy=value},canOpen:()=>{if(dirty||busy){toast('Сначала сохраните изменения.');return false}return true},canChange:(place,question)=>{if(busy)return false;const warning=dirty?'Несохранённые изменения в карточке будут потеряны.':'';return !(question||warning)||window.confirm([question,warning].filter(Boolean).join('\n\n'))},onChange:(place,action)=>{if(place.id===selected){map?.centerPlace(place);resetDirty();selected=null;$('detail').hidden=true;$('application').classList.remove('detail-open')}data.places=data.places.filter(p=>p.id!==place.id);if(action==='restore')data.places.push(place);populateFilters();$('verified').textContent=hoursOverview(data.places);render()}});
-accountUI=createAccountUI({api,$,esc,load,toast,showLogin,getData:()=>data,canOpen:()=>{if(dirty||busy){toast('Сначала сохраните изменения.');return false}return true}});
+placeUI=createPlaceLifecycleUI({api,$,esc,getData:()=>data,toast,onBusy:value=>{busy=value},canOpen:()=>{if(dirty||busy){toast('Сначала сохраните изменения.');return false}return true},canChange:(place,question)=>{if(busy)return false;const warning=dirty?'Несохранённые изменения в карточке будут потеряны.':'';return !(question||warning)||window.confirm([question,warning].filter(Boolean).join('\n\n'))},onChange:(place,action)=>{
+ const removedSelection=place.id===selected;
+ if(removedSelection){map?.centerPlace(place);resetDirty();selected=null;$('detail').hidden=true;$('application').classList.remove('detail-open')}
+ data.places=data.places.filter(p=>p.id!==place.id);
+ if(action==='restore')data.places.push(place);
+ populateFilters();$('verified').textContent=hoursOverview(data.places);render();
+ if(removedSelection){
+  const target=matchMedia('(max-width:1000px)').matches?$('fit'):$('hidden-places-open');
+  target.focus({preventScroll:true});
+ }
+}});
+accountUI=createAccountUI({api,$,esc,testStand,load,toast,showLogin,getData:()=>data,canOpen:()=>{if(dirty||busy){toast('Сначала сохраните изменения.');return false}return true}});
 const loadingScreen=createLoadingScreenUI({$,message:'Загружаем карту…'});
 startup=createAuthStartup({initialize:signal=>accountUI.init(signal),load:signal=>load({signal}),onLoading:()=>loadingScreen.show(),onLogin:showLogin,onError:message=>loadingScreen.error(message)});
 $('auth-retry').onclick=()=>startup.run();

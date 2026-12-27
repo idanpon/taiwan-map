@@ -41,7 +41,7 @@ async function handleApi(request, env, context = {}) {
       await db.prepare('SELECT 1').first();
       return json({ ok: true });
     }
-    if (path === '/api/public/data' && request.method === 'GET') return await publicCatalog(db);
+    if (!env.TEST_STAND && path === '/api/public/data' && request.method === 'GET') return await publicCatalog(db);
     if (!env.TEST_STAND && env.FRONTEND_ORIGIN && path.startsWith('/api/basemap/')) {
       if (request.headers.get('origin') !== env.FRONTEND_ORIGIN) fail(403, 'Источник запроса не разрешён.');
       return await relayBasemap(request, context.clientIp);
@@ -65,6 +65,7 @@ async function handleApi(request, env, context = {}) {
     }
     const user = await session(request, db, env);
     if (!user) fail(401, 'Войдите, чтобы открыть карту.');
+    if (env.TEST_STAND && path.startsWith('/api/basemap/')) return await relayBasemap(request, context.clientIp);
     if (path === '/api/logout' && request.method === 'POST') {
       const token = sessionToken(request, env);
       if (token) await stmt(db, 'DELETE FROM sessions WHERE token_hash=?', await sha(token)).run();

@@ -10,11 +10,13 @@ test('scroll fade indicates only hidden content, including fractional scroll and
  assert.deepEqual(scrollFade(-5,500,900),{top:0,bottom:16});
  assert.deepEqual(scrollFade(4,500,508),{top:4,bottom:4});
 });
-function listFixture(wide){
+function listFixture(wide,{view='list',width=wide?1280:402}={}){
  const events=()=>({handlers:{},addEventListener(name,fn){this.handlers[name]=fn},removeEventListener(name){delete this.handlers[name]}});
  const viewport={clientHeight:500,scrollHeight:1500};
- const window={...events(),innerHeight:500,scrollY:0,scrollTo(x,y){this.scrollY=y},
-  matchMedia:()=>({matches:wide}),getComputedStyle:()=>({scrollPaddingBlockStart:'16px'}),
+ const routeDesktop={matches:width>1000};
+ const window={...events(),innerWidth:width,innerHeight:500,scrollY:0,scrollTo(x,y){this.scrollY=typeof x==='number'?y:x.top},
+  matchMedia:query=>query==='(width > 1000px)'?routeDesktop:{matches:width>=721},
+  getComputedStyle:()=>({scrollPaddingBlockStart:'16px',overflowY:wide?'auto':'visible'}),
   ResizeObserver:class{observe(){} disconnect(){}}};
  let keyboardFocus=false,dragging=false;
  const topButton={...events(),hidden:true,matches:()=>keyboardFocus};
@@ -22,7 +24,9 @@ function listFixture(wide){
  const today={style:{},scrollIntoView:()=>setPosition(875),
   parentElement:{getBoundingClientRect:()=>({bottom:1000})},getBoundingClientRect:()=>({top:100})};
  const scroller={...events(),...viewport,scrollTop:0,offsetWidth:800,clientWidth:800,children:[],
-  dataset:{planningScroller:'list'},style:{setProperty(){}},querySelector:()=>today,
+  scrollTo({top}){this.scrollTop=top;},
+  querySelectorAll:()=>[150,wide?674:634,1270].map(y=>({getBoundingClientRect:()=>({top:200-window.scrollY-scroller.scrollTop+y})})),
+  dataset:{planningScroller:view},style:{setProperty(){}},querySelector:()=>view==='list'?today:null,
   getBoundingClientRect:()=>({top:200-window.scrollY})};
  const canvas={ownerDocument:{scrollingElement:viewport,body:{classList:{contains:()=>dragging}}},
   querySelector:selector=>selector==='[data-planning-scroller]'?scroller:null};
@@ -30,7 +34,18 @@ function listFixture(wide){
  const refresh=position=>layout.refresh({scrollTop:wide?position:0,pageTop:wide?0:position});
  const scroll=position=>{setPosition(position);(wide?scroller:window).handlers.scroll()};
  refresh(0);
- return {layout,topButton,scroll,refresh,setPosition,setDragging:value=>{dragging=value},
+ const switchPane=(height,earlyReset)=>{
+  const previous=wide?scroller:window;
+  setPosition(0);
+  wide=!wide;
+  window.innerWidth=wide?1280:402;
+  scroller.scrollHeight=height;
+  if(earlyReset)previous.handlers.scroll();
+  routeDesktop.matches=wide;
+  window.handlers.resize();
+ };
+ return {layout,topButton,scroll,refresh,setPosition,switchPane,setDragging:value=>{dragging=value},
+  position:()=>wide?scroller.scrollTop:window.scrollY,
   focus:()=>{keyboardFocus=true},blur:()=>{keyboardFocus=false;topButton.handlers.blur()}};
 }
 test('list return button reveals on a deliberate reversal and hides after scrolling farther',()=>{
@@ -63,6 +78,32 @@ test('a focused return button stays available until keyboard focus leaves',()=>{
  f.scroll(700);f.scroll(650);f.focus();f.scroll(674);
  assert.equal(f.topButton.hidden,false);
  f.blur();assert.equal(f.topButton.hidden,true);
+});
+test('the unified route scrolls the page below its own breakpoint, and the agenda pane above it',()=>{
+ for(const [wide,width] of [[false,900],[true,1280]]){
+  const f=listFixture(wide,{view:'unified',width});
+  f.scroll(700);f.layout.refresh();
+  assert.equal(f.position(),700);
+  f.scroll(652);assert.equal(f.topButton.hidden,false);
+  f.setPosition(880);f.layout.hideTopButton();f.scroll(880);
+  assert.equal(f.topButton.hidden,true);
+  f.scroll(832);assert.equal(f.topButton.hidden,false);
+  f.layout.scrollListToStart();assert.equal(f.position(),0);
+  f.scroll(0);assert.equal(f.topButton.hidden,true);
+ }
+});
+test('switching between page and sidebar layouts preserves the route position even after an early WebKit scroll reset',()=>{
+ for(const earlyReset of [false,true]){
+  const f=listFixture(false,{view:'unified'});
+  f.scroll(744);
+  f.switchPane(1600,earlyReset);
+  assert.equal(f.position(),640);
+  f.switchPane(1500,earlyReset);
+  assert.equal(f.position(),744);
+  f.scroll(0);
+  f.switchPane(1600,earlyReset);
+  assert.equal(f.position(),0);
+ }
 });
 function fixture(hover){
  const node=()=>({handlers:{},addEventListener(name,fn){this.handlers[name]=fn}});

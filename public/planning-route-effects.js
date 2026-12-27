@@ -46,7 +46,7 @@ export function routeOutcome(before,s,state,outcome,now){
     }
     const activated=new Set(s.placements.filter(p=>activePlacement(s,p)&&!activePlacement(before,before.placements.find(q=>q.id===p.id))).map(p=>p.id));
     const grouped=new Set(outcome.groups.flatMap(g=>g.changes.map(c=>c.placement_id)));
-    for(const issue of issues)if(['PIN_MISMATCH','WINDOW_VIOLATION','DURATION_VIOLATION'].includes(issue.code)&&issue.refs.every(r=>activated.has(r.id)&&!grouped.has(r.id)&&s.placements.some(p=>p.id===r.id&&p.commitment==='tentative'))){issue.blocking=false;issue.acknowledgement_required=true;allowed.add(issue.key);}
+    for(const issue of issues)if(['PIN_MISMATCH','WINDOW_VIOLATION','DURATION_VIOLATION'].includes(issue.code)&&issue.sources.every(source=>source.type==='service')&&issue.refs.every(r=>activated.has(r.id)&&!grouped.has(r.id))){issue.blocking=false;issue.acknowledgement_required=true;allowed.add(issue.key);}
   }
   return {...outcome,route_impact:impact,issues,can_apply:!issues.some(i=>i.blocking),allowed_acknowledgements:[...allowed].sort()};
 }

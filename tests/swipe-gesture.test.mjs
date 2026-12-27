@@ -1,11 +1,32 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {installSwipeGesture} from '../public/swipe-gesture.js';
-import {installPlanningNavigation,createMonthWheelGesture} from '../public/planning-navigation.js';
+import {installPlanningNavigation,installRouteCalendarNavigation,installRouteOptionNavigation,createMonthWheelGesture} from '../public/planning-navigation.js';
 import {installSheetSwipe} from '../public/sheet-swipe.js';
+import {installRouteVisitSwipe} from '../public/route-visit-swipe.js';
 function surface(){
  const handlers={};return {handlers,addEventListener(type,fn,options){handlers[type+(options===true||options?.capture?'Capture':'')]=fn},setPointerCapture(){}};
 }
 const target={closest:()=>null};
+test('trackpad switches the hovered decision once and leaves vertical scroll and the tab strip native',()=>{
+ const canvas=surface(),moves=[];
+ installRouteOptionNavigation({canvas,enabled:()=>true,navigateOption:(...choice)=>moves.push(choice)});
+ const card={dataset:{routeSwipe:'decision',prev:'first',next:'third'}};
+ const node={closest:selector=>selector==='.route-decision[data-route-swipe]'?card:null};
+ const overflow={closest:selector=>selector==='.route-option-tabs'?{scrollWidth:260,clientWidth:192}:node.closest(selector)};
+ const wheel=(target,deltaX,deltaY,timeStamp)=>{
+  const event={target,deltaX,deltaY,timeStamp,cancelable:true,preventDefault(){this.prevented=true}};
+  canvas.handlers.wheel(event);return event.prevented;
+ };
+ assert.equal(wheel(target,70,0,0),undefined);
+ assert.equal(wheel(overflow,70,0,10),undefined);
+ assert.equal(wheel(node,2,60,20),undefined);
+ assert.equal(wheel(node,30,2,240),true);
+ assert.equal(wheel(node,28,2,256),true);
+ assert.equal(wheel(node,24,1,270),true);
+ assert.deepEqual(moves,[['decision','third']]);
+ assert.equal(wheel(node,-64,0,600),true);
+ assert.deepEqual(moves,[['decision','third'],['decision','first']]);
+});
 test('one horizontal trackpad gesture changes one month, including its inertial tail',()=>{
  const wheel=createMonthWheelGesture(),move=(x,y,time,deltaMode=0)=>wheel({deltaX:x,deltaY:y,timeStamp:time,deltaMode});
  assert.deepEqual(move(24,3,0),{claimed:true,direction:0});
@@ -47,6 +68,31 @@ function touch(surface,type,x,y,time,{count=1,node=target,defaultPrevented=false
  const point={identifier:1,clientX:x,clientY:y},event={target:node,timeStamp:time,cancelable:true,defaultPrevented,touches:type==='touchend'?[]:Array.from({length:count},(_,i)=>({...point,identifier:i+1})),changedTouches:[point],preventDefault(){this.defaultPrevented=this.prevented=true}};
  surface.handlers[type](event);return event;
 }
+test('a route swipe switches once at 56px, including slow movement and a reversal before lift',()=>{
+ const canvas=surface(),moves=[];
+ installRouteOptionNavigation({canvas,enabled:()=>true,navigateOption:(id,option)=>moves.push(option)});
+ const card={dataset:{routeSwipe:'choice',prev:'first',next:'third'}};
+ const node={closest:s=>s.includes('data-route-swipe')?card:null};
+ const fire=(type,x,time,y=100)=>touch(canvas,type,x,y,time,{node});
+ fire('touchstart',200,0);
+ fire('touchmove',145,100);
+ assert.deepEqual(moves,[]);
+ fire('touchmove',144,1300);
+ assert.deepEqual(moves,['third']);
+ fire('touchmove',100,1350);
+ fire('touchmove',280,1400);
+ fire('touchend',280,1410);
+ assert.deepEqual(moves,['third']);
+ fire('touchstart',200,1500);
+ fire('touchmove',256,1550);
+ assert.deepEqual(moves,['third','first']);
+ fire('touchend',260,1600);
+ fire('touchstart',200,1700);
+ fire('touchmove',201,1750,145);
+ fire('touchmove',90,1800,145);
+ fire('touchend',90,1810,145);
+ assert.deepEqual(moves,['third','first']);
+});
 test('calendar claims a slightly diagonal touch before native scrolling, survives pointercancel and keeps its initial axis',()=>{
  const canvas=surface(),document=surface(),moves=[];installPlanningNavigation({canvas,document,navigate:n=>moves.push(n),enabled:()=>true});
  touch(canvas,'touchstart',200,100,0);
@@ -77,6 +123,45 @@ test('compact agenda swipes switch one day while swipes on the grid switch month
  assert.equal(swipe(card,-80),undefined);
  assert.deepEqual(moves,[['day',1],['day',-1],['month',1]]);
 });
+test('unified calendar handles month gestures and leaves the selected day native',()=>{
+ const canvas=surface(),moves=[];
+ let enabled=true;
+ installRouteCalendarNavigation({
+  canvas,enabled:()=>enabled,
+  navigateMonth:n=>moves.push(n)
+ });
+ const zone=(selector,{variant=false}={})=>({closest:query=>query===selector||variant&&query.includes('[data-route-swipe]')?{}:null});
+ const month=zone('.route-month'),day=zone('.route-list-day[data-selected]');
+ const variant=zone('.route-list-day[data-selected]',{variant:true});
+ const swipe=(node,dx,dy=0)=>{
+  touch(canvas,'touchstart',200,100,0,{node});
+  const move=touch(canvas,'touchmove',200+dx,100+dy,100,{node});
+  touch(canvas,'touchend',200+dx,100+dy,120,{node});
+  return move.prevented;
+ };
+ assert.equal(swipe(month,-80),true);
+ assert.equal(swipe(day,80),undefined);
+ assert.equal(swipe(day,2,80),undefined);
+ assert.equal(swipe(variant,-80),undefined);
+ const pointer=(clientX,timeStamp)=>({target:month,clientX,clientY:100,timeStamp,pointerId:1,button:0,cancelable:true,preventDefault(){}});
+ canvas.handlers.pointerdown(pointer(200,1500));
+ canvas.handlers.pointermove(pointer(135,1550));
+ canvas.handlers.pointerup(pointer(110,1600));
+ const wheel=(target,deltaX,timeStamp,properties={})=>{
+  const event={target,deltaX,deltaY:0,timeStamp,cancelable:true,preventDefault(){this.prevented=true},...properties};
+  canvas.handlers.wheel(event);
+  return event.prevented;
+ };
+ assert.equal(wheel(month,80,2000),true);
+ assert.equal(wheel(month,30,2020),true);
+ assert.equal(wheel(day,-80,2700),undefined);
+ assert.equal(wheel(variant,80,3000),undefined);
+ assert.equal(wheel(day,0,3200,{deltaY:80}),undefined);
+ assert.equal(wheel(day,80,3500,{ctrlKey:true}),undefined);
+ enabled=false;
+ assert.equal(wheel(month,80,4000),undefined);
+ assert.deepEqual(moves,[1,1,1]);
+});
 test('an agenda swipe yields to a card drag or a blocked long press',()=>{
  const canvas=surface(),document=surface(),moves=[];
  let claimed=false;
@@ -102,6 +187,144 @@ test('an initially vertical gesture stays native even if the finger later travel
  assert.equal(touch(canvas,'touchmove',102,190,20).prevented,undefined);
  assert.equal(touch(canvas,'touchmove',220,180,200).prevented,undefined);
  touch(canvas,'touchend',220,180,220);assert.deepEqual(finished,[]);
+});
+
+test('blur, backgrounding and Escape abandon only the current swipe, even without touchcancel',()=>{
+ const win=new EventTarget(),doc=Object.assign(new EventTarget(),{defaultView:win,hidden:false});
+ const canvas=Object.assign(surface(),{ownerDocument:doc});
+ const escape=()=>doc.dispatchEvent(Object.assign(new Event('keydown',{cancelable:true}),{key:'Escape'}));
+ let offset=0,finished=0;
+ installSwipeGesture({surface:canvas,axis:'x',onMove:({dx})=>{offset=dx;},onCancel:()=>{offset=0;},onFinish:()=>{finished++;}});
+ for(const interrupt of [()=>win.dispatchEvent(new Event('blur')),()=>win.dispatchEvent(new Event('pagehide')),
+  ()=>{doc.hidden=true;doc.dispatchEvent(new Event('visibilitychange'));doc.hidden=false;},()=>assert.equal(escape(),false)]){
+  touch(canvas,'touchstart',215,96,0);
+  touch(canvas,'touchmove',112,96,80);
+  doc.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(offset,-103);
+  interrupt();assert.equal(offset,0);
+  touch(canvas,'touchend',100,96,180);
+  assert.equal(finished,0);
+  assert.equal(escape(),true);
+ }
+ touch(canvas,'touchstart',215,96,300);
+ touch(canvas,'touchmove',215,160,360);
+ assert.equal(escape(),true);
+ touch(canvas,'touchend',215,175,400);
+ touch(canvas,'touchstart',215,96,500);
+ touch(canvas,'touchmove',112,96,580);
+ touch(canvas,'touchend',100,96,680);
+ assert.equal(finished,1);assert.equal(escape(),true);
+});
+
+function visitSwipeFixture(onClaim){
+ const canvas=surface(),document=surface();let enabled=true;
+ const gesture=installRouteVisitSwipe({canvas,document,enabled:()=>enabled,onClaim});
+ function card(withActions=true){
+  const attributes=new Set(),styles=new Map();
+  const action={closest:()=>null};
+  const panel={inert:true,offsetWidth:120,contains:node=>node===action};
+  const track={getBoundingClientRect:()=>({left:8+(attributes.has('data-visit-open')?-panel.offsetWidth:0)})};
+  const row={getBoundingClientRect:()=>({left:8}),querySelector:s=>s==='.route-visit-track'?track:withActions?panel:null,setAttribute:name=>attributes.add(name),removeAttribute:name=>attributes.delete(name),
+   style:{setProperty:(name,value)=>styles.set(name,value),removeProperty:name=>styles.delete(name)}};
+  const face={closest:selector=>selector==='.route-card-open'?face:selector==='.route-visit-row'&&withActions?row:null};
+  return {face,action,panel,track,attributes,styles};
+ }
+ const swipe=(type,dx,dy,time,node)=>touch(canvas,type,200+dx,100+dy,time,{node});
+ return {canvas,document,card,gesture,swipe,setEnabled:value=>{enabled=value;}};
+}
+
+test('visit actions follow horizontal touch and settle without exposing buttons to a stray tap',()=>{
+ const f=visitSwipeFixture(),first=f.card(),second=f.card();
+ f.swipe('touchstart',0,0,0,first.face);
+ assert.equal(f.swipe('touchmove',-50,2,50,first.face).prevented,true);
+ assert.equal(first.styles.get('--route-visit-offset'),'-50px');
+ assert.equal(first.panel.inert,true);
+ f.swipe('touchend',-50,2,100,first.face);
+ assert.equal(first.attributes.has('data-visit-open'),true);
+ assert.equal(first.styles.size,0);
+ assert.equal(first.panel.inert,false);
+ f.swipe('touchstart',0,0,150,second.face);f.swipe('touchmove',-60,0,200,second.face);f.swipe('touchend',-60,0,250,second.face);
+ assert.equal(first.panel.inert,true);
+ assert.equal(second.panel.inert,false);
+ f.swipe('touchstart',0,0,300,second.face);f.swipe('touchmove',60,0,350,second.face);
+ assert.equal(second.styles.get('--route-visit-offset'),'-60px');
+ f.swipe('touchend',60,0,400,second.face);
+ assert.equal(second.panel.inert,true);
+ assert.equal(second.attributes.size,0);
+});
+
+test('a slow horizontal stroke claims the pending hold and can catch a partially closed card',()=>{
+ let claims=0;
+ const f=visitSwipeFixture(()=>claims++),card=f.card();
+ card.track.getBoundingClientRect=()=>({left:8-30});
+ f.swipe('touchstart',0,0,0,card.face);
+ f.swipe('touchmove',-6,1,210,card.face);
+ assert.equal(claims,1);
+ assert.equal(card.styles.get('--route-visit-offset'),'-36px');
+ f.swipe('touchmove',-7,1,510,card.face);
+ assert.equal(claims,1);
+ assert.equal(card.styles.get('--route-visit-offset'),'-37px');
+ f.swipe('touchend',-7,1,540,card.face);
+ assert.equal(card.panel.inert,true);
+});
+
+test('visit actions resist overpull and settle at the ordinary open position',()=>{
+ const f=visitSwipeFixture(),card=f.card(),width=card.panel.offsetWidth;
+ const offset=()=>Number.parseFloat(card.styles.get('--route-visit-offset'));
+ f.swipe('touchstart',0,0,0,card.face);
+ f.swipe('touchmove',-width,0,20,card.face);
+ assert.equal(offset(),-width);
+ f.swipe('touchmove',-width-16,0,80,card.face);
+ const first=-width-offset();
+ f.swipe('touchmove',-width-32,0,160,card.face);
+ const second=-width-offset();
+ assert.ok(first>0&&first<16);
+ assert.ok(second>first&&second-first<first);
+ f.swipe('touchmove',-width-120,0,240,card.face);
+ assert.ok(-width-offset()<16);
+ f.swipe('touchmove',-width-16,0,300,card.face);
+ assert.equal(offset(),-width-first);
+ assert.equal(card.panel.inert,true);
+ f.swipe('touchend',-width-16,0,400,card.face);
+ assert.deepEqual([...card.attributes],['data-visit-open']);
+ assert.equal(card.styles.size,0);
+ assert.equal(card.panel.inert,false);
+});
+
+test('catching the visit card during motion continues smoothly from its visible position',()=>{
+ const f=visitSwipeFixture(),card=f.card();
+ const offset=()=>Number.parseFloat(card.styles.get('--route-visit-offset'));
+ card.track.getBoundingClientRect=()=>({left:8-110});
+ f.swipe('touchstart',0,0,0,card.face);
+ f.swipe('touchmove',-22,0,60,card.face);
+ assert.ok(offset()<-120);
+ f.swipe('touchend',-22,0,100,card.face);
+ assert.equal(card.attributes.has('data-visit-open'),true);
+
+ card.track.getBoundingClientRect=()=>({left:8-132});
+ f.swipe('touchstart',0,0,160,card.face);
+ f.swipe('touchmove',-6,0,220,card.face);
+ assert.ok(offset()<-132&&offset()>-136);
+ f.swipe('touchmove',12,0,250,card.face);
+ assert.equal(offset(),-120);
+ f.swipe('touchcancel',12,0,300,card.face);
+ assert.deepEqual([...card.attributes],['data-visit-open']);
+ assert.equal(card.styles.size,0);
+});
+
+test('visit action reveal leaves vertical scroll, option cards and an active drag available',()=>{
+ const f=visitSwipeFixture(),row=f.card(),branch=f.card(false);
+ for(const [node,dx,dy] of [[row.face,-4,65],[branch.face,-90,0]]){
+  f.swipe('touchstart',0,0,0,node);
+  assert.equal(f.swipe('touchmove',dx,dy,70,node).prevented,undefined);
+  f.swipe('touchend',dx,dy,100,node);
+  assert.equal(row.attributes.size,0);
+ }
+ f.swipe('touchstart',0,0,200,row.face);f.swipe('touchmove',-20,0,230,row.face);
+ f.setEnabled(false);
+ assert.equal(f.swipe('touchmove',-100,0,650,row.face).prevented,undefined);
+ assert.equal(row.styles.size,0);
+ assert.equal(row.panel.inert,true);
 });
 test('a week table with native horizontal overflow never claims touch gestures',()=>{
  const canvas=surface(),document=surface(),moves=[],area={scrollWidth:980,clientWidth:393},node={closest:s=>s.includes('[data-planning-scroll]')?area:null};
@@ -139,6 +362,16 @@ test('a card can be pulled from its header or from the top of its body and alway
 test('scrolling a card body, editing fields, upward pulls and short pulls do not dismiss it',()=>{
  const f=cardFixture();f.body.scrollTop=150;assert.equal(f.drag('body').prevented,undefined);assert.equal(f.closed(),0);
  f.body.scrollTop=0;f.drag('input');f.drag('body',-110);f.drag('header',20);assert.equal(f.closed(),0);assert.equal(f.styles.size,0);
+});
+test('panning a zoomed page cannot dismiss a sheet, normal swipes resume after zooming out',()=>{
+ const f=cardFixture();
+ f.document.defaultView={visualViewport:{scale:2}};
+ assert.equal(f.drag('body').prevented,undefined);
+ f.drag('header');
+ assert.equal(f.closed(),0);
+ f.document.defaultView.visualViewport.scale=1;
+ f.drag('header');
+ assert.equal(f.closed(),1);
 });
 test('dismissing a card blocks its ghost click but allows a fresh tap on the map immediately',()=>{
  const f=cardFixture();f.drag('header');

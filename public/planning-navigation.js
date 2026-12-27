@@ -1,8 +1,9 @@
 import {installSwipeGesture} from './swipe-gesture.js';
 
+const swipeDistance=56;
 export function swipeDirection(start,end,locked=false){
  const dx=end.x-start.x,dy=end.y-start.y;
- return Math.abs(dx)>=56&&(locked||Math.abs(dx)>Math.abs(dy)*1.1)&&end.time-start.time<1200?(dx<0?1:-1):0;
+ return Math.abs(dx)>=swipeDistance&&(locked||Math.abs(dx)>Math.abs(dy)*1.1)&&end.time-start.time<1200?(dx<0?1:-1):0;
 }
 export function editableTarget(target){return Boolean(target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="slider"]'))}
 function nativeScrollTarget(target){const area=target?.closest?.('[data-planning-scroll]');return Boolean(area&&area.scrollWidth>area.clientWidth)}
@@ -56,5 +57,60 @@ export function installPlanningNavigation({canvas,document,navigate,enabled,navi
  document.addEventListener('keydown',event=>{
   if(!enabled()||event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||editableTarget(event.target)||event.target?.closest?.('button[data-view]')||nativeScrollTarget(event.target))return;
   if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();navigate(event.key==='ArrowLeft'?-1:1)}
+ });
+}
+
+function routeMonthGesture(target){
+ return Boolean(target.closest('.route-month'))&&!editableTarget(target)&&!target.closest('a,button:not(.route-month-day)');
+}
+
+function installHorizontalNavigation({canvas,enabled,accepts,navigate,advanceOnMove=false}){
+ let advanced=false;
+ const swipe=installSwipeGesture({surface:canvas,axis:'x',
+  enabled:target=>enabled()&&accepts(target),
+  canStart:event=>{
+   advanced=false;
+   // Mouse movement on a draggable card belongs to route drag-and-drop.
+   if(advanceOnMove&&!('touches' in event)&&event.target.closest('[data-drag-item]'))return false;
+   return !event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.shiftKey;
+  },
+  onMove:({dx,target})=>{
+   if(!advanceOnMove||advanced||Math.abs(dx)<swipeDistance)return;
+   advanced=true;
+   navigate(dx<0?1:-1,target);
+  },
+  onFinish:({dx,dy,duration,target})=>{
+   if(advanced)return;
+   const direction=swipeDirection({x:0,y:0,time:0},{x:dx,y:dy,time:duration},true);
+   if(direction)navigate(direction,target);
+  }
+ });
+ const wheel=createMonthWheelGesture();
+ canvas.addEventListener('wheel',event=>{
+  if(!enabled()||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||!accepts(event.target))return;
+  const {claimed,direction}=wheel(event);
+  if(claimed&&event.cancelable)event.preventDefault();
+  if(direction)navigate(direction,event.target);
+ },{passive:false});
+ return swipe;
+}
+
+export function installRouteCalendarNavigation({canvas,enabled,navigateMonth}){
+ return installHorizontalNavigation({canvas,enabled,accepts:routeMonthGesture,navigate:navigateMonth});
+}
+
+export function installRouteOptionNavigation({canvas,enabled,navigateOption}){
+ const cardFor=target=>target.closest('.route-decision[data-route-swipe]');
+ return installHorizontalNavigation({canvas,enabled,advanceOnMove:true,
+  accepts:target=>{
+   if(!cardFor(target)||editableTarget(target)||target.closest('a'))return false;
+   const tabs=target.closest('.route-option-tabs');
+   return !tabs||tabs.scrollWidth<=tabs.clientWidth;
+  },
+  navigate:(direction,target)=>{
+   const {routeSwipe,prev,next}=cardFor(target).dataset;
+   const option=direction>0?next:prev;
+   if(option)navigateOption(routeSwipe,option);
+  }
  });
 }

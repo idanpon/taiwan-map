@@ -41,4 +41,12 @@ test('touch input remains distinct from keyboard navigation and a mouse on a hyb
   assert.equal(attributes.has('data-ui-touch'),true);
   document.dispatchEvent(Object.assign(new Event('pointermove'),{pointerType:'mouse'}));
   assert.equal(attributes.has('data-ui-touch'),false);
+  assert.equal(attributes.has('data-ui-pointer'),true,'synthetic mouse movement does not request a keyboard ring');
+  document.dispatchEvent(new Event('keydown'));
+  assert.equal(attributes.has('data-ui-pointer'),false);
+  document.dispatchEvent(Object.assign(new Event('pointerdown'),{pointerType:'mouse'}));
+  assert.equal(attributes.has('data-ui-touch'),false,'a mouse still allows hover');
+  assert.equal(attributes.has('data-ui-pointer'),true);
+  document.dispatchEvent(Object.assign(new Event('keydown'),{key:'Tab',altKey:true}));
+  assert.equal(attributes.has('data-ui-pointer'),false);
 });

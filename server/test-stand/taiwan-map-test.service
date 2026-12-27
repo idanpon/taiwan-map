@@ -1,0 +1,34 @@
+[Unit]
+Description=Taiwan Map test stand
+After=network.target
+
+[Service]
+Type=simple
+User=taiwan-map-test
+Group=taiwan-map-test
+WorkingDirectory=/opt/taiwan-map-test/current
+EnvironmentFile=/etc/taiwan-map-test.env
+Environment=NODE_ENV=production
+Environment=TAIWAN_TEST_STAND=1
+Environment=HOST=127.0.0.1
+Environment=PORT=18081
+Environment=DATABASE_PATH=/var/lib/taiwan-map-test/trip/database.sqlite
+Environment=DOCUMENT_ROOT=/var/lib/taiwan-map-test/trip/documents
+Environment=SESSION_COOKIE_PATH=/api
+Environment=AUTO_BACKUPS=0
+StateDirectory=taiwan-map-test
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/node /opt/taiwan-map-test/current/server/index.mjs
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/taiwan-map-test
+MemoryMax=192M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target

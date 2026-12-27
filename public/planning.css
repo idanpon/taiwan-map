@@ -1,4 +1,3 @@
-@import url('./route-planning.css');
 .planning-page.app-active { overflow-x: hidden; overflow-y: scroll; }
 .planning-page #application { height: auto; min-height: 100dvh; }
 .planning-page .topbar { position: sticky; top: 0; z-index: 10; width: 100%; }
@@ -8,10 +7,11 @@
 .planner-heading h1 { font-size: var(--ui-text-title); font-weight: 600; margin: 0; letter-spacing: -.5px; }
 .planner-heading p { margin: var(--ui-space-2) 0 0; font-size: var(--ui-text-caption); }
 .planner-heading-actions { justify-content: flex-end; }
+.planner-trip-edit-summary { display:none; }
 .planner-toolbar { margin-bottom: var(--ui-space-3); }
 .planner-toolbar .planner-search { display: flex; align-items: center; gap: var(--ui-space-2); width: 260px; padding-inline: var(--ui-space-3); }
 .planner-search input { width: 100%; min-width: 0; background: transparent; border: 0; padding: 10px 0; color: var(--ui-text); font: inherit; outline: none; }
-.planner-search:focus-within { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+.planner-search:has(input:focus) { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
 .planner-navigation { margin: var(--ui-space-5) 0 var(--ui-space-4); scroll-margin-block-start: calc(68px + env(safe-area-inset-top)); }
 .planner-navigation h2 { font-size: 18px; margin: 0; }
 .planner-navigation h2::first-letter { text-transform: uppercase; }
@@ -101,7 +101,7 @@
 @media (hover: hover) and (pointer: fine) {
  :where(:root:not([data-ui-touch])) .planning-card:has(.planning-card-open:hover:not(:active)) { background: var(--ui-depth-panel-hover); }
 }
-:where(:root:not([data-ui-touch])) .planning-card:has(.planning-card-open:focus-visible) { outline: 3px solid var(--ui-focus); outline-offset: -3px; }
+:where(:root:not([data-ui-pointer])) .planning-card:has(.planning-card-open:focus-visible) { outline: 3px solid var(--ui-focus); outline-offset: -3px; }
 .planning-card-open:focus-visible { outline: none; }
 .planning-card-body { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .planning-card-title { display: block; font-size: var(--ui-text-body); font-weight: 600; }
@@ -123,15 +123,21 @@
 .planning-itinerary { margin-inline: auto; padding-block-end: var(--planning-list-tail,0px); }
 .planning-itinerary-content { display: flow-root; }
 .planning-top { z-index: 12; }
+.planning-model-3 .planning-top { inline-size: 100px; white-space: nowrap; }
+@media (max-width: 1000px) {
+ .planning-model-3 .planning-top { inline-size: 128px; }
+}
 @media (width > 1000px) {
  .planning-top { right: max(var(--ui-space-4),env(safe-area-inset-right)); }
  .planning-page:has(.ui-notice:not([hidden])) .planning-top { bottom: calc(var(--ui-bottom-control-inset) + 72px); }
 }
 @keyframes planning-top-reveal { from { opacity: 0; } }
 @media (prefers-reduced-motion: no-preference) {
- .planning-top:not([hidden]) { animation: planning-top-reveal var(--ui-duration-feedback) var(--ui-ease); }
+ #planning-top:not([hidden]) { animation: planning-top-reveal var(--ui-duration-feedback) var(--ui-ease); }
 }
-.planning-dragging .planning-top { visibility: hidden; }
+.planning-dragging #planning-top { visibility: hidden; }
+.planning-drop-cancel.ui-button { border-style: dashed; }
+.planning-drop-cancel[data-drop-active] { --ui-action-fill: var(--ui-surface-selected); border-color: var(--ui-accent); }
 .planning-day-group { display: grid; grid-template-columns: var(--planning-date-width) minmax(0,1fr); gap: var(--planning-list-gap); margin-bottom: var(--ui-space-4); min-width: 0; }
 .planning-day-stamp { padding-top: var(--ui-space-3); position: sticky; top: 88px; align-self: start; font-size: var(--ui-text-caption); color: var(--ui-text-muted); }
 .planning-day-date { margin: 0; font: inherit; }
@@ -209,7 +215,9 @@ button.planning-date-action>span { text-decoration: underline; text-decoration-s
 .planning-form textarea { min-height: 90px; resize: vertical; }
 .planning-form .form-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--ui-space-3); }
 .planning-item-dates .form-columns:has(>[data-period-field][hidden]) { grid-template-columns: minmax(0,1fr); }
-.planning-form .form-columns label { margin-block: var(--ui-space-2); }
+/* Only the older flex columns use bottom alignment. In a grid the same
+   justify-content would push dates and time fields to the right. */
+.planning-form:where(:not(.route-form)) .form-columns label { display: flex; flex-direction: column; justify-content: flex-end; margin-block: var(--ui-space-2); }
 .planning-form label.inline-check,.planning-form .linked-options label { display: flex; align-items: center; gap: var(--ui-space-2); }
 .planning-form :is(.inline-check,.linked-options) input[type=checkbox] { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--ui-accent); }
 .planning-form .ui-fieldset>label:first-of-type { margin-top: var(--ui-space-2); }
@@ -220,8 +228,11 @@ button.planning-date-action>span { text-decoration: underline; text-decoration-s
 .planning-form-actions>.ui-button--primary { width: auto; min-width: 120px; }
 .planning-form .ui-field-group:not(.ui-date-field) { margin-top: var(--ui-space-2); }
 .planning-form .ui-date-control { margin-block: var(--ui-space-2); }
+/* The calendar button sits inside the two borders of the date field. */
+.planning-form .form-columns:has(.ui-date-control) > label > input:is([type=time],[inputmode=numeric]) {
+ min-height: calc(var(--ui-control) + 2px);
+}
 .planning-form .ui-date-control label { margin: 0 0 var(--ui-space-2); }
-.planning-form .form-columns label { display: flex; flex-direction: column; justify-content: flex-end; }
 @media(min-width:721px) {
  .planning-page.app-active { overflow: hidden; overscroll-behavior-x: none; }
  .planning-page #application { height: 100dvh; min-height: 0; }

@@ -1,0 +1,89 @@
+html:has(.route-review-root) body { background:transparent; }
+.route-review-root {
+ color:var(--ui-text);
+ font:var(--ui-text-body)/var(--ui-leading) var(--ui-font);
+}
+.route-review-stage {
+ max-inline-size:620px;
+ margin-inline:auto;
+ padding:var(--ui-space-3) var(--ui-space-2);
+}
+.route-review-drag>[data-variant] { min-block-size:620px; }
+.route-review-content { min-inline-size:0; }
+.route-review-picker {
+ max-inline-size:290px;
+ margin:0 0 var(--ui-space-3);
+}
+.route-review-picker label {
+ display:grid;
+ gap:var(--ui-space-1);
+ font-size:var(--ui-text-caption);
+ color:var(--ui-text-muted);
+}
+.route-review-drag-controls { display:grid; gap:var(--ui-space-2); margin-block-end:var(--ui-space-3); }
+.route-review-drag-controls .route-review-picker { margin:0; }
+.route-review-drag-guide { display:grid; gap:var(--ui-space-1); }
+.route-review-drag-guide p { margin:0; }
+.route-review-drag-stage .route-drop-mode {
+ --route-drop-mode-top:calc(var(--route-review-visible-top,0px) + var(--ui-space-2));
+}
+.route-review-drag-content { display:grid; gap:var(--ui-space-3); align-items:start; }
+.route-review-drag-feed { min-inline-size:0; }
+.planning-dragging .route-review-drag-feed { overflow-anchor:none; }
+.route-review-drag-stage[data-calendar-route] {
+ max-inline-size:900px;
+ --route-review-feed-height:456px;
+}
+.route-review-drag-stage[data-calendar-route] .route-month-heading h2 { inline-size:16ch; }
+.route-review-drag-stage[data-calendar-route] .route-review-drag-feed {
+ block-size:var(--route-review-feed-height);
+ overflow:auto;
+ overscroll-behavior-block:contain;
+ scrollbar-width:none;
+}
+.route-review-drag-stage[data-calendar-route] .route-list-day:is(:last-child,[data-selected]:has(>.route-empty)) {
+ min-block-size:var(--route-review-feed-height);
+ align-content:start;
+}
+@media (min-width:730px) {
+ .route-review-drag-stage[data-calendar-route] .route-review-drag-content {
+  grid-template-columns:minmax(240px,1fr) minmax(0,2fr);
+ }
+}
+.route-review-sheet.ui-sheet {
+ width:100%;
+ max-block-size:none;
+ border-radius:var(--ui-radius-panel);
+ border-block-end:1px solid var(--ui-border-panel);
+}
+.route-review-sheet .ui-overlay-body { overflow:visible; }
+.route-review-sheet .route-dialog-identity,.route-review-dialog .route-dialog-identity { padding-inline-end:0; }
+.route-review-root .route-review-dialog {
+ inset:calc(var(--route-review-visible-top,0px) + var(--ui-space-4)) var(--ui-space-2) auto;
+ margin-inline:auto;
+ max-block-size:calc(min(100dvh,var(--route-review-visible-height,100dvh)) - 2 * var(--ui-space-4));
+ border-radius:var(--ui-radius-panel);
+ border-block-end:1px solid var(--ui-border-panel);
+}
+.route-review-dialog .ui-overlay-heading { display:flex; }
+.route-review-dialog .ui-overlay-close { margin-inline:-4px; }
+.route-review-sheet .route-form>.route-section { margin-top:0; }
+.route-review-sheet .route-form>[data-fit]:empty { display:none; }
+.route-review-sheet .route-review-current { margin:0; }
+.route-review-sheet .route-review-end { margin-block-start:calc(-1 * var(--ui-space-2)); }
+.route-review-stage .route-agenda { padding-block:0; }
+.route-review-stage .route-review-actions,.route-review-stage .route-review-preparation {
+ margin-block:var(--ui-space-3) 0;
+}
+.route-review-stage .route-review-preparation .ui-soft-list { margin-inline:0; }
+.route-review-note { margin-block:var(--ui-space-2) 0; }
+.route-review-dialog .route-ticket-use-list { margin-block-start:0; }
+.route-review-dialog .route-form>.route-section { margin-block-start:0; }
+.route-review-dialog .route-form>.route-detail-time { margin:0; }
+.route-review-root .ui-notice {
+ top:calc(var(--route-review-visible-top,0px) + var(--route-review-visible-height,100dvh) - 68px);
+ bottom:auto;
+}
+@media (max-width:380px) {
+ .route-review-drag>[data-variant] { min-block-size:670px; }
+}

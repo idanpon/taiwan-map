@@ -1,6 +1,21 @@
 export const initialZone=Object.freeze({zone:'Europe/Moscow',region:'Москва',at:null});
 export const emptyZonePlan=Object.freeze({revision:1,changes:Object.freeze([])});
 export const minute=60000;
+export const commonZones=new Map([
+ ['Europe/Moscow','Москва'],
+ ['Asia/Taipei','Тайбэй (Тайвань)'],
+ ['Asia/Shanghai','Китай (Пекин, Шанхай)'],
+ ['Asia/Hong_Kong','Гонконг'],
+ ['Asia/Tokyo','Токио'],
+ ['Asia/Seoul','Сеул'],
+ ['Asia/Bangkok','Бангкок'],
+ ['Asia/Dubai','Дубай'],
+ ['UTC','UTC']
+]);
+export const zoneName=zone=>zone==='Asia/Taipei'?'Тайбэй':commonZones.get(zone)||zone;
+export function reminderPlan(plan,zone){
+ return zone?{revision:plan.revision,changes:[{at:-8640000000000000,zone,region:zoneName(zone)}]}:plan;
+}
 const dayMs=86400000,formatters=new Map();
 export const validClock=value=>typeof value==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 export function namedZone(value){
