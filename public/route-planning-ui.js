@@ -421,6 +421,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  });
  function setVisibleDay(day){
   display.visibleDay=day;
+  highlightDay(day);
   const button=canvas.querySelector('[data-route-action=calendar]');
   if(!button)return;
   const label=routeDayLabel(day);
@@ -473,6 +474,8 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
  compact.addEventListener('change',()=>{
   pickedTop=undefined;
   syncScrollerFocus(canvas.querySelector('[data-planning-scroller]'));
+  if(compact.matches)queueVisibleDay();
+  else if(display.focusDay)setVisibleDay(display.focusDay);
  });
  function refreshDay(today){
   if(today===display.today||dialog.open||preview.open||manualMove.moving)return;
@@ -589,7 +592,6 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   if(open){
    syncMobileTools();
    selectDay(display.visibleDay);
-   highlightDay(display.focusDay);
   }
   display.calendarOpen=open;
   panel.dataset.calendarOpen=String(open);
@@ -613,7 +615,6 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
    const entry=template.content.querySelector(`[data-route-date="${date}"]`);
    if(entry)agenda.insertBefore(entry,[...agenda.children].find(s=>s.dataset.routeDate>day)||null);
   }
-  highlightDay(day);
   if(compact.matches)setMobileCalendar(false);
   else redrawMoveCalendar();
   manualMove.sync();
@@ -952,7 +953,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   const source=stack.findLast(entry=>entry.current?.type+':'+entry.current?.id===after)?.current;
   preparationEditors.applied(draft.commands);stack=[];setDirty(false);
   const added=selectAddedOption();
-  if(notice?.day)display={...display,focusDay:notice.day,calendarMonth:notice.day.slice(0,7)};
+  if(notice?.day)display={...display,focusDay:notice.day,visibleDay:notice.day,calendarMonth:notice.day.slice(0,7)};
   draft=null;
   await refreshSaved('Изменения сохранены',()=>{
    if(notice?.undo&&receipt.undo_move_until)showMoveNotice(changeId,notice);
