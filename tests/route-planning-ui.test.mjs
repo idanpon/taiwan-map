@@ -931,6 +931,8 @@ test('working and accepted route variants are distinct and use generated names a
  assert.match(alternative,/data-route-action="working"/);
  assert.doesNotMatch(alternative,/data-route-action="accept"/);
  const details=detail(original,'decision',decision,true),option=detail(original,'option',second,true);
+ assert.equal(option.appearance.label,'Вариант участка');
+ assert.ok(option.html.includes('data-id="decision:'+decision+'"'));
  assert.equal(details.title,'Варианты маршрута');
  assert.equal(option.title,'Вариант 2');
  assert.doesNotMatch(details.html+option.html,names);

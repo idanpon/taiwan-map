@@ -80,6 +80,21 @@ test('completion rejects stale conditions, viewers and SQL failure atomically',a
  assert.throws(()=>f.apply(fresh),/test rollback/);assert.equal(fingerprint(f.model().sources),before);
  run(f.db,'DROP TRIGGER fail_exception');f.apply(fresh);assert.equal(f.row('items',i.b.item).state,'done');
 });
+test('an option deep link returns to its original preparation choice for readers and editors',async t=>{
+ const f=await routeFixture(t,{upgrade:false});oldItem(f.db,'d','decision');
+ run(f.db,"INSERT INTO planning_options(id,item_id,label,sort_order) VALUES('x','d','Original',0)");
+ upgradePlanningModel(f.db,f.users.editor,NOW);
+ const model=f.model();
+ for(const allowed of [false,true]){
+  const option=detail(model,'option','x',allowed);
+  assert.equal(option.appearance.label,'Вариант решения');
+  assert.match(option.html,/data-id="item:d"/);
+  assert.doesNotMatch(option.html,/Недоступная запись|decision:d/);
+  const parent=detail(model,'item','d',allowed);
+  assert.match(parent.html,/Original/);
+  assert.equal(parent.html.includes('data-route-action="legacy-decision"'),allowed);
+ }
+});
 test('legacy choice preview/apply/reopen preserves later place edits, notes and visibility by default',async t=>{
  const f=await routeFixture(t,{upgrade:false});oldItem(f.db,'d','decision');
  for(const id of ['x','y'])run(f.db,'INSERT INTO planning_options(id,item_id,label,sort_order) VALUES(?,?,?,0)',id,'d',id);

@@ -362,7 +362,9 @@ function detailBody(model,type,id,allowed){
   const status=isWorking?pills([pill('Рабочий вариант','decision','check'),accepted?pill('Утверждён','success','complete'):'']):'';
   const legacyDescription=!decision&&row.description?`<p>${esc(row.description)}</p>`:'';
   const conditions=activeRows(s,'option_constraints').filter(l=>l.option_id===id);
-  return {title,html:status+legacyDescription+link('decision',row.item_id,labelFor(s,'decision',row.item_id))+
+  // Preparation choices predate route decisions and only have an item.
+  const parent=decision?'decision':'item';
+  return {title,html:status+legacyDescription+link(parent,row.item_id,labelFor(s,parent,row.item_id))+
    (conditions.length?section('Условия выбора',conditions.map(l=>`<p>${l.relation==='requires_option'?'Требуется':'Несовместим с'} ${link('option',l.other_option_id,labelFor(s,'option',l.other_option_id))}</p>`).join('')):'')+related};
  }
  if(type==='deadline'){
@@ -406,7 +408,8 @@ export function registry(model){
 export function detail(model,type,id,allowed,{preview=false}={}){
  const card=detailBody(model,type,id,allowed),s=model.sources;
  const item=type==='item'?byId(s,'items',id):type==='placement'?byId(s,'items',byId(s,'placements',id)?.item_id):type==='decision'?byId(s,'items',id):null;
- const names={'variant-purchase':['ticket','Подготовка','accent'],purchase:['ticket','Покупка','accent'],'placement-preparation':['ticket','Подготовка пункта','neutral'],need:['clipboard-check','Подготовка','neutral'],booking:['ticket','Бронь','accent'],service:['ticket','Билет / бронь','accent'],document:['file','Вложения','accent'],option:['decision','Вариант участка','decision'],deadline:['clock','Срок','neutral']},[symbol,label,tone]=names[type]||['clipboard-check','Подготовка','neutral'];
+ const legacyOption=type==='option'&&!byId(s,'decisions',byId(s,'options',id)?.item_id);
+ const names={'variant-purchase':['ticket','Подготовка','accent'],purchase:['ticket','Покупка','accent'],'placement-preparation':['ticket','Подготовка пункта','neutral'],need:['clipboard-check','Подготовка','neutral'],booking:['ticket','Бронь','accent'],service:['ticket','Билет / бронь','accent'],document:['file','Вложения','accent'],option:['decision',legacyOption?'Вариант решения':'Вариант участка','decision'],deadline:['clock','Срок','neutral']},[symbol,label,tone]=names[type]||['clipboard-check','Подготовка','neutral'];
  card.appearance=item?itemAppearance(s,item,type==='placement'?byId(s,'placements',id):null):{icon:icon(symbol),label,tone};
  const slot='<section data-route-reminder></section>';
  card.html=card.html.replaceAll(slot,!preview&&card.reminder?disclosure('Мои напоминания',slot):'');
