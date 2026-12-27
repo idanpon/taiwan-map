@@ -19,12 +19,17 @@ test('time preview names each changed item and preserves both old and new times'
  const {html}=changeSummary({changes:[{collection:'placements',id:before.id,before,after}]},f.model().sources);
  assert.match(html,/Прогулка по Синьи/);assert.match(html,/15:00/);assert.match(html,/15:30/);assert.match(html,/Сейчас/);assert.match(html,/После переноса/);
 });
-test('the mobile date caption can follow the feed without selecting a new calendar day',async t=>{
- const f=await routeFixture(t);routeUIScenario(f);
+test('the mobile date caption and heading follow the feed without changing the desktop calendar selection',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f);
  const html=routeHtml(f.model(),{focusDay:'2035-01-04',visibleDay:'2035-01-05',today:'2035-01-04'});
  assert.match(html,/aria-label="Календарь, день в ленте 5 янв\."/);
+ assert.match(html,/data-route-date="2035-01-05" data-selected="true"/);
+ assert.doesNotMatch(html,/data-route-date="2035-01-04" data-selected="true"/);
  assert.match(html,/data-id="2035-01-04"[^>]*aria-pressed="true"/);
  assert.match(html,/data-id="2035-01-05"[^>]*aria-pressed="false"/);
+ f.write([f.change('placements',ids.alternative.placement,'upsert_placement',{data:{date_start:'2035-01-05'}})]);
+ const alternative=routeHtml(f.model(),{focusDay:'2035-01-04',visibleDay:'2035-01-05',choices:{[ids.decision.decision]:ids.early.option}});
+ assert.match(alternative,/data-route-branch-date="2035-01-05" data-selected="true"/);
 });
 test('satisfied need and cancelled coverage use different readiness signals, consistent with the route',async t=>{
  const {detail}=await import('../public/route-planning-details.js');

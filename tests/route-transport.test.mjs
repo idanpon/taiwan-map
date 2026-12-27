@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routeFixture,ref} from './route-ui-fixture.mjs';
-import {routeDayGroups,calendarFacts,placementDays} from '../public/route-planning-model.js';
+import {routeDayGroups,calendarFacts,placementDays,preparationRows,ticketRequirements} from '../public/route-planning-model.js';
 import {placementCard} from '../public/route-planning-view.js';
 import {detail} from '../public/route-planning-details.js';
 import {planRouteDrop} from '../public/route-drop-plan.js';
@@ -35,29 +35,74 @@ test('flight information follows endpoint roles and the same search applies to c
  for(const search of ['173','терминал с','ГОНКОНГ','стойка 5','самолёт','Тайбэй','Москва','Запасной']){
   const expected=search==='Запасной'?0:1;
   const groups=new Map(routeDayGroups(model,p.scope_id,{search,focusDay:p.date_end}));
-  for(const day of [p.date_start,p.date_end]){
-   assert.equal(calendarFacts(model,day,{search}).count,expected,search);
-   assert.equal(groups.get(day)?.length||0,expected,search);
-  }
-  if(expected)assert.equal(groups.get(p.date_end)[0].startsAt,p.ends_at);
+  assert.equal(calendarFacts(model,p.date_start,{search}).count,expected,search);
+  assert.equal(groups.get(p.date_start)?.length||0,expected,search);
+  assert.equal(calendarFacts(model,p.date_end,{search}).count,0,search);
+  assert.deepEqual(groups.get(p.date_end),[],search);
+  if(expected)assert.equal(groups.get(p.date_start)[0].startsAt,p.starts_at);
  }
 });
 
-test('both local dates of a date-line crossing are reachable, regardless of selected day',async t=>{
+test('a date-line crossing only appears on its local departure day, regardless of selected day',async t=>{
  const {model,p,item}=await flight(t);
  Object.assign(p,{date_start:'2035-01-23',date_end:'2035-01-22',start_timezone:'Asia/Taipei',end_timezone:'Pacific/Honolulu',
   starts_at:'2035-01-22T16:30:00Z',ends_at:'2035-01-23T00:00:00Z'});
- assert.deepEqual(placementDays(p,item),[p.date_end,p.date_start]);
+ assert.deepEqual(placementDays(p,item),[p.date_start]);
+ assert.equal(calendarFacts(model,p.date_start).count,1);
+ assert.equal(calendarFacts(model,p.date_end).count,0);
+ assert.match(placementCard(model,p),/23 янв.*00:30.*22 янв.*14:00/);
  for(const focusDay of [p.date_end,p.date_start,'2035-01-01']){
   const grouped=new Map(routeDayGroups(model,p.scope_id,{focusDay}));
-  for(const day of [p.date_start,p.date_end]){
-   assert.equal(calendarFacts(model,day).count,1);
-   assert.deepEqual(grouped.get(day).map(e=>e.row.id),[p.id]);
-  }
+  assert.deepEqual(grouped.get(p.date_start).map(e=>e.row.id),[p.id]);
+  assert.equal(grouped.get(p.date_end)?.length||0,0);
  }
  const moved=planRouteDrop(model,p,{day:'2035-01-26',calendar:true}).preview;
  assert.equal(moved.date_end,'2035-01-25');
  assert.equal(moved.intended_duration_minutes,450);
+});
+
+test('an overnight arrival keeps its time and blocks overlap without a second card',async t=>{
+ const {model,p,item}=await flight(t);
+ const later={...p,id:'later',date_start:p.date_end,date_end:p.date_end,starts_at:'2035-01-20T07:00:00Z',ends_at:'2035-01-20T08:00:00Z',
+  start_timezone:'Asia/Taipei',intended_duration_minutes:60,item_id:'ferry'};
+ model.sources.items.push({...item,id:'ferry',title:'Паром'});
+ model.sources.placements.push(later);
+ const groups=new Map(routeDayGroups(model,p.scope_id,{focusDay:p.date_end}));
+ assert.deepEqual(groups.get(p.date_end).map(e=>e.row.id),[later.id]);
+ assert.equal(calendarFacts(model,p.date_end).count,1);
+ assert.match(placementCard(model,p),/19 янв.*22:30.*20 янв.*13:15/);
+ const early={...later,starts_at:'2035-01-21T02:00:00Z',ends_at:'2035-01-21T03:00:00Z',date_start:'2035-01-21',date_end:'2035-01-21'};
+ assert.equal(planRouteDrop(model,early,{day:p.date_end}).status,'blocked');
+});
+
+test('a ticket follows the departure day while an explicit task deadline stays on arrival day',async t=>{
+ const {p,f}=await flight(t);
+ const {task}=f.write([
+  {key:'need',type:'create_need',data:{kind:'transport',label:'Билет на рейс',required_units:1,unit_type:'person'}},
+  {key:'target',type:'set_need_target',expected_version:0,need_id:ref('need','need'),placement_id:p.id,data:{}},
+  {key:'task',type:'ensure_preparation',need_id:ref('need','need'),expected_version:1,purchase:true,data:{title:'Купить билет'}}
+ ]);
+ const model=f.model();
+ model.derived.deadlines.push({task_id:task.item,local_date:p.date_end});
+ for(const rows of [ticketRequirements,preparationRows]){
+  assert.equal(rows(model,{mode:'linked_day',day:p.date_start}).length,1);
+  assert.equal(rows(model,{mode:'linked_day',day:p.date_end}).length,0);
+ }
+ assert.deepEqual(preparationRows(model,{mode:'scheduled_day',day:p.date_end}).map(t=>t.id),[task.item]);
+});
+
+test('missing departure and multi-day journeys have at most one display day',async t=>{
+ const {model,p,item}=await flight(t);
+ const end=p.date_end;
+ Object.assign(p,{date_end:'2035-01-22',ends_at:null});
+ assert.deepEqual(placementDays(p,item),[p.date_start]);
+ assert.equal(calendarFacts(model,end).count,0);
+ Object.assign(p,{date_start:null,starts_at:null});
+ assert.deepEqual(placementDays(p,item),[p.date_end]);
+ assert.equal(calendarFacts(model,p.date_end).count,1);
+ p.date_end=null;
+ assert.deepEqual(placementDays(p,item),[]);
+ assert.deepEqual(new Map(routeDayGroups(model,p.scope_id,{focusDay:end})).get('9999').map(e=>e.row.id),[p.id]);
 });
 
 test('moving an overnight flight by calendar preserves airport clocks and elapsed time after save',async t=>{

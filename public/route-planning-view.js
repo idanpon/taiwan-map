@@ -11,7 +11,7 @@ import {routeIcon as icon,routeRangeText,pill,pills,statePill,readinessPill,item
 import {dateLabel,monthDays} from './planning-model.js';
 import {live} from './planning-readiness.js';
 import {decisionActive} from './planning-scopes.js';
-import {byId,viewedModel,preparationRows,calendarDeadlines,calendarFacts,placementPreparation,placementScheduleIssues,bookingServices,ticketRequirements,routeDayGroups,groupRouteEntries,routeDateSource} from './route-planning-model.js';
+import {byId,viewedModel,preparationRows,calendarDeadlines,calendarFacts,placementDisplayRange,placementPreparation,placementScheduleIssues,bookingServices,ticketRequirements,routeDayGroups,groupRouteEntries,routeDateSource} from './route-planning-model.js';
 import {softRow} from './soft-row.js';
 import {transportCaption} from './route-transport.js';
 import {readinessLabels,serviceStateLabels,labelFor,issueText,issueRefs,blockingFirst,routeDecisionTitle,routeOptionName} from './planning-presentation.js';
@@ -110,7 +110,7 @@ export function placementCard(model,p,{compact=false,shared=false,stayPhase='',d
  const time=`<span class="route-time">${stayPhase?esc(stayPhase):icon('clock')+'<span>'+routeRangeText(compactWhen(p,{transport:i.kind==='transport'}))+'</span>'}</span>`;
  const timing=result?`<span class="route-visit-meta">${time}<span class="route-visit-mark" data-result="${i.state}">${icon(result.icon)}${result.label}</span></span>`:time;
  const actions=visit&&allowed?`<div class="route-visit-actions" inert role="group" aria-label="Отметить посещение">${visitResultActions(p.id,i.state,{iconOnly:true})}</div>`:'';
- const start=p.date_start||p.date_end,end=p.date_end||start;
+ const [start,end]=placementDisplayRange(p,i);
  const period=start?` data-route-start="${esc(start)}" data-route-end="${esc(end)}"`:'';
  const context=stayPhase?` data-stay-day="${esc(day)}"`:'';
  const caption=i.kind==='transport'?transportCaption(s,i,places):i.kind==='stay'?'':places.map(l=>byId(s,'places',l.place_id)?.name||l.label_snapshot||'Место уточняется').join(' / ');
@@ -250,7 +250,7 @@ export function routeHtml(model,{focusDay,visibleDay=focusDay,today,calendarMont
   const [checkout,checkin]=stays;
   const transfer=stays.length===2&&checkout.stayPhase==='Выезд'&&checkin.stayPhase==='Заселение'&&checkout.row.item_id!==checkin.row.item_id;
   return entries.map((entry,index)=>{
-   if(entry.type!=='placement')return routeDecisionCard(model.sources,entry,{focusDay,filtered:hasFilters,allowed,renderEntries,branchDeadlines});
+   if(entry.type!=='placement')return routeDecisionCard(model.sources,entry,{focusDay:visibleDay,filtered:hasFilters,allowed,renderEntries,branchDeadlines});
    const afterCheckout=transfer&&entry===checkin&&entries[index-1]===checkout;
    const fromCommon=!compact||Boolean(entry.choiceEdge);
    const source=fromCommon?routeDateSource(model.sources,entry.row,{fromCommon}):null;
@@ -272,7 +272,7 @@ export function routeHtml(model,{focusDay,visibleDay=focusDay,today,calendarMont
  };
  const days=groups.map(([date,entries])=>{
   const filtered=!entries.length&&hasFilters;
-  const selected=date===focusDay;
+  const selected=date===visibleDay;
   return `<section class="route-list-day" data-route-date="${date}" ${selected?'data-selected="true"':''}><h3 class="route-date" tabindex="-1">${date==='9999'?'Без даты':esc(dateLabel(date))}${date===today?pill('Сегодня','accent'):''}${deadlineButton(date,due.get(date))}</h3>${renderEntries(entries)||
    `<div class="route-empty"><p>${filtered?noMatches:'На этот день планов нет'}</p>${filtered?emptyAction(kind,state,search):''}</div>`}</section>`;
  }).join('');

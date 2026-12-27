@@ -81,22 +81,23 @@ export function viewedModel(model,choices={}){
  const sources=comparisonSources(model.sources,valid.map(([decision_id,option_id])=>({decision_id,option_id})));
  return {...model,workingSources:model.workingSources||model.sources,sources,derived:derivePlanning(sources,model.evaluated_at)};
 }
-// A flight can land on an earlier local date. Only calendar bounds are
-// sorted, never the endpoints or their UTC instants.
-function dateBounds(p,item){
- const start=p.date_start||p.date_end,end=p.date_end||start;
- return item.kind==='transport'&&end<start?[end,start]:[start,end];
+const placementDate=p=>p.date_start||p.date_end;
+// The API stores date_start in the departure zone. Arrival can even be an
+// earlier local date. Only the displayed range collapses, never the journey.
+export function placementDisplayRange(p,item){
+ const start=placementDate(p);
+ return [start,item.kind==='transport'?start:p.date_end||start];
 }
 export function placementDays(p,item){
- const [start,end]=dateBounds(p,item);
+ const [start,end]=placementDisplayRange(p,item);
  if(!start)return [];
  if(item.kind==='stay')return plannedNights(p);
  const days=nights(start,end);
- if(!days.length&&start!==end)return item.kind==='transport'?[start,end]:[];
+ if(!days.length&&start!==end)return [];
  return [...days,end];
 }
 export function occursOnDay(placement,item,day){
- const [start,end]=dateBounds(placement,item);
+ const [start,end]=placementDisplayRange(placement,item);
  return item.kind==='stay'?plannedNights(placement).includes(day):Boolean(start&&day>=start&&day<=end);
 }
 const searchable=value=>String(value??'').trim().toLocaleLowerCase('ru');
@@ -175,7 +176,6 @@ export function calendarFacts(model,day,filters={}){
  }
  return {count,housing:model.derived.housing_coverage.some(c=>c.night===day&&stays.has(c.placement_id))};
 }
-const placementDate=p=>p.date_start||p.date_end;
 const includedPlacement=p=>live(p)&&p.participation==='included';
 export function routeDateSource(s,placement,{fromCommon=false}={}){
  const option=byId(s,'options',byId(s,'scopes',placement.scope_id)?.option_id);
@@ -224,13 +224,9 @@ function routeEntries(timeline,scopeId){
    if(item.kind==='stay'&&p.date_start){
     return stayDays(p).map(day=>({type:'placement',row:p,...day,phase:day.stayPhase==='Выезд'?-2:-1}));
    }
-   if(item.kind==='transport'&&placementDate(p)){
-    return placementDays(p,item).map(date=>{
-     const startsAt=(date===p.date_start&&p.starts_at)||(date===p.date_end&&p.ends_at)||null;
-     return {type:'placement',row:p,date,startsAt,phase:startsAt?1:0};
-    });
-   }
-   return [{type:'placement',row:p,date:placementDate(p)||'9999',startsAt:p.starts_at,phase:p.starts_at?1:0}];
+   const date=placementDate(p)||'9999';
+   const startsAt=p.starts_at||(item.kind==='transport'&&date===p.date_end?p.ends_at:null);
+   return [{type:'placement',row:p,date,startsAt,phase:startsAt?1:0}];
   });
  for(const d of activeRows(s,'decisions').filter(d=>d.scope_id===scopeId)){
   const item=byId(s,'items',d.id);
@@ -314,7 +310,7 @@ function entryOccursOnDay(s,entry,day){
  if(entry.date===day)return true;
  if(entry.type==='placement'){
   const item=byId(s,'items',entry.row.item_id);
-  return item.kind!=='transport'&&!entry.stayPhase&&occursOnDay(entry.row,item,day);
+  return !entry.stayPhase&&occursOnDay(entry.row,item,day);
  }
  return entry.branch.some(child=>entryOccursOnDay(s,child,day));
 }
