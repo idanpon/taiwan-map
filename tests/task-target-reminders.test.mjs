@@ -31,6 +31,20 @@ const zoneDraft=f=>({version:one(f.db,'select planning_version v from trips wher
  departure_date:'2035-01-03',start_date:'2035-01-04',end_date:'2035-01-23',
  changes:[{day,time:'13:00',zone:'Asia/Taipei',region:'Тайвань'}]});
 
+test('a late task links to its own target and the supplier deadline in a service warning',async t=>{
+ const {f,task,target}=await setup(t);
+ const model=f.model(),issue=model.derived.issues.find(i=>i.code==='TARGET_AFTER_SUPPLIER_DEADLINE');
+ assert.equal(issue.refs.task_id,task);
+ const {service_id:service,deadline_id:supplier}=issue.refs;
+ const html=detail(model,'service',service,true).html;
+ assert.doesNotMatch(html,/Недоступная запись|target_deadline:/);
+ for(const [kind,id,title] of [['item',task,'Выбрать и забронировать жильё'],['deadline',target,'Целевой срок'],['deadline',supplier,'Отмена без штрафа']]){
+  assert.ok(html.includes('data-id="'+kind+':'+id+'"'));
+  assert.ok(html.includes(title));
+  assert.ok(detail(model,kind,id,false).title.includes(title));
+ }
+});
+
 test('one target, two entry points, one private version and a consistent deadline zone',async t=>{
  const {f,task,target,save,read,edit}=await setup(t);
  for(const [type,id] of [['item',task],['deadline',target]]){

@@ -74,7 +74,7 @@ export function reminderCard({mount,item,plan,notifications,api,esc,review,setDi
   section.querySelector('[data-reminder-edit]')?.addEventListener('click',edit);
   section.querySelector('[data-reminder-disable]')?.addEventListener('click',async e=>{
    e.target.disabled=true;setBusy(true);
-   try{await send({enabled:false});setDirty(false);render();notice=toast('Напоминание выключено.')}
+   try{await send({enabled:false});returnToSummary();notice=toast('Напоминание выключено.')}
    catch(e){section.querySelector('[data-reminder-error]').textContent=e.message}
    finally{setBusy(false);if(e.target)e.target.disabled=false}
   });
@@ -83,6 +83,11 @@ export function reminderCard({mount,item,plan,notifications,api,esc,review,setDi
  async function send(input){
   const result=await api(path,{method:'PUT',body:JSON.stringify({version:rule?.version??null,item_version:item.version,timezone_revision:plan.revision,...input})});
   rule=result.reminder;
+ }
+ function returnToSummary(){
+  setDirty(false);render();
+  // Save can keep the form inert until the end of the current event.
+  requestAnimationFrame(()=>section.querySelector('[data-reminder-edit]')?.focus({preventScroll:true}));
  }
  function edit(){
   notice?.dismiss();
@@ -147,12 +152,12 @@ export function reminderCard({mount,item,plan,notifications,api,esc,review,setDi
   }
   selectAnchor();
   form.oninput=e=>{if(e.target===fields.anchor)selectAnchor();setDirty(true);update()};
-  form.querySelector('[data-reminder-back]').onclick=()=>{setDirty(false);render()};
+  form.querySelector('[data-reminder-back]').onclick=returnToSummary;
   form.onsubmit=async e=>{
    e.preventDefault();if(button.disabled)return;const value=input();
    const out=section.querySelector('[data-reminder-error]');out.textContent='';
    setBusy(true);button.disabled=true;
-   function done(){setDirty(false);render();notice=toast(rule?.enabled?'Напоминание сохранено.':'Напоминание выключено.')}
+   function done(){returnToSummary();notice=toast(rule?.enabled?'Напоминание сохранено.':'Напоминание выключено.')}
    try{await send(value);done()}
    catch(e){
     if(e.details?.code==='reminder_time_check'){

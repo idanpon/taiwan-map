@@ -204,7 +204,7 @@ function detail(p){detailSwipe.cancel();resetDirty();tagControls=undefined;const
   tagControls=createPlaceTagControls({root:$('place-tag-editor'),place:p,esc,onDirty:value=>{tagDirty=value;syncPlaceChanges(p)}});
  }
  for(const button of $('detail').querySelectorAll('[data-place-action]'))button.onclick=()=>button.dataset.placeAction==='hide'?placeUI.hide(p):placeUI.remove(p);
- $('detail').hidden=false;$('application').classList.add('detail-open');fitSheetTitle(detailCard);$('detail-close').onclick=event=>closeDetail(event.detail===0);
+ $('detail').hidden=false;$('application').classList.add('detail-open');fitSheetTitle(detailCard);$('detail-close').onclick=()=>closeDetail(true);
 }
 function focusPlaceOnMap(p){
  if(!map)return;
@@ -338,7 +338,9 @@ async function saveState(event,p,quick=null){
  const previous={statusId:p.status_id||null,photoSpot:quick==='photoSpot'?Boolean(p.tags?.photoSpot):null};
  const becameVisited=statusId==='visited'&&p.status_id!=='visited';
  const tagPayload=Object.keys(patch).length?{tags:patch,tags_version:p.tags_version}:{};
- busy=true;const form=$('state-form');form.setAttribute('aria-busy','true');$('place-save-error').textContent='';$('save-state').textContent='Сохраняем…';$('save-state').setAttribute('aria-busy','true');form.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=true);tagControls?.setBusy(true);
+ const form=$('state-form'),origin=document.activeElement;
+ const keyboard=form.contains(origin)&&!document.documentElement.hasAttribute('data-ui-pointer');
+ busy=true;form.setAttribute('aria-busy','true');$('place-save-error').textContent='';$('save-state').textContent='Сохраняем…';$('save-state').setAttribute('aria-busy','true');form.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=true);tagControls?.setBusy(true);
  try{
   await writePlaceState(p,statusId,note,tagPayload);
   resetDirty();tagControls?.commit(p.tags);
@@ -378,6 +380,11 @@ async function saveState(event,p,quick=null){
   busy=false;const currentForm=$('state-form');
   if(currentForm&&canEdit()){currentForm.removeAttribute('aria-busy');currentForm.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=false);$('save-state').textContent='Сохранить';$('save-state').removeAttribute('aria-busy')}
   tagControls?.setBusy(false);
+  // Disabling the form drops keyboard focus. Never steal it from a newer action.
+  if(keyboard&&currentForm&&document.activeElement===document.body&&!document.documentElement.hasAttribute('data-ui-pointer')){
+   const next=origin.isConnected&&!origin.disabled?origin:$('place-note');
+   next?.focus();
+  }
  }
 }
 
@@ -471,7 +478,17 @@ window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.return
 document.addEventListener('visibilitychange',async()=>{if(document.hidden||!data||dirty||busy||!$('login').hidden||$('accounts-dialog').open)return;try{await load()}catch(e){toast(e.message)}});
 installPlaceCopy({root:$('detail'),getPlace:()=>data?.places.find(p=>p.id===selected),toast});
 $('export-data').onclick=exportData;
-placeUI=createPlaceLifecycleUI({api,$,esc,getData:()=>data,toast,onBusy:value=>{busy=value},canOpen:()=>{if(dirty||busy){toast('Сначала сохраните изменения.');return false}return true},canChange:(place,question)=>{if(busy)return false;const warning=dirty?'Несохранённые изменения в карточке будут потеряны.':'';return !(question||warning)||window.confirm([question,warning].filter(Boolean).join('\n\n'))},onChange:(place,action)=>{if(place.id===selected){map?.centerPlace(place);resetDirty();selected=null;$('detail').hidden=true;$('application').classList.remove('detail-open')}data.places=data.places.filter(p=>p.id!==place.id);if(action==='restore')data.places.push(place);populateFilters();$('verified').textContent=hoursOverview(data.places);render()}});
+placeUI=createPlaceLifecycleUI({api,$,esc,getData:()=>data,toast,onBusy:value=>{busy=value},canOpen:()=>{if(dirty||busy){toast('Сначала сохраните изменения.');return false}return true},canChange:(place,question)=>{if(busy)return false;const warning=dirty?'Несохранённые изменения в карточке будут потеряны.':'';return !(question||warning)||window.confirm([question,warning].filter(Boolean).join('\n\n'))},onChange:(place,action)=>{
+ const removedSelection=place.id===selected;
+ if(removedSelection){map?.centerPlace(place);resetDirty();selected=null;$('detail').hidden=true;$('application').classList.remove('detail-open')}
+ data.places=data.places.filter(p=>p.id!==place.id);
+ if(action==='restore')data.places.push(place);
+ populateFilters();$('verified').textContent=hoursOverview(data.places);render();
+ if(removedSelection){
+  const target=matchMedia('(max-width:1000px)').matches?$('fit'):$('hidden-places-open');
+  target.focus({preventScroll:true});
+ }
+}});
 accountUI=createAccountUI({api,$,esc,testStand,load,toast,showLogin,getData:()=>data,canOpen:()=>{if(dirty||busy){toast('Сначала сохраните изменения.');return false}return true}});
 const loadingScreen=createLoadingScreenUI({$,message:'Загружаем карту…'});
 startup=createAuthStartup({initialize:signal=>accountUI.init(signal),load:signal=>load({signal}),onLoading:()=>loadingScreen.show(),onLogin:showLogin,onError:message=>loadingScreen.error(message)});

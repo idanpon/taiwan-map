@@ -125,7 +125,11 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   if(busy)return false;
   if(!(dirty||(navigation==='close'&&stack.some(s=>s.dirty))))return true;
   discardAction=navigation;
-  if(!discard.open)discard.showModal();
+  if(!discard.open){
+   // A tap on an unfocusable part of the sheet leaves WebKit on the dialog itself.
+   if(document.activeElement===dialog)dialog.querySelector('h2').focus({preventScroll:true});
+   discard.showModal();
+  }
   return false;
  };
  const inspector=makeDialog('route-planning-inspector','Связанная запись'),inspectorContent=inspector.querySelector('[data-route-content]');
@@ -1139,6 +1143,9 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   if(busy||!model)return;
   const routeCard=trigger?.closest('.route-card[data-placement]');
   const routeContext=routeCard&&{day:routeCard.dataset.stayDay,fromCommon:routeCard.hasAttribute('data-route-common')};
+  if(trigger&&(name==='preparation'||name==='route-composition'||content.contains(trigger))){
+   trigger.focus({preventScroll:true});
+  }
   if(name==='open'){
    const [type,value]=id.split(':');
    if(preview.open||inspector.open){

@@ -108,7 +108,10 @@ export function issueRefs(issue,s){
   return issue.refs.toSorted((a,b)=>firstDay(a).localeCompare(firstDay(b))||labelFor(s,a.type,a.id).localeCompare(labelFor(s,b.type,b.id),'ru'));
  }
  if(Array.isArray(issue.refs))return issue.refs;
- return Object.entries(issue.refs||{}).flatMap(([key,id])=>key.endsWith('_id')&&typeof id==='string'?[{type:key.slice(0,-3),id}]:[]);
+ // Readiness distinguishes the task's target from the supplier's deadline.
+ // Both open regular deadline records, including in the preview inspector.
+ const types={task_id:'item',target_deadline_id:'deadline'};
+ return Object.entries(issue.refs||{}).flatMap(([key,id])=>key.endsWith('_id')&&typeof id==='string'?[{type:types[key]||key.slice(0,-3),id}]:[]);
 }
 const technical=new Set(['purchase_placement_id','id','trip_id','created_at','created_by','updated_at','updated_by','archived_by','version','approved_context_json','context_hash','place_match_context_hash','decision_mode','preparation_state_version','task_completion_key']);
 const projectedDateFields=new Set(['date_start','date_end','starts_at','ends_at','event_timezone','fixed_external','sort_order']);

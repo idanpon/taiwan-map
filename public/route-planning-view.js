@@ -4,6 +4,7 @@ import {sidebarHeightDivider,sidebarWidthDivider} from './sidebar-resize.js';
 import {calendarDots} from './planning-calendar-indicators.js';
 import {purchaseKind,purchaseTask,purchaseTitle,variantPurchaseLink,showPurchaseReceipt} from './route-purchase.js';
 import {compactWhen,deadlineWhen} from './route-time.js';
+import {deadlineLabels} from './planning-deadline-view.js';
 import {preparationItemRow} from './route-preparation-view.js';
 import {escapeHtml as esc} from './client-runtime.js';
 import {routeIcon as icon,routeRangeText,pill,pills,statePill,readinessPill,itemAppearance,iconBadge,actionButton,sharedOptionLabel,visitResultActions,visitResults} from './route-ui.js';
@@ -38,7 +39,8 @@ export function issuesHtml(issues,s,current=null){
   const duplicate=lodging&&labelFor(s,'need',need.id)===labelFor(s,'placement',target.id);
   const message=issueText(issue,kind);
   const links=refs.filter(r=>!current||r.type!==current.type||r.id!==current.id).map(r=>{
-   const title=duplicate&&r===need?'Подготовка':labelFor(s,r.type,r.id);
+   const deadline=r.type==='deadline'&&byId(s,'deadlines',r.id);
+   const title=duplicate&&r===need?'Подготовка':deadlineLabels[deadline?.kind]||labelFor(s,r.type,r.id);
    const stay=r.type==='placement'&&byId(s,'items',byId(s,'placements',r.id)?.item_id)?.kind==='stay';
    return btn('open',r.type+':'+r.id,esc(title),'quiet',stay?'bed-double':symbols[r.type]||'link');
   }).join('');

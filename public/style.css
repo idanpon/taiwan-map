@@ -350,9 +350,9 @@ input[type=checkbox] { accent-color: var(--ui-accent); }
 }
 .map-pin-button.city-cluster { width: 45px; height: 45px; background: #456b53; color: white; display: grid; place-items: center; border: var(--map-pin-border-width) solid #f5f4e8; box-shadow: 0 2px 12px #273a3240; font-size: 17px; }
 .map-pin-button::after { content: attr(data-label); pointer-events: none; position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); width: max-content; max-width: 240px; padding: 6px 10px; border: 1px solid var(--ui-border); border-radius: 6px; background: var(--ui-surface-panel); color: var(--ui-text); box-shadow: var(--ui-shadow-panel); font: 12px/1.4 Inter, -apple-system, sans-serif; opacity: 0; visibility: hidden; white-space: normal; }
-:where(:root:not([data-ui-touch])) .map-pin-button:focus-visible::after { opacity: 1; visibility: visible; }
+:where(:root:not([data-ui-pointer])) .map-pin-button:focus-visible::after { opacity: 1; visibility: visible; }
 @media (hover: hover) and (pointer: fine) { .map-pin-button:hover::after { opacity: 1; visibility: visible; } }
-:where(:root:not([data-ui-touch])) .map-pin-button:focus-visible { z-index: 501 !important; }
+:where(:root:not([data-ui-pointer])) .map-pin-button:focus-visible { z-index: 501 !important; }
 @media (hover: hover) and (pointer: fine) { .map-pin-button:hover { z-index: 501 !important; } }
 .map-status {
  position: absolute;

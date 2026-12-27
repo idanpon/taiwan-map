@@ -397,7 +397,8 @@ $('planning-canvas').onclick=event=>{
 };
 $('planning-dialog-content').addEventListener('click',e=>{const item=e.target.closest('[data-item]'),edit=e.target.closest('[data-edit]'),complete=e.target.closest('[data-complete]'),move=e.target.closest('[data-move-date]'),remove=e.target.closest('[data-delete]'),option=e.target.closest('[data-option]'),reopen=e.target.closest('[data-reopen]');if(item)openItem(item.dataset.item);if(edit)editItem(edit.dataset.edit);if(complete)void completeItem(complete.dataset.complete);if(move)editMove(move.dataset.moveDate);if(remove)void deleteItem(remove.dataset.delete);if(option)void previewDecision(option.dataset.decision,option.dataset.option);if(reopen)void previewDecision(reopen.dataset.reopen,null,'reopen')});
 $('planning-preview-content').addEventListener('click',e=>{const b=e.target.closest('[data-related-preview]');if(b&&!busy){previewDialog.close();openItem(b.dataset.relatedPreview)}});
-$('planning-new').onclick=()=>editItem();$('planning-trip-edit').onclick=editTrip;
+$('planning-new').onclick=e=>{e.currentTarget.focus({preventScroll:true});editItem()};
+$('planning-trip-edit').onclick=e=>{e.currentTarget.focus({preventScroll:true});editTrip()};
 $('planning-views').onclick=event=>{
  const button=event.target.closest('[data-view]');if(!button||button.dataset.view===view)return;
  drag.cancel();view=button.dataset.view;render();

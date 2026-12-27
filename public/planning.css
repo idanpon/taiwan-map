@@ -11,7 +11,7 @@
 .planner-toolbar { margin-bottom: var(--ui-space-3); }
 .planner-toolbar .planner-search { display: flex; align-items: center; gap: var(--ui-space-2); width: 260px; padding-inline: var(--ui-space-3); }
 .planner-search input { width: 100%; min-width: 0; background: transparent; border: 0; padding: 10px 0; color: var(--ui-text); font: inherit; outline: none; }
-.planner-search:focus-within { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+.planner-search:has(input:focus) { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
 .planner-navigation { margin: var(--ui-space-5) 0 var(--ui-space-4); scroll-margin-block-start: calc(68px + env(safe-area-inset-top)); }
 .planner-navigation h2 { font-size: 18px; margin: 0; }
 .planner-navigation h2::first-letter { text-transform: uppercase; }
@@ -101,7 +101,7 @@
 @media (hover: hover) and (pointer: fine) {
  :where(:root:not([data-ui-touch])) .planning-card:has(.planning-card-open:hover:not(:active)) { background: var(--ui-depth-panel-hover); }
 }
-:where(:root:not([data-ui-touch])) .planning-card:has(.planning-card-open:focus-visible) { outline: 3px solid var(--ui-focus); outline-offset: -3px; }
+:where(:root:not([data-ui-pointer])) .planning-card:has(.planning-card-open:focus-visible) { outline: 3px solid var(--ui-focus); outline-offset: -3px; }
 .planning-card-open:focus-visible { outline: none; }
 .planning-card-body { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .planning-card-title { display: block; font-size: var(--ui-text-body); font-weight: 600; }

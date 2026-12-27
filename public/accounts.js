@@ -118,7 +118,7 @@ export function createAccountUI({api,$,esc,testStand=false,load,toast,getData,ca
    if(!$('telegram-link').hidden)await prepareTelegram($('telegram-link'),'link',$('account-error'));
   }catch(e){error(e.message)}
  }
- $('accounts-open').onclick=()=>openProfile();
+ $('accounts-open').onclick=e=>{e.currentTarget.focus({preventScroll:true});return openProfile()};
  $('users-refresh').onclick=()=>edits.refresh(async()=>{
   const button=$('users-refresh'),list=$('account-users');
   error('');button.disabled=true;list.inert=true;

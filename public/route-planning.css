@@ -23,9 +23,8 @@
 .route-search-controls { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:8px; }
 .route-search-actions { display:contents; }
 .route-search-controls .planner-search { display:flex; align-items:center; padding-inline:12px; gap:8px; min-height:38px; margin:0; }
-.route-search-controls .planner-search:focus-within { outline-offset:-3px; }
+.route-search-controls .planner-search:has(input:focus) { outline-offset:-3px; }
 .route-search-controls .planner-search:has(.route-search-clear) { padding-inline-end:0; }
-.route-search-controls .planner-search:has(.route-search-clear:focus-visible) { outline:none; }
 .route-search-controls .planner-search>label { display:flex; margin:0; }
 .route-search-controls .planner-search>label svg { width:16px; height:16px; flex:none; color:var(--ui-text-muted); }
 .route-search-controls .planner-search input { flex:1; color:var(--ui-text); font-size:var(--ui-text-body); }
@@ -229,6 +228,7 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-option-date>.route-date { padding:0; color:var(--ui-route-choice-ink); font-size:var(--ui-text-body); }
 .route-option-viewport>.route-caption:only-child,.route-decision-empty { margin:0; }
 .route-list-day { --route-card-gap:var(--ui-space-3); display:grid; gap:var(--route-card-gap); min-width:0; }
+:root[data-ui-pointer] :is(.route-date,.route-month-heading h2,[data-planning-scroller]):focus { outline:none; }
 .route-date { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:16px; line-height:1.5; margin:0; padding:4px 0; }
 :is(.route-list-day,.route-option-date)[data-selected=true]>.route-date { color:var(--ui-accent); }
 .route-month { touch-action:pan-y pinch-zoom; overscroll-behavior-x:none; user-select:none; }

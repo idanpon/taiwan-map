@@ -87,5 +87,5 @@ export function createHelpUI({$,getData,esc,planning=false,testStand=false}){
  if(planning)$('help-title').textContent='Как пользоваться планом';
  $('help-close').onclick=()=>dialog.close();
  installDialogBackdrop(dialog);
- return {open(){const data=getData();if(!data)return;$('help-content').innerHTML=helpContent(data,esc,{planning,testStand});helpIndex($('help-content'));dialog.showModal();dialog.querySelector('.ui-overlay-body').scrollTop=0;$('help-title').focus({preventScroll:true})}};
+ return {open(){const data=getData();if(!data)return;$('help-content').innerHTML=helpContent(data,esc,{planning,testStand});helpIndex($('help-content'));$('help-open').focus({preventScroll:true});dialog.showModal();dialog.querySelector('.ui-overlay-body').scrollTop=0;$('help-title').focus({preventScroll:true})}};
 }

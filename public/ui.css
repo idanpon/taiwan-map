@@ -57,6 +57,8 @@
   }
 }
 .ui-button svg { width: var(--ui-icon-control); height: var(--ui-icon-control); flex: none; }
+/* A click inside a summary's SVG can trap subsequent Tab navigation in WebKit. */
+summary > svg[aria-hidden="true"] { pointer-events: none; }
 .ui-button:disabled, .ui-chip:disabled { opacity: .55; cursor: not-allowed; }
 .ui-button[aria-busy=true]:disabled { cursor: progress; }
 
@@ -116,9 +118,9 @@ textarea.ui-field { min-height: 88px; resize: vertical; line-height: 1.6; }
 .ui-fieldset { min-inline-size: 0; margin: var(--ui-space-5) 0; padding: 0; border: 0; }
 .ui-fieldset > legend { max-width: 100%; padding: 0; margin-bottom: var(--ui-space-2); color: var(--ui-text); font-size: var(--ui-text-body); font-weight: 600; }
 :is(button,a,input,select,textarea,summary):focus-visible,
-.ui-field-group:focus-within { outline: 3px solid var(--ui-focus); outline-offset: 2px; }
+.ui-field-group:has(> input:focus) { outline: 3px solid var(--ui-focus); outline-offset: 2px; }
 .ui-field-group > input:focus-visible { outline: none; }
-:root[data-ui-touch] :is(button,a,summary):focus { outline: none; }
+:root[data-ui-pointer] :is(button,a,summary,dialog.ui-overlay,.ui-overlay h3[tabindex="-1"]):focus { outline: none; }
 
 .ui-date-control { min-width: 0; }
 .ui-date-control > label { margin-block-end: var(--ui-space-1); }
@@ -434,7 +436,7 @@ dialog.ui-overlay::backdrop { background: var(--ui-backdrop); }
 .ui-soft-row:not(:last-child)::after { content:''; position:absolute; bottom:0; left:56px; right:12px; height:1px; background:var(--ui-border-panel); pointer-events:none; }
 .ui-soft-row-main { display:flex; width:100%; min-width:0; min-height:76px; padding:12px; border:0; border-radius:inherit; gap:12px; align-items:center; background:transparent; color:var(--ui-text); font:inherit; text-align:left; text-decoration:none; cursor:pointer; }
 .ui-soft-row-main:is(:hover,:active,:focus-visible),.ui-soft-row-main :is(strong,span) { text-decoration:none; }
-:where(:root:not([data-ui-touch])) .ui-soft-row:has(>button:focus-visible) { background:var(--ui-hover-layer); }
+:where(:root:not([data-ui-pointer])) .ui-soft-row:has(>button:focus-visible) { background:var(--ui-hover-layer); }
 div.ui-soft-row-main { cursor:default; }
 .ui-soft-row:has(.ui-soft-row-main:not(div):active) { background:var(--ui-press-layer); }
 @media(hover:hover) and (pointer:fine) {
