@@ -1154,11 +1154,14 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   }
   if(name==='back')return back();
   if(name==='day-deadlines'){
+   let opener=trigger;
    if(trigger.closest('.route-month-day')){
     pickDay(id);
     if(manualMove.moving)return;
-    canvas.querySelector(`.route-date [data-route-action="day-deadlines"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});
+    opener=canvas.querySelector(`.route-date [data-route-action="day-deadlines"][data-id="${CSS.escape(id)}"]`);
    }
+   // WebKit can keep focus on the day heading after tapping its button.
+   opener?.focus({preventScroll:true});
    return show(dateLabel(id),deadlineTaskList(model,id,display),{appearance:{icon:icon('clock'),label:'Сроки задач'}});
   }
   if(name==='day')return pickDay(id);
