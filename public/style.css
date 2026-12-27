@@ -551,6 +551,8 @@ input[type=checkbox] { accent-color: var(--ui-accent); }
 .map-planning-relations { border-top: 1px solid var(--ui-border); border-bottom: 1px solid var(--ui-border); margin: 20px 0; padding: 12px 0; }
 .map-planning-relations h3 { font-size: 13px; margin: 0 0 8px; }
 .map-planning-link { display: block; padding: 8px 0; overflow-wrap: anywhere; }
+.map-planning-documents { margin-bottom:var(--ui-space-2); }
+.map-planning-documents .route-attachment-list { border-inline-start:2px solid var(--ui-border-panel); padding-block:0; }
 .map-planning-link strong { font-size: 13px; }
 .map-planning-link>span { display: block; font-size: var(--ui-text-caption); color: var(--ui-text-muted); }
 .planning-status-conflict { background: var(--ui-warning-surface); color: var(--ui-warning); padding: 10px; border-radius: var(--ui-radius-control); }

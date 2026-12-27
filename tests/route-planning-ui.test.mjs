@@ -1234,3 +1234,68 @@ test('a blocking stay conflict leads with all affected nights and links in check
  assert.match(html,/7–9 января, 11–12 января.*Первый отель.*Второй отель/s);
  assert.equal(issues[0].code,'NEED_MISSING');assert.equal(refs[0].id,'second');
 });
+
+test('working visit and place expose only scoped documents, once and without management',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),booking=ids.booking.booking,ticket=ids.ticket.service;
+ const doc=key=>({key,type:'create_document',data:{kind:'link',title:'Вход <'+key+'>',external_url:'https://example.test/'+key}});
+ const attach=(key,document,service_id)=>({key,type:'attach_document',booking_id:booking,
+  ...(service_id?{service_id}:{}),document_id:ref(document,'document'),expected_version:0});
+ f.write([doc('gate'),attach('shared','gate'),attach('personal','gate',ticket),doc('taskOnly'),
+  {key:'taskFile',type:'attach_task_document',task_id:ids.ticketTask.item,document_id:ref('taskOnly','document'),expected_version:0},
+  doc('room'),{...attach('stay','room',ids.hotelService.service),booking_id:ids.hotelBooking.booking}]);
+ const model=f.model(),s=model.sources,id=ids.tower.placement;
+ const visit=()=>detail(model,'placement',id,true).html,place=()=>planningPlaceSummary(model,'taipei-101',escapeHtml);
+ const room=detail(model,'placement',ids.hotel.placement,false).html;
+ assert.match(room,/example.test\/room/);
+ assert.doesNotMatch(room,/example.test\/gate/);
+ assert.doesNotMatch(visit(),/example.test\/room/);
+ assert.doesNotMatch(detail(model,'placement',ids.walk.placement,true).html,/Билеты и брони/);
+ assert.doesNotMatch(detail(model,'placement',ids.alternative.placement,false).html,/example.test\/room/);
+ assert.doesNotMatch(detail(model,'placement',id,false,{preview:true}).html,/example.test\/gate/);
+ for(const html of [visit(),detail(model,'placement',id,false).html,place()]){
+  assert.equal(html.split('https://example.test/gate').length,2);
+  assert.match(html,/Вход &lt;gate&gt;/);
+  assert.match(html,/target="_blank" rel="noopener noreferrer"/);
+  assert.doesNotMatch(html,/taskOnly|remove-attachment|rename-attachment/);
+ }
+ assert.equal(place().split('example.test/room').length,2);
+ assert.ok(visit().indexOf('example.test/gate')<visit().indexOf('Подготовка'));
+ const link=s.placement_places.find(l=>l.placement_id===id);
+ link.selection='candidate';
+ assert.doesNotMatch(place(),/example.test\/gate/);
+ link.selection='chosen';
+ s.service_places.find(l=>l.service_id===ticket).archived_at=1;
+ assert.doesNotMatch(place(),/example.test\/gate/);
+ assert.match(place(),/example.test\/room/);
+ model.working.placement_ids=[];
+ assert.doesNotMatch(visit(),/example.test\/gate/);
+ assert.equal(place(),'');
+ assert.equal(planningPlaceSummary(null,'taipei-101',escapeHtml),'');
+});
+
+test('missing files, unsafe links, stale services and uncertain coverage have no shortcuts',async t=>{
+ const f=await routeFixture(t),ids=routeUIScenario(f),model=f.model(),s=model.sources;
+ const id=ids.tower.placement,service=s.services.find(v=>v.id===ids.ticket.service);
+ const doc={id:'file',kind:'file',title:'Билет',asset_id:'asset'};
+ const asset={id:'asset',detected_mime:'application/pdf',availability:'ready'};
+ const link={id:'link',document_id:'file',booking_id:service.booking_id,service_id:service.id};
+ s.documents.push(doc);s.document_assets.push(asset);s.booking_documents.push(link);
+ const target=model.derived.needs.find(n=>n.id===ids.ticketNeed.need).targets[0],candidate=target.units[0].candidates[0];
+ const cards=()=>[detail(model,'placement',id,false).html,planningPlaceSummary(model,'taipei-101',escapeHtml)];
+ for(const html of cards())assert.match(html,/data-route-action="view-file" data-id="file"/);
+ for(const [row,key,value] of [
+  [service,'state','superseded'],[service,'state','cancelled'],[service,'route_disposition','unused'],
+  [service,'route_disposition','follow_up'],[target,'status','unknown'],[candidate,'time','mismatch'],
+  [candidate,'pending',true],[candidate,'incomplete',true],[link,'service_id','sibling'],[doc,'archived_at',1],
+  [link,'archived_at',1],[asset,'availability','unavailable'],[s.bookings.find(b=>b.id===service.booking_id),'archived_at',1]
+ ]){
+  const before=row[key];row[key]=value;
+  for(const html of cards())assert.doesNotMatch(html,/route-attachment-list/,key+' = '+value);
+  row[key]=before;
+ }
+ doc.kind='link';
+ for(const url of ['javascript:alert(1)','https://user@example.test/','not a URL']){
+  doc.external_url=url;
+  for(const html of cards())assert.doesNotMatch(html,/route-attachment-list/);
+ }
+});

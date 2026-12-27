@@ -1,3 +1,4 @@
+import {placementDocuments} from './route-documents.js';
 import {dateLabel,itemDates,stateLabels,kindLabels} from './planning-model.js';
 import {compactWhen} from './route-time.js';
 export function planningPlaceSummary(plan,placeId,esc){
@@ -13,7 +14,9 @@ export function planningPlaceSummary(plan,placeId,esc){
    title(a).localeCompare(title(b),'ru')||a.id.localeCompare(b.id));
   const links=rows.map(p=>{
    const time=compactWhen(p,{year:true,transport:items.get(p.item_id)?.kind==='transport'});
-   return `<a class="map-planning-link" href="./planning.html#placement=${encodeURIComponent(p.id)}"><strong>${esc(title(p))}</strong><span>${esc(time)}</span></a>`;
+   const link=`<a class="map-planning-link" href="./planning.html#placement=${encodeURIComponent(p.id)}"><strong>${esc(title(p))}</strong><span>${esc(time)}</span></a>`;
+   const documents=placementDocuments(plan,p.id,placeId);
+   return documents?`<div class="map-planning-documents">${link}${documents}</div>`:link;
   }).join('');
   return `<section class="map-planning-relations"><h3>В рабочем маршруте</h3>${links}</section>`;
  }

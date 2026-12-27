@@ -484,3 +484,52 @@ div.ui-soft-row-main { cursor:default; }
 .ui-soft-row-icon[data-tone=accent] { color:var(--ui-accent); background:var(--ui-surface-selected); }
 .ui-soft-row-icon[data-tone=warning] { color:var(--ui-warning); background:var(--ui-warning-surface); }
 .ui-soft-row-icon[data-tone=success] { color:var(--ui-success); background:var(--ui-success-surface); }
+
+/* Shared route sheets and authenticated attachment viewer on map and planner. */
+.route-icon { fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.route-type-icon { width:36px; height:36px; border-radius:12px; background:var(--ui-surface-icon); color:var(--ui-text-muted); flex:none; display:grid; place-items:center; }
+.route-type-icon svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.route-type-icon[data-tone=accent] { color:var(--ui-accent); background:var(--ui-surface-selected); }
+.route-button { min-height:38px; font-size:13px; font-weight:500; line-height:1.4; padding:8px 12px; text-decoration:none; }
+.route-button svg { width:16px; height:16px; }
+.route-button span { min-width:0; overflow-wrap:anywhere; }
+.route-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:16px 0; }
+.route-actions:empty { display:none; }
+.route-sheet { --ui-sheet-width:620px; }
+.route-sheet .ui-overlay-heading { display:block; padding:12px var(--ui-overlay-padding) 16px; }
+.route-dialog-toolbar { display:flex; align-items:center; justify-content:space-between; gap:8px; position:relative; }
+.route-dialog-toolbar>[data-route-close] { margin-left:auto; }
+.route-dialog-toolbar .route-button { padding:6px 8px; min-height:32px; }
+.route-dialog-toolbar [data-route-close] { width:32px; height:32px; padding:6px; }
+.route-dialog-identity { display:flex; align-items:flex-start; gap:12px; padding-right:38px; padding-top:8px; }
+.route-heading-copy { min-width:0; flex:1; }
+.route-heading-copy:has(>.route-kicker:only-child) { align-self:center; }
+.route-heading-copy>.route-kicker:only-child { margin:0; }
+.route-kicker { font-size:var(--ui-text-caption); color:var(--ui-text-muted); line-height:1.5; display:block; margin:0 0 4px; }
+.route-sheet :is(.ui-overlay-heading h2,.ui-overlay-body>h2) { margin:0; font-size:20px; line-height:1.35; letter-spacing:-.3px; font-weight:600; overflow-wrap:anywhere; }
+.route-sheet .ui-overlay-body { padding-block-start:0; }
+.route-sheet [data-route-content] > :nth-last-child(1 of :not([hidden], .route-actions:empty, [data-route-reminder]:empty)) {
+ margin-block-end:0;
+}
+.route-sheet p,.route-sheet dd,.route-sheet a { overflow-wrap:anywhere; }
+.route-sheet p { line-height:1.6; }
+.route-attachment-list .ui-soft-row-main { min-height:56px; padding-block:8px; }
+.route-file-preview { --ui-sheet-width:920px; }
+.route-file-preview .route-actions { margin:0 0 8px; }
+.route-file-preview img { display:block; max-width:100%; max-height:68dvh; margin-inline:auto; object-fit:contain; }
+.route-pdf-pages { display:flex; justify-content:center; align-items:center; gap:8px; margin:0 0 8px; }
+.route-pdf-page { text-align:center; overflow:auto; }
+.route-pdf-page canvas { display:block; width:auto; height:auto; max-width:100%; margin-inline:auto; background:white; }
+.route-dialog-toolbar [data-route-close] { position:absolute; top:0; right:0; z-index:1; }
+.route-dialog-toolbar:has([data-route-back]:not([hidden])) { min-height:32px; margin-bottom:8px; }
+.route-sheet :is(.ui-overlay-heading h2,.ui-overlay-body>h2):focus { outline:none; }
+@media(max-width:720px) {
+ .route-button { min-height:44px; }
+ .route-sheet .ui-overlay-heading { padding-block-start:10px; }
+ .route-sheet :is(.ui-overlay-heading h2,.ui-overlay-body>h2) { font-size:18px; }
+ .route-sheet .ui-button { white-space:normal; }
+ .route-dialog-toolbar .route-button { min-height:44px; }
+ .route-dialog-toolbar [data-route-close] { width:44px; height:44px; }
+ .route-dialog-identity { padding-right:44px; }
+ .route-dialog-toolbar:has([data-route-back]:not([hidden])) { min-height:44px; }
+}
