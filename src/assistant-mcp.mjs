@@ -10,8 +10,13 @@ import { toolDefinitions, executeAssistantTool, assistantInstructions } from './
 import { oauthActor, oauthChallenge } from './assistant-oauth.mjs';
 import { Problem, fail, json } from './auth.mjs';
 
-// These public assets contain no trip data. A content-addressed resource avoids
-// rendering cached UI against a changed tool contract.
+// Hosts may retain tools/list across releases. Advertise the latest bundle on
+// tools, but keep the exact URIs shipped with compatible proposal contracts.
+// Never echo an arbitrary client URI or load code from it.
+const publishedWidgetUris=[
+  'ui://taiwan-map/proposal-2a76664457eb.html', // pre-v1, through 26 Dec
+  'ui://taiwan-map/proposal-7c4d87d6fbdf.html', // v1, 27 Dec
+];
 const asset=name=>readFileSync(new URL('../public/'+name,import.meta.url),'utf8');
 let bundledScript;
 const widgetScript=()=>bundledScript??=(buildSync({entryPoints:[fileURLToPath(new URL('./assistant-widget.mjs',import.meta.url))],bundle:true,write:false,format:'esm',platform:'browser',target:'es2022',charset:'utf8',minify:true}).outputFiles[0].text.replace(/<\/script/gi,'<\\/script'));
@@ -42,8 +47,20 @@ export async function handleMcp(request,env){
       return {isError:true,content:[{type:'text',text:status===500?'Не удалось выполнить запрос. Проверьте результат операции перед повтором.':e.message}],structuredContent:{status,error:status===500?'Внутренняя ошибка.':e.message,retryable:status>=500},...(status===401?{_meta:{'mcp/www_authenticate':[oauthChallenge(env)]}}:{})};
     }
   });
-  server.setRequestHandler(ListResourcesRequestSchema,async()=>({resources:[{uri:resource.uri,name:'proposal',mimeType:resource.mimeType}]}));
-  server.setRequestHandler(ReadResourceRequestSchema,async r=>{if(r.params.uri!==resource.uri)throw new Error('Resource not found');return {contents:[resource]};});
+  const widgetUris=new Set([resource.uri,...publishedWidgetUris]);
+  server.setRequestHandler(ListResourcesRequestSchema,async()=>({
+    resources:Array.from(widgetUris,uri=>({
+      uri,name:uri===resource.uri?'proposal':uri.split('/').pop(),mimeType:resource.mimeType,
+    })),
+  }));
+  server.setRequestHandler(ReadResourceRequestSchema,async ({params:{uri}})=>{
+    if(!widgetUris.has(uri)){
+      console.warn('MCP proposal widget: unknown URI');
+      throw new Error('Resource not found');
+    }
+    console.info('MCP proposal widget:',uri===resource.uri?'current':'compatible');
+    return {contents:[{...resource,uri}]};
+  });
   const transport=new WebStandardStreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
   await server.connect(transport);
   try{const response=await transport.handleRequest(request);const bytes=await response.arrayBuffer();return new Response(bytes,{status:response.status,headers:response.headers});}
