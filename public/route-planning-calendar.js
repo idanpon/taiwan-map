@@ -7,7 +7,7 @@ export function installRouteCalendarResize({panel,calendar,divider,compact,rowAd
  const heading=panel.querySelector('.route-prep-heading');
  const weeks=Number(calendar.dataset.weeks);
  const boundary=divider.parentElement;
- const closeDistance=72,elasticLimit=32;
+ const closeDistance=144,elasticLimit=32;
  let pullFrame=0,pull=0,closing=false,scrollFrame=0,lastPanelTop;
  // CSS reserves the sticky toolbar and the whole divider hit area. Until
  // the toolbar sticks, part of the trip heading still occupies the screen.
@@ -62,6 +62,13 @@ export function installRouteCalendarResize({panel,calendar,divider,compact,rowAd
   onClose();
   return true;
  };
+ // Keep a touch on the handle from becoming a page scroll or a tap on
+ // whatever replaces it if the calendar disappears before touchend.
+ const claimHandle=event=>{
+  if(compact.matches&&event.cancelable)event.preventDefault();
+ };
+ divider.addEventListener('touchstart',claimHandle,{passive:false});
+ divider.addEventListener('touchmove',claimHandle,{passive:false});
  const stop=installSidebarHeightResize({
   divider,measure,
   apply:(size,bounds)=>setHeight((size-bounds.defaultHeight)/weeks,bounds,true),
@@ -93,6 +100,8 @@ export function installRouteCalendarResize({panel,calendar,divider,compact,rowAd
  window.addEventListener('resize',fit);
  window.addEventListener('scroll',followHeading,{passive:true});
  return ()=>{
+  divider.removeEventListener('touchstart',claimHandle);
+  divider.removeEventListener('touchmove',claimHandle);
   stop();window.cancelAnimationFrame(pullFrame);window.cancelAnimationFrame(scrollFrame);
   window.removeEventListener('resize',fit);window.removeEventListener('scroll',followHeading);
  };

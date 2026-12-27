@@ -41,8 +41,17 @@ test('the compact calendar resists an upward pull, then closes as soon as it cro
  assert.equal(pixels('--route-calendar-fitted-height'),300);
  assert.equal(pixels('--route-calendar-height-limit'),390);
  t.after(()=>{dispose();delete globalThis.window;delete globalThis.getComputedStyle;delete globalThis.ResizeObserver;});
- const pointer=(type,y)=>divider.dispatchEvent(Object.assign(new Event(type),{pointerId:1,isPrimary:true,button:0,clientY:y}));
+ const pointer=(type,y)=>divider.dispatchEvent(Object.assign(new Event(type),{pointerId:1,pointerType:'touch',isPrimary:true,button:0,clientY:y}));
  const pull=()=>pixels('--route-calendar-pull');
+
+ assert.equal(divider.dispatchEvent(new Event('touchstart',{cancelable:true})),false);
+ pointer('pointerdown',300);pointer('pointermove',360);frame();
+ assert.equal(calendar.offsetHeight,360);
+ // A stale lift coordinate must not undo the resize or close the calendar.
+ pointer('pointerup',0);
+ assert.equal(calendar.offsetHeight,360);assert.equal(closed,0);
+ pointer('pointerdown',360);pointer('pointermove',300);frame();pointer('pointerup',300);
+ assert.equal(calendar.offsetHeight,300);
 
  pointer('pointerdown',300);pointer('pointermove',284);frame();
  const first=pull();
@@ -60,11 +69,11 @@ test('the compact calendar resists an upward pull, then closes as soon as it cro
  assert.equal(pull(),0);assert.ok(attributes.has('data-rebounding'));
  assert.equal(closed,0);
  dispose();dispose=bind();
- pointer('pointerdown',300);pointer('pointermove',229);frame();
+ pointer('pointerdown',300);pointer('pointermove',157);frame();
  assert.equal(closed,0);
- pointer('pointermove',228);
+ pointer('pointermove',156);
  assert.equal(closed,1);
- pointer('pointerup',224);
+ pointer('pointerup',154);
  assert.equal(closed,1);
 });
 

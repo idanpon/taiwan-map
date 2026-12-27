@@ -68,6 +68,31 @@ function touch(surface,type,x,y,time,{count=1,node=target,defaultPrevented=false
  const point={identifier:1,clientX:x,clientY:y},event={target:node,timeStamp:time,cancelable:true,defaultPrevented,touches:type==='touchend'?[]:Array.from({length:count},(_,i)=>({...point,identifier:i+1})),changedTouches:[point],preventDefault(){this.defaultPrevented=this.prevented=true}};
  surface.handlers[type](event);return event;
 }
+test('a route swipe switches once at 56px, including slow movement and a reversal before lift',()=>{
+ const canvas=surface(),moves=[];
+ installRouteOptionNavigation({canvas,enabled:()=>true,navigateOption:(id,option)=>moves.push(option)});
+ const card={dataset:{routeSwipe:'choice',prev:'first',next:'third'}};
+ const node={closest:s=>s.includes('data-route-swipe')?card:null};
+ const fire=(type,x,time,y=100)=>touch(canvas,type,x,y,time,{node});
+ fire('touchstart',200,0);
+ fire('touchmove',145,100);
+ assert.deepEqual(moves,[]);
+ fire('touchmove',144,1300);
+ assert.deepEqual(moves,['third']);
+ fire('touchmove',100,1350);
+ fire('touchmove',280,1400);
+ fire('touchend',280,1410);
+ assert.deepEqual(moves,['third']);
+ fire('touchstart',200,1500);
+ fire('touchmove',256,1550);
+ assert.deepEqual(moves,['third','first']);
+ fire('touchend',260,1600);
+ fire('touchstart',200,1700);
+ fire('touchmove',201,1750,145);
+ fire('touchmove',90,1800,145);
+ fire('touchend',90,1810,145);
+ assert.deepEqual(moves,['third','first']);
+});
 test('calendar claims a slightly diagonal touch before native scrolling, survives pointercancel and keeps its initial axis',()=>{
  const canvas=surface(),document=surface(),moves=[];installPlanningNavigation({canvas,document,navigate:n=>moves.push(n),enabled:()=>true});
  touch(canvas,'touchstart',200,100,0);

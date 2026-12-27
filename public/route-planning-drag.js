@@ -202,7 +202,7 @@ export function createRoutePlanningDrag({canvas,getModel,getDay,getZone,editable
   if(pickedAt||isCancelTarget(hit)||hit?.closest('.route-sidebar,.route-agenda-controls,.topbar'))return null;
   if(!mobile())return planningScrollBounds(area,window);
   const sidebar=canvas.querySelector('.route-sidebar');
-  if(sidebar.hasAttribute('data-drag-calendar'))return null;
+  if(calendarOpen())return null;
   const start=Math.max(sidebar.getBoundingClientRect().bottom,canvas.querySelector('.route-agenda-controls').getBoundingClientRect().bottom);
   const end=window.innerHeight;
   if(y<start||y>end)return null;

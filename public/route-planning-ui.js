@@ -578,7 +578,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   display.calendarMonth=day.slice(0,7);
   setVisibleDay(day);
  }
- function setMobileCalendar(open,{drag=false}={}){
+ function setMobileCalendar(open){
   if(display.calendarOpen===open)return;
   const panel=canvas.querySelector('.route-sidebar');
   if(!panel)return;
@@ -589,7 +589,6 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   }
   display.calendarOpen=open;
   panel.dataset.calendarOpen=String(open);
-  panel.toggleAttribute('data-drag-calendar',open&&drag);
   const trigger=panel.querySelector('[data-route-action=calendar]');
   trigger.setAttribute('aria-expanded',String(open));
   if(open)redrawMoveCalendar();
@@ -1128,7 +1127,7 @@ export function createRoutePlanningUI({canvas,layout,api,getUsers,getZone,notifi
   enabled:()=>Boolean(model)&&allowed&&!busy&&!document.querySelector('dialog[open]'),
   cancelZone:document.getElementById('planning-drop-cancel'),onStart:()=>visitSwipe.close(),onEnd:layout?.resetScrollTracking,
   mobile:()=>compact.matches,calendarOpen:()=>display.calendarOpen,
-  openCalendar:()=>setMobileCalendar(true,{drag:true}),closeCalendar:()=>setMobileCalendar(false),
+  openCalendar:()=>setMobileCalendar(true),closeCalendar:()=>setMobileCalendar(false),
   pickDay,moveMonth,commit:commitManualMove,toast,editStay:(id,card)=>action('edit-slot',id,card)});
  function setFiltersOpen(open){
   display.filtersOpen=open;

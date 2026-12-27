@@ -66,7 +66,9 @@ function bindDivider(divider, { measure, apply, reset, coordinate, decrease, inc
 
   listen('pointerup', event => {
     if (drag?.id !== event.pointerId) return;
-    const distance = applyPosition(event[coordinate]);
+    // On touch, commit the position painted by pointermove. A lift is not
+    // another resize and must not cross a dismissal threshold by itself.
+    const distance = event.pointerType === 'touch' ? 0 : applyPosition(event[coordinate]);
     endDrag();
     onRelease?.(distance);
   });
