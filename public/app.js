@@ -1,3 +1,4 @@
+import {createFilePreview} from './route-file-preview.js';
 import {softRow} from './soft-row.js';
 import {readClientConfiguration,sessionStores,trackTouchInput,escapeHtml as esc} from './client-runtime.js';
 import {planningPlaceSummary,planningConflictContent,hydratePlanningLinks} from './planning-links.js';
@@ -89,6 +90,7 @@ function showLogin(){
  closeDatePicker();
  if(placeGroup.open)placeGroup.close();
  if(testStand&&data){
+  filePreview.close();
   ++loadSequence;data=null;planning=null;selected=null;openGroupKey=null;
   resetDirty();map?.dispose();map=null;
   for(const id of ['place-list','detail','place-group-list','help-content'])$(id).replaceChildren();
@@ -116,6 +118,11 @@ function closeDetail(restoreFocus=false,{recenter=true}={}){
  return true;
 }
 const detailCard=$('detail');
+const {filePreview,viewFile}=createFilePreview(api,id=>planning?.sources.documents.find(doc=>doc.id===id));
+detailCard.addEventListener('click',event=>{
+ const trigger=event.target.closest('#place-planning-links [data-route-action="view-file"]');
+ if(trigger&&data?.user&&planning?.schema_version===3)void viewFile(trigger.dataset.id,trigger);
+});
 // Keep the return point only on this map history entry, including non-hash opens.
 detailCard.addEventListener('click',event=>{
  const link=event.target.closest('.map-planning-link');
@@ -398,6 +405,7 @@ async function load({signal}={}){
   next=await api('/api/public/data',{signal});
  }
  if(sequence!==loadSequence)return;
+ if(data?.user?.id!==next.user?.id)filePreview.close();
  closeDatePicker();data=next;data.statuses=fixedPlaceStatuses(data.statuses);planning=null;
  if(!data.user&&wasAuthenticated){
   resetDirty();$('detail').replaceChildren();$('detail').hidden=true;
@@ -467,7 +475,7 @@ document.addEventListener('click',event=>{
  else if(!closeDetail()){event.preventDefault();event.stopPropagation()}
 },true);
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('login').hidden&&data){closeLogin();return}if(event.key!=='Escape'||document.querySelector('dialog:modal'))return;if(placeGroup.open){event.preventDefault();placeGroup.close()}else if(!detailCard.hidden){event.preventDefault();closeDetail(true)}else if($('places-panel').classList.contains('mobile-open')){setSidebar(false);$('mobile-toggle').focus()}});
-window.addEventListener('resize',()=>{if(map)map.resize();if(!detailCard.hidden)fitSheetTitle(detailCard)});
+window.addEventListener('resize',()=>{if(map)map.resize();if(!detailCard.hidden)fitSheetTitle(detailCard);if(filePreview.open)fitSheetTitle(filePreview)});
 const placesPanel=$('places-panel');
 installSidebarResize({
  panel:placesPanel,filters:$('side-filters'),list:$('place-list'),

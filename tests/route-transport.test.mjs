@@ -1,3 +1,5 @@
+import {escapeHtml} from '../public/client-runtime.js';
+import {planningPlaceSummary} from '../public/planning-links.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routeFixture,ref} from './route-ui-fixture.mjs';
@@ -7,14 +9,14 @@ import {detail} from '../public/route-planning-details.js';
 import {planRouteDrop} from '../public/route-drop-plan.js';
 import {compactWhen} from '../public/route-time.js';
 
-async function flight(t){
+async function flight(t,{endpoints=true}={}){
  const f=await routeFixture(t);
  const {trip}=f.write([
   {key:'trip',type:'create_item',data:{kind:'transport',title:'Ночной перелёт'}},
   {key:'time',type:'upsert_placement',id:ref('trip','placement'),expected_version:1,data:{
    precision:'exact',starts_at:'2035-01-19T19:30:00Z',ends_at:'2035-01-20T05:15:00Z',
    start_timezone:'Europe/Moscow',end_timezone:'Asia/Taipei'}},
-  ...['arrival','departure'].map(role=>({key:role,type:'link_place',expected_version:0,placement_id:ref('trip','placement'),
+  ...(endpoints?['arrival','departure']:[]).map(role=>({key:role,type:'link_place',expected_version:0,placement_id:ref('trip','placement'),
    data:{role,label_snapshot:role==='arrival'?'Тайбэй':'Москва'}}))
  ]);
  const model=f.model(),s=model.sources,p=s.placements.find(p=>p.id===trip.placement),item=s.items.find(i=>i.id===trip.item);
@@ -140,4 +142,31 @@ test('partial timetable retains the local date without inventing a missing time'
  const partial={precision:'approximate',date_start:'2035-01-21',date_end:'2035-01-22',start_timezone:'Asia/Taipei',end_timezone:'Asia/Taipei'};
  assert.match(compactWhen({...partial,starts_at:'2035-01-21T14:00:00Z'},{transport:true}),/21 янв.*22:00.*→ 22 янв.*время уточняется/);
  assert.match(compactWhen({...partial,ends_at:'2035-01-22T09:45:00Z'},{transport:true}),/21 янв.*время уточняется.*→ 22 янв.*17:45/);
+});
+
+test('transport documents follow the matching endpoints only, even when other places are linked',async t=>{
+ const {p,f}=await flight(t,{endpoints:false});
+ const timetable={starts_at:p.starts_at,ends_at:p.ends_at,start_timezone:p.start_timezone,end_timezone:p.end_timezone};
+ const endpoints=[['departure','chimei'],['arrival','taipei-101']];
+ f.write([
+  {key:'need',type:'create_need',data:{kind:'transport',label:'Билет',required_units:1,unit_type:'person'}},
+  {key:'target',type:'set_need_target',expected_version:0,need_id:ref('need','need'),placement_id:p.id,data:{}},
+  {key:'order',type:'record_booking',data:{}},
+  {key:'ride',type:'add_service',booking_id:ref('order','booking'),data:{kind:'transport',state:'confirmed',title:'Рейс',
+   validity:'exact_interval',...timetable,capacity_units:1,unit_type:'person'}},
+  ...endpoints.flatMap(([role,place_id])=>[
+   {key:role,type:'link_place',expected_version:0,placement_id:p.id,data:{role,place_id,selection:'chosen'}},
+   {key:role+'Service',type:'set_service_place',expected_version:0,service_id:ref('ride','service'),data:{role,place_id}}
+  ]),
+  {key:'extra',type:'link_place',expected_version:0,placement_id:p.id,data:{role:'reference',place_id:'daan-park',selection:'chosen'}},
+  {key:'bind',type:'set_need_service',expected_version:0,service_id:ref('ride','service'),need_id:ref('need','need'),data:{allocated_units:1}},
+  {key:'doc',type:'create_document',data:{kind:'link',external_url:'https://example.test/flight',title:'Маршрутная квитанция'}},
+  {key:'file',type:'attach_document',expected_version:0,document_id:ref('doc','document'),booking_id:ref('order','booking')}
+ ]);
+ const model=f.model(),summary=id=>planningPlaceSummary(model,id,escapeHtml);
+ assert.match(detail(model,'placement',p.id,false).html,/example.test\/flight/);
+ for(const [,place] of endpoints)assert.match(summary(place),/example.test\/flight/);
+ assert.doesNotMatch(summary('daan-park'),/example.test\/flight/);
+ model.sources.service_places.find(l=>l.role==='arrival').role='departure';
+ assert.doesNotMatch(summary('taipei-101'),/example.test\/flight/);
 });

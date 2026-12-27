@@ -1,4 +1,6 @@
-import {live,activePlacement,purchaseContext,derivePreparation} from './planning-readiness.js';
+import {attachmentBindings} from './route-documents.js';
+export {attachmentBindings,purchaseFiles} from './route-documents.js';
+import {live,matchingCandidate as matches,activePlacement,purchaseContext,derivePreparation} from './planning-readiness.js';
 import {byId} from './route-planning-model.js';
 import {labelFor,routeOptions} from './planning-presentation.js';
 import {compactWhen} from './route-time.js';
@@ -54,37 +56,6 @@ export function roomCountLabel(n){
  const forms={one:'номер',few:'номера',many:'номеров'};
  return n+'\u00a0'+forms[plural.select(n)];
 }
-export function attachmentBindings(s,bookingId,serviceId){
- const documents=new Set(s.documents.filter(live).map(d=>d.id));
- return s.booking_documents.filter(l=>live(l)&&l.booking_id===bookingId&&
-  (!l.service_id||l.service_id===serviceId)&&documents.has(l.document_id));
-}
-// A file may also belong to a prior service. Keep the existing task action
-// when links overlap, but describe the most relevant use in this purchase.
-export function purchaseFiles(s,taskId,services){
- const files=new Map();
- const task=taskId&&byId(s,'items',taskId);
- if(task)for(const link of s.task_documents||[]){
-  if(live(link)&&link.task_id===taskId)
-   files.set(link.document_id,{link,owner:{taskId},source:task.state==='done'||services.length?'Из задачи':'',rank:1});
- }
- for(const service of services){
-  const stay=service.kind==='stay';
-  const previous=service.state==='superseded'?(stay?'Прежняя бронь':'Прежний билет'):
-   ['cancelled','expired'].includes(service.state)?(stay?'Бронь не действует':'Билет не действует'):
-   service.route_disposition==='unused'?'Вне маршрута':'';
-  for(const link of attachmentBindings(s,service.booking_id,service.id)){
-   const current=files.get(link.document_id);
-   const source=!link.service_id?'Общее для заказа':previous;
-   const rank=link.service_id&&previous?2:0;
-   // An explicit service binding is more informative than a task link.
-   if(current&&current.rank!==1&&current.rank<=rank)continue;
-   const owner=current?.owner.taskId?current.owner:{bookingId:service.booking_id,serviceId:service.id};
-   files.set(link.document_id,{link,owner,source,rank});
-  }
- }
- return [...files.values()].sort((a,b)=>a.rank-b.rank||a.link.created_at-b.link.created_at||a.link.id.localeCompare(b.link.id));
-}
 export function attachmentCountLabel(s,bookingId,serviceId,{shared=false}={}){
  const count=new Set(attachmentBindings(s,bookingId,serviceId).map(l=>l.document_id)).size;
  if(!count)return shared?'Общих вложений нет':'Вложений нет';
@@ -113,7 +84,6 @@ export function serviceReview(model,service){
 // One lightweight projection per alternative, shared by the register and tasks.
 const compared=new WeakMap();
 const list=new Intl.ListFormat('ru');
-const matches=c=>!c.incomplete&&!c.pending&&[c.kind,c.time,c.place,c.state,c.quantity].every(x=>x==='match');
 function alternativeUses(model,service,{placementId,nights,removed}={}){
  const s=model.sources,result=[];
  if(service.state!=='confirmed'||service.route_disposition==='unused')return result;

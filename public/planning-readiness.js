@@ -58,7 +58,7 @@ export function taskApplicable(s, task) {
 export function serviceState(service, now) {
   return service.state==='held'&&service.hold_expires_at!==null&&service.hold_expires_at<=now?'expired':service.state;
 }
-const rolesFor = kind => kind==='stay'?['lodging']:kind==='transport'?['departure','arrival']:['visit'];
+export const rolesFor = kind => kind==='stay'?['lodging']:kind==='transport'?['departure','arrival']:['visit'];
 function places(s, collection, ownerKey, id, role) {
   return rows(s,collection).filter(l=>l[ownerKey]===id&&l.role===role&&(collection!=='placement_places'||l.selection==='chosen'));
 }
@@ -122,6 +122,7 @@ export function assignedUnits(need,service,link){
   if(need.required_units==null||service.capacity_units==null)return need.required_units;
   return Math.min(need.required_units,service.capacity_units);
 }
+export const matchingCandidate=c=>!c.incomplete&&!c.pending&&[c.kind,c.time,c.place,c.state,c.quantity].every(x=>x==='match');
 function candidate(s,need,p,link,service,night,now) {
   const state=serviceState(service,now), item=s.items.find(i=>i.id===p.item_id);
   const kind={admission:'admission',accommodation:'stay',transport:'transport'}[need.kind],criteria=JSON.parse(need.criteria_json);
@@ -222,7 +223,7 @@ export function derivePreparation(s, now, {usePurchaseState=true}={}) {
       for(const unit of target.units){
         if(unit.status==='waived')continue;
         const assessable=unit.candidates.filter(c=>!c.incomplete);
-        const good=assessable.filter(c=>!c.pending&&[c.kind,c.state,c.time,c.place,c.quantity].every(x=>x==='match'));
+        const good=unit.candidates.filter(matchingCandidate);
         const uncertain=assessable.some(c=>![c.kind,c.state,c.time,c.place,c.quantity].includes('mismatch')&&(c.pending||[c.state,c.time,c.place,c.quantity].includes('unknown')));
         const amount=good.reduce((sum,c)=>sum+c.units,0);
         unit.covered_units=amount;unit.required_units=need.required_units;

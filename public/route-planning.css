@@ -1,5 +1,4 @@
 /* Planning and the live gallery consume these same components and tokens. */
-.route-icon { fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
 .route-canvas { min-height:0; overflow:hidden; }
 .route-workspace { height:100%; }
 .route-calendar-frame { display:contents; }
@@ -42,24 +41,15 @@
 .route-mobile-tools { display:none; }
 .route-section-heading h2 { display:flex; align-items:center; gap:8px; }
 .route-section-heading h2 svg { width:18px; height:18px; color:var(--ui-text-muted); }
-.route-caption,.route-kicker { font-size:var(--ui-text-caption); color:var(--ui-text-muted); line-height:1.5; }
-.route-caption { display:block; margin:4px 0; }
+.route-caption { display:block; margin:4px 0; font-size:var(--ui-text-caption); color:var(--ui-text-muted); line-height:1.5; }
 .route-note { display:block; white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0 0; font-size:var(--ui-text-caption); line-height:1.6; color:var(--ui-text-muted); }
 .route-pills { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
-.route-type-icon { width:36px; height:36px; border-radius:12px; background:var(--ui-surface-icon); color:var(--ui-text-muted); flex:none; display:grid; place-items:center; }
-.route-type-icon svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
 .route-type-icon[data-tone=category] { color:var(--ui-row-icon-color); background:color-mix(in srgb,var(--ui-row-icon-color) 14%,var(--ui-surface-panel)); }
 :root[data-theme=dark] .route-type-icon[data-tone=category] svg { color:color-mix(in srgb,currentColor 65%,white); }
 .route-type-icon[data-tone=lodging] { color:var(--ui-lodging); background:var(--ui-lodging-surface); }
-.route-type-icon[data-tone=accent] { color:var(--ui-accent); background:var(--ui-surface-selected); }
 .route-type-icon[data-tone=decision] { color:var(--ui-decision); background:var(--ui-decision-surface); }
 .route-type-icon[data-tone=warning] { color:var(--ui-warning); background:var(--ui-warning-surface); }
 .route-type-icon[data-tone=danger] { color:var(--ui-danger); background:var(--ui-danger-surface); }
-.route-button { min-height:38px; font-size:13px; font-weight:500; line-height:1.4; padding:8px 12px; text-decoration:none; }
-.route-button svg { width:16px; height:16px; }
-.route-button span { min-width:0; overflow-wrap:anywhere; }
-.route-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:16px 0; }
-.route-actions:empty { display:none; }
 .route-card { min-width:0; }
 .route-card:not(.route-visit-row),.route-visit-frame {
  border:1px solid var(--route-card-border,var(--ui-border-panel));
@@ -235,24 +225,6 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-empty { padding:28px 20px; border:1px dashed var(--ui-border); border-radius:var(--ui-radius-panel); color:var(--ui-text-muted); line-height:1.6; }
 .route-empty p { margin:0; }
 .route-agenda-controls:has(>.route-filter-panel:not([hidden]))+.route-agenda .route-empty [data-route-action="clear-filters"] { display:none; }
-.route-sheet { --ui-sheet-width:620px; }
-.route-sheet .ui-overlay-heading { display:block; padding:12px var(--ui-overlay-padding) 16px; }
-.route-dialog-toolbar { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px; }
-.route-dialog-toolbar>[data-route-close] { margin-left:auto; }
-.route-dialog-toolbar .route-button { padding:6px 8px; min-height:32px; }
-.route-dialog-toolbar [data-route-close] { width:32px; height:32px; padding:6px; }
-.route-dialog-identity { display:flex; align-items:flex-start; gap:12px; }
-.route-heading-copy { min-width:0; flex:1; }
-.route-heading-copy:has(>.route-kicker:only-child) { align-self:center; }
-.route-heading-copy>.route-kicker:only-child { margin:0; }
-.route-kicker { display:block; margin:0 0 4px; }
-.route-sheet :is(.ui-overlay-heading h2,.ui-overlay-body>h2) { margin:0; font-size:20px; line-height:1.35; letter-spacing:-.3px; font-weight:600; overflow-wrap:anywhere; }
-.route-sheet .ui-overlay-body { padding-block-start:0; }
-.route-sheet [data-route-content] > :nth-last-child(1 of :not([hidden], .route-actions:empty, [data-route-reminder]:empty)) {
- margin-block-end:0;
-}
-.route-sheet p,.route-sheet dd,.route-sheet a { overflow-wrap:anywhere; }
-.route-sheet p { line-height:1.6; }
 .route-sheet input,.route-sheet select,.route-sheet textarea { min-width:0; max-width:100%; }
 .route-sheet .route-card { margin-bottom:14px; }
 .route-sheet [data-route-content]>.route-pills { margin:0 0 12px; }
@@ -331,7 +303,6 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
  grid-template-columns:minmax(0,1fr) minmax(0,1.4fr); gap:var(--ui-space-2) var(--ui-space-3);
 }
 .route-service-detail>.route-button,.route-service-detail .route-disclosure-body>.route-button { justify-self:start; }
-.route-attachment-list .ui-soft-row-main { min-height:56px; padding-block:8px; }
 .route-attachment-actions { margin:8px 0; }
 .route-attachment-menu { margin-block:4px; }
 .route-attachment-menu>summary { list-style:none; }
@@ -352,12 +323,6 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-form [data-route-date-field] .ui-date-control { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; margin:0; }
 .route-ticket-management { padding-block:8px; }
 .route-ticket-management .route-actions { margin:4px 0 0; }
-.route-file-preview { --ui-sheet-width:920px; }
-.route-file-preview .route-actions { margin:0 0 8px; }
-.route-file-preview img { display:block; max-width:100%; max-height:68dvh; margin-inline:auto; object-fit:contain; }
-.route-pdf-pages { display:flex; justify-content:center; align-items:center; gap:8px; margin:0 0 8px; }
-.route-pdf-page { text-align:center; overflow:auto; }
-.route-pdf-page canvas { display:block; width:auto; height:auto; max-width:100%; margin-inline:auto; background:white; }
 .route-issue { padding:var(--ui-space-3) 14px; background:var(--ui-warning-surface); color:var(--ui-warning); border-radius:var(--ui-radius-control); margin:12px 0; font-size:13px; line-height:1.6; }
 .route-issue p { margin:0 0 4px; }
 .route-issue details { font-size:12px; }
@@ -498,17 +463,11 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
   margin-left:calc(var(--route-controls-inset-left) - var(--route-list-inset-left));
   margin-right:calc(var(--route-controls-inset-right) - var(--route-list-inset-right));
  }
- .route-button { min-height:44px; }
  .route-card-open { padding:14px; gap:10px; }
  .route-card-name { font-size:14px; }
  .route-decision { --route-choice-inset:var(--ui-space-2); }
  .route-decision>header { padding-inline:8px; }
- .route-sheet .ui-overlay-heading { padding-block-start:10px; }
  .route-sheet .form-columns { grid-template-columns:1fr; }
- .route-sheet :is(.ui-overlay-heading h2,.ui-overlay-body>h2) { font-size:18px; }
- .route-sheet .ui-button { white-space:normal; }
- .route-dialog-toolbar .route-button { min-height:44px; }
- .route-dialog-toolbar [data-route-close] { width:44px; height:44px; }
 }
 @media(max-width:359px) {
  .route-search-controls .planner-search input::placeholder { font-size:var(--ui-text-body); }
@@ -571,15 +530,6 @@ button.route-readiness:focus-visible { outline-offset:-3px; }
 .route-ticket-time .form-columns:has(>:is(label,[data-route-date-field]):not([hidden])) { margin-bottom:8px; }
 .route-form>details>summary svg { margin-left:auto; width:16px; height:16px; }
 .route-form>details[open]>summary svg { transform:rotate(180deg); }
-.route-dialog-toolbar { min-height:0; margin:0; position:relative; }
-.route-dialog-toolbar [data-route-close] { position:absolute; top:0; right:0; z-index:1; }
-.route-dialog-identity { padding-right:38px; padding-top:8px; }
-.route-dialog-toolbar:has([data-route-back]:not([hidden])) { min-height:32px; margin-bottom:8px; }
-.route-sheet :is(.ui-overlay-heading h2,.ui-overlay-body>h2):focus { outline:none; }
-@media(max-width:720px) {
- .route-dialog-identity { padding-right:44px; }
- .route-dialog-toolbar:has([data-route-back]:not([hidden])) { min-height:44px; }
-}
 .route-form .ui-field { margin-top:0; }
 .route-sheet .route-actions>.ui-button--primary { width:auto; }
 .route-ticket-time .form-columns:not(:has(>:is(label,[data-route-date-field]):not([hidden])~:is(label,[data-route-date-field]):not([hidden]))) { grid-template-columns:minmax(0,1fr); }
